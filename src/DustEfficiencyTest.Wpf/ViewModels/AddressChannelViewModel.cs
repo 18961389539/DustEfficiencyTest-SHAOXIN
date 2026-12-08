@@ -61,7 +61,7 @@ public sealed partial class AddressChannelViewModel : ObservableObject
         {
             IsValid = true;
             ValidationError = string.Empty;
-            ModbusMappingText = "地址待定（称重时默认读取当前电子秤地址）";
+            ModbusMappingText = "未配置独立地址，称重时使用当前电子秤读数";
             return;
         }
 

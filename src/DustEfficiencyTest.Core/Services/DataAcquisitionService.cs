@@ -1,3 +1,4 @@
+using System.Net;
 using System.Diagnostics;
 using DustEfficiencyTest.Core.Modbus;
 using DustEfficiencyTest.Core.Models;
@@ -33,6 +34,16 @@ public sealed class AcquisitionSessionCompletedEventArgs : EventArgs
     public int TargetCycleCount { get; init; }
     public bool TargetReached { get; init; }
 }
+
+public sealed record PlcReadbackResult(
+    int TriggerValue,
+    int CycleCount,
+    int Distance,
+    float Pressure,
+    float Voltage,
+    float Current,
+    float Power,
+    float ScaleWeight);
 
 public sealed class DataAcquisitionService : IAsyncDisposable
 {
@@ -99,9 +110,17 @@ public sealed class DataAcquisitionService : IAsyncDisposable
         {
             throw new ArgumentException("PLC IP地址不能为空。");
         }
+        if (!IPAddress.TryParse(settings.IpAddress.Trim(), out _))
+        {
+            throw new ArgumentException("PLC IP地址格式无效。");
+        }
         if (settings.Port is < 1 or > 65535)
         {
             throw new ArgumentException("PLC端口号必须在 1~65535 之间。");
+        }
+        if (settings.SlaveId is < 1 or > 247)
+        {
+            throw new ArgumentException("PLC从站号必须在 1~247 之间。");
         }
         if (settings.SampleIntervalMs is < 20 or > 60000)
         {
@@ -151,12 +170,7 @@ public sealed class DataAcquisitionService : IAsyncDisposable
         UpdateSettings(settings);
         await DisconnectAsync().ConfigureAwait(false);
 
-        var client = _clientFactory(settings.UseSimulator);
-        if (client is SimulatedPlcClient sim)
-        {
-            sim.UpdateSettings(settings);
-        }
-
+        var client = CreateClient(settings);
         await client.ConnectAsync(settings.IpAddress, settings.Port, cancellationToken).ConfigureAwait(false);
         _activeClient = client;
         SetState(AcquisitionState.ConnectedIdle);
@@ -284,6 +298,36 @@ public sealed class DataAcquisitionService : IAsyncDisposable
             .ConfigureAwait(false);
         var value = RegisterValueDecoder.DecodeAsDouble(regs, dataType, cfg.ByteOrder);
         return (float)Math.Round(value, 2);
+    }
+
+    public async Task TestConnectionAsync(
+        AcquisitionSettings settings,
+        CancellationToken cancellationToken = default)
+    {
+        ValidateSettings(settings);
+        await using var client = CreateClient(settings);
+        await client.ConnectAsync(settings.IpAddress, settings.Port, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<PlcReadbackResult> TestReadOnceAsync(
+        AcquisitionSettings settings,
+        CancellationToken cancellationToken = default)
+    {
+        ValidateSettings(settings);
+        await using var client = CreateClient(settings);
+        await client.ConnectAsync(settings.IpAddress, settings.Port, cancellationToken).ConfigureAwait(false);
+
+        var trigger = await ReadTriggerAsync(client, settings, cancellationToken).ConfigureAwait(false);
+        var reading = await ReadMeasurementReadingAsync(client, settings, cancellationToken).ConfigureAwait(false);
+        return new PlcReadbackResult(
+            trigger,
+            Math.Max(1, reading.RawCycleCount),
+            reading.Distance,
+            reading.Pressure,
+            reading.Voltage,
+            reading.Current,
+            reading.Power,
+            reading.ScaleWeight);
     }
 
     public void ResetSessionTracking()
@@ -550,6 +594,17 @@ public sealed class DataAcquisitionService : IAsyncDisposable
         var count = XinjeAddressConverter.GetRegisterCount(cfg.TriggerDataType);
         var regs = await client.ReadHoldingRegistersAsync(cfg.SlaveId, map.ModbusAddress, count, ct).ConfigureAwait(false);
         return (int)Math.Round(RegisterValueDecoder.DecodeAsDouble(regs, cfg.TriggerDataType, cfg.ByteOrder));
+    }
+
+    private IPlcClient CreateClient(AcquisitionSettings settings)
+    {
+        var client = _clientFactory(settings.UseSimulator);
+        if (client is SimulatedPlcClient simulator)
+        {
+            simulator.UpdateSettings(settings);
+        }
+
+        return client;
     }
 
     private static async Task<int> ReadCycleCountAsync(

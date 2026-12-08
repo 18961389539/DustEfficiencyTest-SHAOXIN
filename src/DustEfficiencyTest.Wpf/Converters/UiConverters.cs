@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Data;
 using System.Windows.Media;
 using DustEfficiencyTest.Core.Models;
+using DustEfficiencyTest.Wpf.ViewModels;
 
 namespace DustEfficiencyTest.Wpf.Converters;
 
@@ -22,6 +23,88 @@ public sealed class BoolToVisibilityConverter : IValueConverter
 
     public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) =>
         value is Visibility.Visible;
+}
+
+public sealed class ValidationErrorToBrushConverter : IValueConverter
+{
+    private static readonly SolidColorBrush NormalBrush = CreateFrozen("#30363D");
+    private static readonly SolidColorBrush ErrorBrush = CreateFrozen("#F85149");
+
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture) =>
+        value is true ? ErrorBrush : NormalBrush;
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) =>
+        Binding.DoNothing;
+
+    private static SolidColorBrush CreateFrozen(string hex)
+    {
+        var brush = (SolidColorBrush)new BrushConverter().ConvertFromString(hex)!;
+        brush.Freeze();
+        return brush;
+    }
+}
+
+public sealed class WindowWidthToMetricColumnsConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture) =>
+        value is double width && width > 0 && width < 1400
+            ? 3
+            : 6;
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) =>
+        Binding.DoNothing;
+}
+
+public sealed class ValuesEqualConverter : IMultiValueConverter
+{
+    public object Convert(object[] values, Type targetType, object parameter, CultureInfo culture) =>
+        values.Length >= 2 && values[0] is not null && values[0].Equals(values[1]);
+
+    public object[] ConvertBack(object value, Type[] targetTypes, object parameter, CultureInfo culture) =>
+        [Binding.DoNothing, Binding.DoNothing];
+}
+
+public sealed class UiMessageSeverityToTextConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture) =>
+        value is UiMessageSeverity severity
+            ? severity switch
+            {
+                UiMessageSeverity.Warning => "警告",
+                UiMessageSeverity.Error => "错误",
+                _ => "信息"
+            }
+            : string.Empty;
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) =>
+        Binding.DoNothing;
+}
+
+public sealed class UiMessageSeverityToBrushConverter : IValueConverter
+{
+    private static readonly SolidColorBrush InfoBrush = CreateFrozen("#58A6FF");
+    private static readonly SolidColorBrush WarningBrush = CreateFrozen("#D29922");
+    private static readonly SolidColorBrush ErrorBrush = CreateFrozen("#F85149");
+
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture) =>
+        value is UiMessageSeverity severity
+            ? severity switch
+            {
+                UiMessageSeverity.Warning => WarningBrush,
+                UiMessageSeverity.Error => ErrorBrush,
+                _ => InfoBrush
+            }
+            : InfoBrush;
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) =>
+        Binding.DoNothing;
+
+    private static SolidColorBrush CreateFrozen(string hex)
+    {
+        var brush = (SolidColorBrush)new BrushConverter().ConvertFromString(hex)!;
+        brush.Freeze();
+        return brush;
+    }
 }
 
 public sealed class AcquisitionStateToTextConverter : IValueConverter

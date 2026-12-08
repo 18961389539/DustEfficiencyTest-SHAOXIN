@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.IO;
 using DustEfficiencyTest.Core.Modbus;
 using DustEfficiencyTest.Core.Models;
@@ -5,6 +6,7 @@ using DustEfficiencyTest.Core.Services;
 using DustEfficiencyTest.Data;
 using DustEfficiencyTest.Data.Repositories;
 using DustEfficiencyTest.Wpf.Services;
+using DustEfficiencyTest.Wpf.Converters;
 using DustEfficiencyTest.Wpf.ViewModels;
 using Microsoft.EntityFrameworkCore;
 using OxyPlot.Series;
@@ -21,6 +23,20 @@ public sealed class MainViewModelTests : IDisposable
         _tempDir = Path.Combine(Path.GetTempPath(), $"DustEffVmTest_{Guid.NewGuid():N}");
         Directory.CreateDirectory(_tempDir);
         _dbPath = Path.Combine(_tempDir, "vm_test.db");
+    }
+
+    [Theory]
+    [InlineData(1399, 3)]
+    [InlineData(1400, 6)]
+    public void MetricCardColumnConverter_SwitchesAtResponsiveBreakpoint(
+        double windowWidth,
+        int expectedColumns)
+    {
+        var converter = new WindowWidthToMetricColumnsConverter();
+
+        var columns = converter.Convert(windowWidth, typeof(int), null!, CultureInfo.InvariantCulture);
+
+        Assert.Equal(expectedColumns, columns);
     }
 
     [Fact]
@@ -40,6 +56,11 @@ public sealed class MainViewModelTests : IDisposable
         Assert.Equal("192.168.6.6", vm.IpAddress);
         Assert.Equal(502, vm.Port);
         Assert.Equal(100, vm.SampleIntervalMs);
+        Assert.Equal("真实 PLC", vm.ConnectionModeText);
+        Assert.Equal("192.168.6.6:502", vm.ConnectionTargetText);
+        Assert.True(vm.IsSettingsConfigurationValid);
+        Assert.False(vm.IsSettingsDirty);
+        Assert.True(vm.SaveAndApplyConfigCommand.CanExecute(null));
         Assert.Equal("D3000", vm.CycleCountChannel.AddressText);
         Assert.Contains("0x0BB8", vm.CycleCountChannel.ModbusMappingText);
         Assert.Equal("D3002", vm.TriggerChannel.AddressText);
@@ -54,15 +75,41 @@ public sealed class MainViewModelTests : IDisposable
         Assert.Equal("D3014", vm.ScaleChannel.AddressText);
         Assert.Equal("D3016", vm.StartPositionChannel.AddressText);
         Assert.Equal("D3018", vm.EndPositionChannel.AddressText);
+        Assert.Contains("mm", vm.PressurePlotModel.Axes[0].Title);
+        Assert.Contains("N", vm.PressurePlotModel.Axes[1].Title);
+        Assert.Contains("V", vm.VoltagePlotModel.Axes[1].Title);
+        Assert.Contains("A", vm.CurrentPlotModel.Axes[1].Title);
+        Assert.Contains("W", vm.PowerPlotModel.Axes[1].Title);
+        Assert.DoesNotContain("D3004", vm.PressurePlotModel.Axes[0].Title);
+        Assert.Contains("D3004", vm.PressurePlotModel.Axes[0].ToolTip);
+        Assert.Contains("D3006", vm.PressurePlotModel.Axes[1].ToolTip);
 
         vm.OpenSettingsCommand.Execute(null);
         Assert.Same(vm, dialog.SettingsDataContext);
 
-        vm.IpAddress = "10.0.0.88";
+        vm.IpAddress = "not-an-ip";
+        vm.Port = 70000;
+        vm.SlaveId = 0;
+        vm.SampleIntervalMs = 10;
+        Assert.True(vm.IsSettingsDirty);
+        Assert.False(vm.IsSettingsConfigurationValid);
+        Assert.Equal(4, vm.SettingsValidationErrorCount);
+        Assert.Contains("4 项配置错误", vm.SettingsValidationSummary);
+        Assert.False(vm.SaveAndApplyConfigCommand.CanExecute(null));
+        Assert.False(vm.TestSettingsConnectionCommand.CanExecute(null));
+        Assert.False(vm.TestSettingsReadOnceCommand.CanExecute(null));
         vm.RestoreSavedSettings();
         Assert.Equal("192.168.6.6", vm.IpAddress);
+        Assert.Equal(502, vm.Port);
+        Assert.True(vm.IsSettingsConfigurationValid);
+        Assert.False(vm.IsSettingsDirty);
 
         // Modify address on UI ViewModel and verify converter updates live
+        vm.DistanceChannel.AddressText = "invalid";
+        Assert.False(vm.DistanceChannel.IsValid);
+        Assert.Equal(1, vm.SettingsValidationErrorCount);
+        Assert.False(vm.SaveAndApplyConfigCommand.CanExecute(null));
+
         vm.DistanceChannel.AddressText = "D3020";
         Assert.True(vm.DistanceChannel.IsValid);
         Assert.Contains("0x0BCC", vm.DistanceChannel.ModbusMappingText);
@@ -71,13 +118,37 @@ public sealed class MainViewModelTests : IDisposable
         vm.DistanceChannel.AddressText = "D3004";
         vm.SampleIntervalMs = 30;
         vm.UseSimulator = true;
+        Assert.Equal("仿真 PLC", vm.ConnectionModeText);
+        Assert.Equal("内置模拟器", vm.ConnectionTargetText);
         await vm.SaveAndApplyConfigCommand.ExecuteAsync(null);
+        Assert.True(vm.SettingsSaveSucceeded);
+        Assert.False(vm.IsSettingsDirty);
+        Assert.Contains("已保存并应用", vm.SettingsFeedbackMessage);
         await WaitUntilAsync(() => vm.AcquisitionState == AcquisitionState.MonitoringTrigger, TimeSpan.FromSeconds(5));
+
+        await vm.TestSettingsConnectionCommand.ExecuteAsync(null);
+        Assert.True(vm.SettingsProbeSucceeded);
+        Assert.Contains("连接测试成功", vm.SettingsProbeMessage);
+        Assert.Equal(AcquisitionState.MonitoringTrigger, vm.AcquisitionState);
+
+        await vm.TestSettingsReadOnceCommand.ExecuteAsync(null);
+        Assert.True(vm.SettingsProbeSucceeded);
+        Assert.Contains("读取成功", vm.SettingsProbeMessage);
+        Assert.Equal(AcquisitionState.MonitoringTrigger, vm.AcquisitionState);
+
+        Assert.True(vm.IsChartEmpty);
+        Assert.Equal("等待 PLC 触发", vm.ChartEmptyStateTitle);
+
+        vm.PressurePlotModel.Axes[0].Zoom(100, 240);
+        Assert.Equal(100, vm.VoltagePlotModel.Axes[0].ActualMinimum);
+        Assert.Equal(240, vm.CurrentPlotModel.Axes[0].ActualMaximum);
+        vm.ResetZoomCommand.Execute(null);
 
         // Start trigger D3002 = 1 with D3000 = 1 -> 1 curve; step D3000 = 2..10 -> 10 curves on same 4 charts!
         vm.SimTriggerOnCommand.Execute(null);
         await WaitUntilAsync(() => vm.ActiveCurveCount == 1 && vm.CurrentCycleNumber == 1, TimeSpan.FromSeconds(3));
         Assert.Single(vm.PressurePlotModel.Series);
+        Assert.False(vm.IsChartEmpty);
 
         for (var cycle = 2; cycle <= 10; cycle++)
         {
@@ -138,6 +209,14 @@ public sealed class MainViewModelTests : IDisposable
 
         // Reload from EF Core history -> filtering must also apply cleanly
         vm.ClearChartsCommand.Execute(null);
+        Assert.Equal(UiMessageSeverity.Info, vm.StatusSeverity);
+        Assert.Contains("已清空曲线视图", vm.StatusMessage);
+        Assert.InRange(
+            vm.StatusMessageTimestamp,
+            DateTime.Now.AddSeconds(-1),
+            DateTime.Now.AddSeconds(1));
+        Assert.True(vm.AutoScrollActivityLogs);
+        Assert.Contains("已清空曲线视图", vm.ActivityLogs[0].Message);
         vm.SelectedHistorySession = vm.HistorySessions[0];
         await vm.LoadHistorySessionCommand.ExecuteAsync(null);
         var replayedXs = ((LineSeries)vm.PressurePlotModel.Series[0]).Points.Select(p => (int)p.X).ToArray();
@@ -158,7 +237,12 @@ public sealed class MainViewModelTests : IDisposable
         await vm.InitializeAsync();
 
         vm.SampleIntervalMs = 20;
+        Assert.False(vm.IsSimulationToolsOpen);
+        vm.OpenSimulationToolsCommand.Execute(null);
+        Assert.True(vm.IsSimulationToolsOpen);
+        vm.IsSimulationToolsOpen = false;
         await vm.RunAutoSimulationCommand.ExecuteAsync(null);
+        Assert.True(vm.IsSimulationToolsOpen);
 
         await WaitUntilAsync(
             () => vm.HistorySessions.Count == 1 && vm.AcquisitionState == AcquisitionState.MonitoringTrigger,
@@ -170,6 +254,19 @@ public sealed class MainViewModelTests : IDisposable
         Assert.Equal(3, vm.VoltagePlotModel.Series.Count);
         Assert.Equal(3, vm.CurrentPlotModel.Series.Count);
         Assert.Equal(3, vm.PowerPlotModel.Series.Count);
+        Assert.NotNull(vm.LastDataReceivedAt);
+        Assert.Equal(0, vm.ReconnectCountdownSeconds);
+        vm.UpdateChartHover(200);
+        Assert.True(vm.IsChartHoverVisible);
+        Assert.NotNull(vm.ChartHoverSample);
+        Assert.Contains("距离", vm.ChartHoverSummaryText);
+        Assert.Single(vm.PressurePlotModel.Annotations);
+        Assert.Single(vm.VoltagePlotModel.Annotations);
+        Assert.Single(vm.CurrentPlotModel.Annotations);
+        Assert.Single(vm.PowerPlotModel.Annotations);
+        vm.ClearChartHover();
+        Assert.False(vm.IsChartHoverVisible);
+        Assert.Empty(vm.PressurePlotModel.Annotations);
         Assert.All(
             vm.PressurePlotModel.Series.Cast<LineSeries>(),
             s => Assert.All(s.Points, pt => Assert.InRange(pt.X, 21, 439)));
@@ -190,12 +287,74 @@ public sealed class MainViewModelTests : IDisposable
         await using var vm = new MainViewModel(acq, repo, export, dialog, dispatcher);
         await vm.InitializeAsync();
 
+        await WaitUntilAsync(() => vm.IsReconnectPending, TimeSpan.FromSeconds(2));
+        Assert.InRange(vm.ReconnectCountdownSeconds, 1, 2);
+        Assert.Contains("重连", vm.ReconnectCountdownText);
+
         await WaitUntilAsync(() => vm.AcquisitionState == AcquisitionState.MonitoringTrigger, TimeSpan.FromSeconds(6));
         Assert.True(client.ConnectAttempts >= 2);
+        Assert.False(vm.IsReconnectPending);
+        await WaitUntilAsync(() => vm.LastDataReceivedAt is not null, TimeSpan.FromSeconds(2));
+        Assert.Contains(vm.ActivityLogs, entry => entry.Severity == UiMessageSeverity.Warning);
+        vm.SelectedActivityLogFilter = "警告";
+        Assert.NotEmpty(vm.VisibleActivityLogs);
+        Assert.All(vm.VisibleActivityLogs, entry => Assert.Equal(UiMessageSeverity.Warning, entry.Severity));
     }
 
     [Fact]
-    public async Task ViewModel_ThreeStepWeighing_SupportsTbdFallbackAndCustomPlcAddresses()
+    public async Task ViewModel_HistoryList_FiltersSortsAndMarksLoadedRecord()
+    {
+        var factory = new TestDbContextFactory(_dbPath);
+        var repo = new TestDataRepository(factory);
+        var acq = new DataAcquisitionService(_ => new SimulatedPlcClient());
+        var export = new DataExportService();
+        var dialog = new FakeDialogService();
+        var dispatcher = new InlineDispatcherService();
+
+        await using var vm = new MainViewModel(acq, repo, export, dialog, dispatcher);
+        await vm.InitializeAsync();
+        var settings = await repo.GetOrCreateSettingsAsync();
+        var now = DateTime.Now;
+
+        var oldSession = await repo.CreateSessionAsync(now.AddDays(-20), settings, 3, 10, 400, 408);
+        await repo.CompleteSessionAsync(oldSession.Id, now.AddDays(-20).AddMinutes(5), 120, 3, 3);
+        var recentSession = await repo.CreateSessionAsync(now.AddDays(-3), settings, 3, 10, 400, 407);
+        await repo.CompleteSessionAsync(recentSession.Id, now.AddDays(-3).AddMinutes(5), 100, 3, 3);
+        var todaySession = await repo.CreateSessionAsync(now, settings, 3, 10, 400, 409);
+        await repo.CompleteSessionAsync(todaySession.Id, now.AddMinutes(5), 140, 3, 3);
+
+        await vm.RefreshHistoryCommand.ExecuteAsync(null);
+        Assert.Equal(3, vm.VisibleHistorySessions.Count);
+        Assert.Equal(todaySession.Id, vm.VisibleHistorySessions[0].Id);
+        Assert.Equal("3/3 条", vm.HistoryResultCountText);
+
+        vm.HistorySearchText = oldSession.SessionName;
+        Assert.Single(vm.VisibleHistorySessions);
+        Assert.Equal(oldSession.Id, vm.VisibleHistorySessions[0].Id);
+
+        vm.HistorySearchText = string.Empty;
+        vm.SelectedHistoryDateFilter = "最近 7 天";
+        Assert.Equal(2, vm.VisibleHistorySessions.Count);
+
+        vm.SelectedHistorySortOrder = "最早优先";
+        Assert.Equal(recentSession.Id, vm.VisibleHistorySessions[0].Id);
+
+        vm.SelectedHistoryDateFilter = "全部日期";
+        Assert.Equal(oldSession.Id, vm.VisibleHistorySessions[0].Id);
+
+        vm.SelectedHistorySession = vm.VisibleHistorySessions.Single(session => session.Id == recentSession.Id);
+        Assert.True(vm.HasSelectedHistorySelection);
+        await vm.LoadHistorySessionCommand.ExecuteAsync(null);
+        Assert.Equal(recentSession.Id, vm.LoadedHistorySessionId);
+
+        vm.HistorySearchText = oldSession.SessionName;
+        Assert.Null(vm.SelectedHistorySession);
+        Assert.False(vm.HasSelectedHistorySelection);
+        Assert.Equal(recentSession.Id, vm.LoadedHistorySessionId);
+    }
+
+    [Fact]
+    public async Task ViewModel_ThreeStepWeighing_SupportsOptionalFallbackAndCustomPlcAddresses()
     {
         var factory = new TestDbContextFactory(_dbPath);
         var repo = new TestDataRepository(factory);
@@ -209,16 +368,26 @@ public sealed class MainViewModelTests : IDisposable
         await vm.InitializeAsync();
         await WaitUntilAsync(() => vm.AcquisitionState == AcquisitionState.MonitoringTrigger, TimeSpan.FromSeconds(4));
 
-        // Optional TBD addresses default to empty and remain valid
+        // Optional addresses default to empty and remain valid
         Assert.True(vm.DustWeightChannel.IsValid);
         Assert.True(vm.BinEmptyWeightChannel.IsValid);
         Assert.True(vm.BinAfterWeightChannel.IsValid);
-        Assert.Contains("待定", vm.DustWeightChannel.ModbusMappingText);
+        Assert.Contains("当前电子秤读数", vm.DustWeightChannel.ModbusMappingText);
+        Assert.Equal("0/3 已完成", vm.WeighingProgressText);
+        Assert.True(vm.IsDustWeightStepCurrent);
+        Assert.Equal("待录入", vm.DustWeightSourceText);
 
-        // Step 1: TBD address -> reads D3014 electronic scale (10.00 g)
+        vm.DustWeight = 12.00f;
+        Assert.Equal("手工输入", vm.DustWeightSourceText);
+        Assert.True(vm.IsBinEmptyWeightStepCurrent);
+
+        // Step 1: Empty address -> reads D3014 electronic scale (10.00 g)
         client.ScaleValue = 10.00f;
         await vm.WeighDustCommand.ExecuteAsync(null);
         Assert.Equal(10.00f, vm.DustWeight, precision: 2);
+        Assert.Equal("PLC 读取", vm.DustWeightSourceText);
+        Assert.Equal("✓", vm.DustWeightStepSymbol);
+        Assert.True(vm.IsBinEmptyWeightStepCurrent);
 
         // Step 2: custom PLC address D3020 -> reads 400.00 g
         vm.BinEmptyWeightChannel.AddressText = "D3020";
@@ -228,14 +397,21 @@ public sealed class MainViewModelTests : IDisposable
         client.CustomBinEmptyValue = 400.00f;
         await vm.WeighBinEmptyCommand.ExecuteAsync(null);
         Assert.Equal(400.00f, vm.BinEmptyWeight, precision: 2);
+        Assert.Equal("PLC 读取", vm.BinEmptyWeightSourceText);
+        Assert.True(vm.IsBinAfterWeightStepCurrent);
 
         // Step 3: TBD address -> reads D3014 electronic scale (408.50 g)
         client.ScaleValue = 408.50f;
         await vm.WeighBinAfterCommand.ExecuteAsync(null);
         Assert.Equal(408.50f, vm.BinAfterWeight, precision: 2);
 
+        Assert.True(vm.IsWeighingComplete);
+        Assert.Equal("3/3 已完成", vm.WeighingProgressText);
+        Assert.Equal("PLC 读取", vm.BinAfterWeightSourceText);
         Assert.Equal(8.50f, vm.EffectiveDustWeight, precision: 2);
         Assert.Equal(85.00f, vm.DustAbilityPercent, precision: 2);
+        Assert.Equal("8.50", vm.EffectiveDustWeightResultText);
+        Assert.Equal("85.00", vm.DustAbilityPercentResultText);
     }
 
     private sealed class WeighingPlcClient : IPlcClient

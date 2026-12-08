@@ -1,13 +1,19 @@
-<Window x:Class="DustEfficiencyTest.Wpf.MainWindow"
-        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
-        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-        xmlns:oxy="http://oxyplot.org/wpf"
-        xmlns:vm="clr-namespace:DustEfficiencyTest.Wpf.ViewModels"
+<mah:MetroWindow x:Class="DustEfficiencyTest.Wpf.MainWindow"
+                 xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                 xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                 xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+                 xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+                 xmlns:mah="http://metro.mahapps.com/winfx/xaml/controls"
+                 xmlns:oxy="http://oxyplot.org/wpf"
+                 xmlns:vm="clr-namespace:DustEfficiencyTest.Wpf.ViewModels"
         mc:Ignorable="d"
         d:DataContext="{d:DesignInstance Type=vm:MainViewModel}"
         Title="除尘能效实时测试系统 (信捷PLC Modbus TCP)"
+        Icon="Assets/AppIcon.ico"
+        GlowBrush="#1F6FEB"
+        NonActiveGlowBrush="#30363D"
+        WindowTitleBrush="#10161D"
+        TitleCharacterCasing="Normal"
         Height="900"
         Width="1440"
         MinHeight="720"
@@ -33,6 +39,41 @@
             <Setter Property="CornerRadius" Value="8" />
             <Setter Property="Padding" Value="10,8" />
             <Setter Property="Margin" Value="0,0,8,0" />
+        </Style>
+
+        <Style x:Key="MetricLabelStyle" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="#8B949E" />
+            <Setter Property="FontSize" Value="11" />
+        </Style>
+
+        <Style x:Key="MetricValueStyle" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="#E6EDF3" />
+            <Setter Property="FontSize" Value="24" />
+            <Setter Property="FontWeight" Value="Bold" />
+            <Setter Property="Margin" Value="0,2,0,0" />
+        </Style>
+
+        <Style x:Key="MetricUnitStyle" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="#AAB4BF" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="VerticalAlignment" Value="Bottom" />
+            <Setter Property="Margin" Value="4,0,0,3" />
+        </Style>
+
+        <Style x:Key="WeighStepButtonStyle"
+               TargetType="Button"
+               BasedOn="{StaticResource WeighButtonStyle}">
+            <Setter Property="Padding" Value="8,5" />
+            <Setter Property="MinWidth" Value="68" />
+            <Setter Property="MinHeight" Value="32" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding Tag, RelativeSource={RelativeSource Self}}" Value="True">
+                    <Setter Property="Background" Value="#8957E5" />
+                    <Setter Property="Foreground" Value="#FFFFFF" />
+                    <Setter Property="BorderBrush" Value="#A371F7" />
+                </DataTrigger>
+            </Style.Triggers>
         </Style>
 
         <Style x:Key="DarkTabItemStyle" TargetType="TabItem">
@@ -64,6 +105,166 @@
         </Style>
     </Window.Resources>
 
+    <mah:MetroWindow.InputBindings>
+        <KeyBinding Key="O" Modifiers="Control" Command="{Binding OpenSettingsCommand}" />
+        <KeyBinding Key="D" Modifiers="Control" Command="{Binding OpenSimulationToolsCommand}" />
+        <KeyBinding Key="R" Modifiers="Control" Command="{Binding ResetZoomCommand}" />
+        <KeyBinding Key="C" Modifiers="Control+Shift" Command="{Binding ClearChartsCommand}" />
+        <KeyBinding Key="E" Modifiers="Control" Command="{Binding ExportExcelCommand}" />
+        <KeyBinding Key="E" Modifiers="Control+Shift" Command="{Binding ExportCsvCommand}" />
+        <KeyBinding Key="F6" Command="{Binding RunAutoSimulationCommand}" />
+        <KeyBinding Key="D1" Modifiers="Control" Command="{Binding SimTriggerOnCommand}" />
+        <KeyBinding Key="D2" Modifiers="Control" Command="{Binding SimTriggerOffCommand}" />
+        <KeyBinding Key="D3" Modifiers="Control" Command="{Binding SimNextCycleCommand}" />
+        <KeyBinding Key="D1" Modifiers="Alt" Command="{Binding WeighDustCommand}" />
+        <KeyBinding Key="D2" Modifiers="Alt" Command="{Binding WeighBinEmptyCommand}" />
+        <KeyBinding Key="D3" Modifiers="Alt" Command="{Binding WeighBinAfterCommand}" />
+        <KeyBinding Key="F5" Command="{Binding RefreshHistoryCommand}" />
+        <KeyBinding Key="L" Modifiers="Control" Command="{Binding LoadHistorySessionCommand}" />
+        <KeyBinding Key="S" Modifiers="Control+Shift" Command="{Binding ExportHistoryCsvCommand}" />
+        <KeyBinding Key="X" Modifiers="Control+Shift" Command="{Binding ExportHistoryExcelCommand}" />
+        <KeyBinding Key="Delete" Modifiers="Control" Command="{Binding DeleteHistorySessionCommand}" />
+    </mah:MetroWindow.InputBindings>
+
+    <mah:MetroWindow.Flyouts>
+        <mah:FlyoutsControl>
+            <mah:Flyout Header="演示 / 调试工具"
+                        Position="Right"
+                        Width="360"
+                        IsOpen="{Binding IsSimulationToolsOpen, Mode=TwoWay}"
+                        IsModal="False"
+                        Background="#161B22"
+                        Foreground="#E6EDF3">
+                <ScrollViewer VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel Margin="22,10,22,24">
+                        <TextBlock Text="仿真与调试操作独立于日常生产操作，避免误触真实设备流程。"
+                                   Foreground="#8B949E"
+                                   FontSize="12"
+                                   TextWrapping="Wrap"
+                                   Margin="0,0,0,16" />
+
+                        <Border Background="#0D1117"
+                                BorderBrush="#30363D"
+                                BorderThickness="1"
+                                CornerRadius="7"
+                                Padding="14">
+                            <StackPanel>
+                                <CheckBox Content="启用仿真 PLC"
+                                          IsChecked="{Binding UseSimulator}"
+                                          Foreground="#E6EDF3"
+                                          FontWeight="SemiBold"
+                                          ToolTip="关闭时恢复连接真实 PLC；开启时使用内置模拟 PLC" />
+                                <TextBlock Text="用于调试通讯、曲线采集和完整测试流程。"
+                                           Foreground="#8B949E"
+                                           FontSize="11"
+                                           TextWrapping="Wrap"
+                                           Margin="0,6,0,0" />
+                            </StackPanel>
+                        </Border>
+
+                        <Button Command="{Binding RunAutoSimulationCommand}"
+                                Style="{StaticResource WarningButtonStyle}"
+                                Padding="12,9"
+                                Margin="0,12,0,18"
+                                AutomationProperties.AcceleratorKey="F6"
+                                ToolTip="切换到模拟 PLC，并连续自动采集 3 次曲线 (F6)">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="一键仿真"
+                                           FontWeight="SemiBold" />
+                                <TextBlock Text="  ·  3 次"
+                                           Foreground="#F0DCA7" />
+                            </StackPanel>
+                        </Button>
+
+                        <StackPanel Visibility="{Binding UseSimulator, Converter={StaticResource BoolToVisibilityConverter}}">
+                            <TextBlock Text="手动模拟"
+                                       Foreground="#E6EDF3"
+                                       FontSize="14"
+                                       FontWeight="Bold"
+                                       Margin="0,0,0,5" />
+                            <TextBlock Text="手动控制模拟 PLC 的允许采集信号与吸尘次数。"
+                                       Foreground="#8B949E"
+                                       FontSize="11"
+                                       TextWrapping="Wrap"
+                                       Margin="0,0,0,12" />
+
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="8" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Button Grid.Column="0"
+                                        Content="允许采集"
+                                        Command="{Binding SimTriggerOnCommand}"
+                                        Style="{StaticResource WarningButtonStyle}"
+                                        Padding="10,8"
+                                        AutomationProperties.AcceleratorKey="Ctrl+1"
+                                        ToolTip="将模拟触发地址设置为 1 (Ctrl+1)" />
+                                <Button Grid.Column="2"
+                                        Content="停止采集"
+                                        Command="{Binding SimTriggerOffCommand}"
+                                        Style="{StaticResource SecondaryButtonStyle}"
+                                        Padding="10,8"
+                                        AutomationProperties.AcceleratorKey="Ctrl+2"
+                                        ToolTip="将模拟触发地址设置为 0 (Ctrl+2)" />
+                            </Grid>
+
+                            <Button Command="{Binding SimNextCycleCommand}"
+                                    Style="{StaticResource PrimaryButtonStyle}"
+                                    Padding="10,8"
+                                    Margin="0,8,0,0"
+                                    AutomationProperties.AcceleratorKey="Ctrl+3"
+                                    ToolTip="将模拟采集次数切换到下一次 (Ctrl+3)">
+                                <TextBlock>
+                                    <Run Text="切换下一次（当前 " />
+                                    <Run Text="{Binding SimulatorCycleCount, Mode=OneWay}" />
+                                    <Run Text=" 次）" />
+                                </TextBlock>
+                            </Button>
+
+                            <Border Background="#10161D"
+                                    BorderBrush="#30363D"
+                                    BorderThickness="1"
+                                    CornerRadius="6"
+                                    Padding="12,10"
+                                    Margin="0,14,0,0">
+                                <Grid>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="8" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Row="0" Grid.Column="0"
+                                               Text="采集状态"
+                                               Foreground="#8B949E" />
+                                    <TextBlock Grid.Row="0" Grid.Column="1"
+                                               Text="{Binding AcquisitionState, Converter={StaticResource AcquisitionStateToTextConverter}}"
+                                               Foreground="#E6EDF3"
+                                               FontWeight="SemiBold"
+                                               HorizontalAlignment="Right" />
+                                    <TextBlock Grid.Row="2" Grid.Column="0"
+                                               Text="触发地址值"
+                                               Foreground="#8B949E" />
+                                    <TextBlock Grid.Row="2" Grid.Column="1"
+                                               Text="{Binding CurrentTriggerValue, Mode=OneWay}"
+                                               Foreground="#58A6FF"
+                                               FontWeight="SemiBold"
+                                               HorizontalAlignment="Right" />
+                                </Grid>
+                            </Border>
+                        </StackPanel>
+                    </StackPanel>
+                </ScrollViewer>
+            </mah:Flyout>
+        </mah:FlyoutsControl>
+    </mah:MetroWindow.Flyouts>
+
     <Grid Margin="12,10,12,10">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
@@ -74,76 +275,95 @@
         <!-- Top Header Bar (Matches old dark header bar layout) -->
         <Border Grid.Row="0" Style="{StaticResource MainCardStyle}" Padding="14,10" Margin="0,0,0,10">
             <DockPanel LastChildFill="False">
-                <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
-                    <TextBlock Text="除尘能效实时测试系统"
-                               Foreground="#E6EDF3"
-                               FontSize="18"
-                               FontWeight="Bold"
-                               VerticalAlignment="Center" />
+                <StackPanel DockPanel.Dock="Left" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="除尘能效实时测试系统"
+                                   Foreground="#E6EDF3"
+                                   FontSize="18"
+                                   FontWeight="Bold"
+                                   VerticalAlignment="Center" />
 
-                    <Border Background="{Binding AcquisitionState, Converter={StaticResource AcquisitionStateToBrushConverter}}"
-                            CornerRadius="12"
-                            Padding="10,3"
-                            Margin="14,0,0,0"
-                            VerticalAlignment="Center">
-                        <TextBlock Text="{Binding AcquisitionState, Converter={StaticResource AcquisitionStateToTextConverter}}"
-                                   Foreground="White"
-                                   FontSize="12"
-                                   FontWeight="SemiBold" />
-                    </Border>
+                        <Border Background="{Binding AcquisitionState, Converter={StaticResource AcquisitionStateToBrushConverter}}"
+                                CornerRadius="12"
+                                Padding="10,3"
+                                Margin="12,0,0,0"
+                                VerticalAlignment="Center">
+                            <TextBlock Text="{Binding AcquisitionState, Converter={StaticResource AcquisitionStateToTextConverter}}"
+                                       Foreground="White"
+                                       FontSize="12"
+                                       FontWeight="SemiBold" />
+                        </Border>
 
-                    <TextBlock Text="{Binding CurrentSessionTitle}"
+                        <Border Background="#261A13"
+                                BorderBrush="#713B1F"
+                                BorderThickness="1"
+                                CornerRadius="10"
+                                Padding="8,2"
+                                Margin="8,0,0,0"
+                                VerticalAlignment="Center"
+                                Visibility="{Binding IsReconnectPending, Converter={StaticResource BoolToVisibilityConverter}}">
+                            <TextBlock Text="{Binding ReconnectCountdownText, Mode=OneWay}"
+                                       Foreground="#FFA657"
+                                       FontSize="10"
+                                       FontWeight="SemiBold" />
+                        </Border>
+                    </StackPanel>
+
+                    <TextBlock Margin="0,4,0,0"
                                Foreground="#8B949E"
-                               FontSize="12"
-                               Margin="14,0,0,0"
-                               VerticalAlignment="Center" />
+                               FontSize="11"
+                               TextTrimming="CharacterEllipsis"
+                               MaxWidth="720"
+                               ToolTip="{Binding CurrentSessionTitle}">
+                        <Run Text="{Binding ConnectionModeText, Mode=OneWay}"
+                             Foreground="#A8D1F7"
+                             FontWeight="SemiBold" />
+                        <Run Text="  ·  " />
+                        <Run Text="{Binding ConnectionTargetText, Mode=OneWay}" />
+                        <Run Text="  ·  采样 " />
+                        <Run Text="{Binding SampleIntervalMs, Mode=OneWay}"
+                             Foreground="#E6EDF3" />
+                        <Run Text=" ms  ·  " />
+                        <Run Text="{Binding CurrentSessionTitle, Mode=OneWay}" />
+                    </TextBlock>
                 </StackPanel>
 
                 <WrapPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                    <CheckBox Content="仿真模式"
-                              IsChecked="{Binding UseSimulator}"
-                              Foreground="#E6EDF3"
-                              VerticalAlignment="Center"
-                              Margin="0,0,10,0"
-                              ToolTip="无需真实PLC即可自动切换至内置模拟PLC通讯与绘图" />
-                    <Button Content="一键仿真 (3次)"
-                            Command="{Binding RunAutoSimulationCommand}"
-                            Style="{StaticResource WarningButtonStyle}"
-                            Margin="0,0,8,0"
-                            ToolTip="自动连接模拟PLC并连续仿真采集3次曲线" />
                     <Button Content="系统设置"
                             Command="{Binding OpenSettingsCommand}"
                             Style="{StaticResource SecondaryButtonStyle}"
-                            Margin="0,0,8,0" />
+                            Margin="0,0,8,0"
+                            AutomationProperties.AcceleratorKey="Ctrl+O"
+                            ToolTip="打开 PLC 通讯、采集和地址配置 (Ctrl+O)" />
 
-                    <StackPanel Orientation="Horizontal"
-                                Visibility="{Binding UseSimulator, Converter={StaticResource BoolToVisibilityConverter}}"
-                                Margin="0,0,8,0">
-                        <Button Content="触发=1"
-                                Command="{Binding SimTriggerOnCommand}"
-                                Style="{StaticResource WarningButtonStyle}"
-                                Margin="0,0,4,0" />
-                        <Button Content="触发=0"
-                                Command="{Binding SimTriggerOffCommand}"
-                                Style="{StaticResource SecondaryButtonStyle}"
-                                Margin="0,0,4,0" />
-                        <Button Command="{Binding SimNextCycleCommand}"
-                                Style="{StaticResource PrimaryButtonStyle}">
-                            <TextBlock>
-                                <Run Text="次数+1 (" />
-                                <Run Text="{Binding SimulatorCycleCount, Mode=OneWay}" />
-                                <Run Text=")" />
-                            </TextBlock>
-                        </Button>
-                    </StackPanel>
+                    <Button Command="{Binding OpenSimulationToolsCommand}"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            Margin="0,0,8,0"
+                            AutomationProperties.Name="打开演示和调试工具"
+                            AutomationProperties.AcceleratorKey="Ctrl+D"
+                            ToolTip="打开仿真 PLC 与调试操作面板 (Ctrl+D)">
+                        <StackPanel Orientation="Horizontal">
+                            <Ellipse Width="7"
+                                     Height="7"
+                                     Fill="#3FB950"
+                                     Margin="0,0,6,0"
+                                     VerticalAlignment="Center"
+                                     Visibility="{Binding UseSimulator, Converter={StaticResource BoolToVisibilityConverter}}" />
+                            <TextBlock Text="演示 / 调试工具" />
+                        </StackPanel>
+                    </Button>
 
                     <Button Content="重置缩放"
                             Command="{Binding ResetZoomCommand}"
                             Style="{StaticResource SecondaryButtonStyle}"
-                            Margin="0,0,6,0" />
+                            Margin="0,0,6,0"
+                            AutomationProperties.AcceleratorKey="Ctrl+R"
+                            ToolTip="恢复四张曲线的自动缩放范围 (Ctrl+R)" />
                     <Button Content="清空曲线"
                             Command="{Binding ClearChartsCommand}"
-                            Style="{StaticResource SecondaryButtonStyle}" />
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            AutomationProperties.AcceleratorKey="Ctrl+Shift+C"
+                            ToolTip="清空当前视图及采集曲线 (Ctrl+Shift+C)" />
                 </WrapPanel>
             </DockPanel>
         </Border>
@@ -153,7 +373,7 @@
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="618*" />
                 <ColumnDefinition Width="12" />
-                <ColumnDefinition Width="382*" MinWidth="390" />
+                <ColumnDefinition Width="382*" MinWidth="420" />
             </Grid.ColumnDefinitions>
 
             <!-- LEFT SIDE (61.8%): Metric Cards Row + Real-Time 2x2 Curves Card -->
@@ -164,40 +384,59 @@
                     <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
 
-                <!-- Metric Cards (Old Program Accent Palette: #00D4AA, #3FB950, #FFA500, #F85149, #A371F7, #58A6FF) -->
-                <UniformGrid Grid.Row="0" Columns="6">
+                <!-- Metric Cards -->
+                <UniformGrid Grid.Row="0"
+                             Columns="{Binding RelativeSource={RelativeSource AncestorType={x:Type Window}},
+                                               Path=ActualWidth,
+                                               Converter={StaticResource WindowWidthToMetricColumnsConverter}}">
                     <Border Style="{StaticResource MetricCardStyle}">
                         <StackPanel>
-                            <TextBlock Text="压力" FontSize="11" Foreground="#8B949E" />
-                            <TextBlock Text="{Binding LatestPressure, StringFormat=F2}" FontSize="20" FontWeight="Bold" Foreground="#F85149" />
-                            <TextBlock Text="实时压力" FontSize="10" Foreground="#8B949E" />
+                            <TextBlock Text="压力" Style="{StaticResource MetricLabelStyle}" />
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="{Binding LatestPressure, StringFormat=F2}"
+                                           Style="{StaticResource MetricValueStyle}" />
+                                <TextBlock Text="N" Style="{StaticResource MetricUnitStyle}" />
+                            </StackPanel>
                         </StackPanel>
                     </Border>
                     <Border Style="{StaticResource MetricCardStyle}">
                         <StackPanel>
-                            <TextBlock Text="电压 (V)" FontSize="11" Foreground="#8B949E" />
-                            <TextBlock Text="{Binding LatestVoltage, StringFormat=F2}" FontSize="20" FontWeight="Bold" Foreground="#00D4AA" />
-                            <TextBlock Text="实时电压" FontSize="10" Foreground="#8B949E" />
+                            <TextBlock Text="电压" Style="{StaticResource MetricLabelStyle}" />
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="{Binding LatestVoltage, StringFormat=F2}"
+                                           Style="{StaticResource MetricValueStyle}" />
+                                <TextBlock Text="V" Style="{StaticResource MetricUnitStyle}" />
+                            </StackPanel>
                         </StackPanel>
                     </Border>
                     <Border Style="{StaticResource MetricCardStyle}">
                         <StackPanel>
-                            <TextBlock Text="电流 (A)" FontSize="11" Foreground="#8B949E" />
-                            <TextBlock Text="{Binding LatestCurrent, StringFormat=F2}" FontSize="20" FontWeight="Bold" Foreground="#3FB950" />
-                            <TextBlock Text="实时电流" FontSize="10" Foreground="#8B949E" />
+                            <TextBlock Text="电流" Style="{StaticResource MetricLabelStyle}" />
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="{Binding LatestCurrent, StringFormat=F2}"
+                                           Style="{StaticResource MetricValueStyle}" />
+                                <TextBlock Text="A" Style="{StaticResource MetricUnitStyle}" />
+                            </StackPanel>
                         </StackPanel>
                     </Border>
                     <Border Style="{StaticResource MetricCardStyle}">
                         <StackPanel>
-                            <TextBlock Text="功率 (W)" FontSize="11" Foreground="#8B949E" />
-                            <TextBlock Text="{Binding LatestPower, StringFormat=F2}" FontSize="20" FontWeight="Bold" Foreground="#FFA500" />
-                            <TextBlock Text="实时功率" FontSize="10" Foreground="#8B949E" />
+                            <TextBlock Text="功率" Style="{StaticResource MetricLabelStyle}" />
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="{Binding LatestPower, StringFormat=F2}"
+                                           Style="{StaticResource MetricValueStyle}" />
+                                <TextBlock Text="W" Style="{StaticResource MetricUnitStyle}" />
+                            </StackPanel>
                         </StackPanel>
                     </Border>
                     <Border Style="{StaticResource MetricCardStyle}">
                         <StackPanel>
-                            <TextBlock Text="实时距离 (mm)" FontSize="11" Foreground="#8B949E" />
-                            <TextBlock Text="{Binding LatestDistance}" FontSize="20" FontWeight="Bold" Foreground="#58A6FF" />
+                            <TextBlock Text="移动距离" Style="{StaticResource MetricLabelStyle}" />
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="{Binding LatestDistance}"
+                                           Style="{StaticResource MetricValueStyle}" />
+                                <TextBlock Text="mm" Style="{StaticResource MetricUnitStyle}" />
+                            </StackPanel>
                             <TextBlock FontSize="10" Foreground="#8B949E">
                                 <Run Text="区间 (" />
                                 <Run Text="{Binding LatestStartPosition, Mode=OneWay}" />
@@ -209,8 +448,12 @@
                     </Border>
                     <Border Style="{StaticResource MetricCardStyle}" Margin="0">
                         <StackPanel>
-                            <TextBlock Text="电子秤 (g)" FontSize="11" Foreground="#8B949E" />
-                            <TextBlock Text="{Binding LatestScaleWeight, StringFormat=F2}" FontSize="20" FontWeight="Bold" Foreground="#A371F7" />
+                            <TextBlock Text="电子秤" Style="{StaticResource MetricLabelStyle}" />
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="{Binding LatestScaleWeight, StringFormat=F2}"
+                                           Style="{StaticResource MetricValueStyle}" />
+                                <TextBlock Text="g" Style="{StaticResource MetricUnitStyle}" />
+                            </StackPanel>
                             <TextBlock FontSize="10" Foreground="#8B949E">
                                 <Run Text="第 " />
                                 <Run Text="{Binding CurrentCycleNumber, Mode=OneWay}" />
@@ -253,20 +496,86 @@
                             </TextBlock>
                         </DockPanel>
 
-                        <UniformGrid Grid.Row="1" Rows="2" Columns="2">
-                            <Border Background="#0D1117" CornerRadius="6" BorderBrush="#30363D" BorderThickness="1" Margin="0,0,5,5" Padding="4">
-                                <oxy:PlotView Model="{Binding PressurePlotModel}" Background="#0D1117" />
+                        <Grid Grid.Row="1">
+                            <UniformGrid Rows="2" Columns="2">
+                                <Border Background="#0D1117" CornerRadius="6" BorderBrush="#30363D" BorderThickness="1" Margin="0,0,5,5" Padding="4">
+                                    <oxy:PlotView Model="{Binding PressurePlotModel}"
+                                                  Background="#0D1117"
+                                                  MouseMove="OnPlotMouseMove"
+                                                  MouseLeave="OnPlotMouseLeave" />
+                                </Border>
+                                <Border Background="#0D1117" CornerRadius="6" BorderBrush="#30363D" BorderThickness="1" Margin="5,0,0,5" Padding="4">
+                                    <oxy:PlotView Model="{Binding VoltagePlotModel}"
+                                                  Background="#0D1117"
+                                                  MouseMove="OnPlotMouseMove"
+                                                  MouseLeave="OnPlotMouseLeave" />
+                                </Border>
+                                <Border Background="#0D1117" CornerRadius="6" BorderBrush="#30363D" BorderThickness="1" Margin="0,5,5,0" Padding="4">
+                                    <oxy:PlotView Model="{Binding CurrentPlotModel}"
+                                                  Background="#0D1117"
+                                                  MouseMove="OnPlotMouseMove"
+                                                  MouseLeave="OnPlotMouseLeave" />
+                                </Border>
+                                <Border Background="#0D1117" CornerRadius="6" BorderBrush="#30363D" BorderThickness="1" Margin="5,5,0,0" Padding="4">
+                                    <oxy:PlotView Model="{Binding PowerPlotModel}"
+                                                  Background="#0D1117"
+                                                  MouseMove="OnPlotMouseMove"
+                                                  MouseLeave="OnPlotMouseLeave" />
+                                </Border>
+                            </UniformGrid>
+
+                            <Border Background="#E61A2028"
+                                    BorderBrush="#30363D"
+                                    BorderThickness="1"
+                                    CornerRadius="6"
+                                    Padding="10,6"
+                                    Margin="14,8,14,0"
+                                    HorizontalAlignment="Center"
+                                    VerticalAlignment="Top"
+                                    IsHitTestVisible="False"
+                                    Visibility="{Binding IsChartHoverVisible, Converter={StaticResource BoolToVisibilityConverter}}">
+                                <TextBlock Text="{Binding ChartHoverSummaryText, Mode=OneWay}"
+                                           Foreground="#E6EDF3"
+                                           FontSize="11"
+                                           FontWeight="SemiBold"
+                                           TextWrapping="Wrap"
+                                           TextAlignment="Center"
+                                           MaxWidth="680" />
                             </Border>
-                            <Border Background="#0D1117" CornerRadius="6" BorderBrush="#30363D" BorderThickness="1" Margin="5,0,0,5" Padding="4">
-                                <oxy:PlotView Model="{Binding VoltagePlotModel}" Background="#0D1117" />
+
+                            <Border Background="#D90D1117"
+                                    CornerRadius="6"
+                                    IsHitTestVisible="False"
+                                    Visibility="{Binding IsChartEmpty, Converter={StaticResource BoolToVisibilityConverter}}">
+                                <Border HorizontalAlignment="Center"
+                                        VerticalAlignment="Center"
+                                        Background="#E6161B22"
+                                        BorderBrush="#30363D"
+                                        BorderThickness="1"
+                                        CornerRadius="9"
+                                        Padding="24,18"
+                                        MaxWidth="430">
+                                    <StackPanel>
+                                        <Ellipse Width="10"
+                                                 Height="10"
+                                                 Fill="#58A6FF"
+                                                 HorizontalAlignment="Center"
+                                                 Margin="0,0,0,10" />
+                                        <TextBlock Text="{Binding ChartEmptyStateTitle, Mode=OneWay}"
+                                                   Foreground="#E6EDF3"
+                                                   FontSize="18"
+                                                   FontWeight="Bold"
+                                                   HorizontalAlignment="Center" />
+                                        <TextBlock Text="{Binding ChartEmptyStateDetail, Mode=OneWay}"
+                                                   Foreground="#8B949E"
+                                                   FontSize="12"
+                                                   TextWrapping="Wrap"
+                                                   TextAlignment="Center"
+                                                   Margin="0,7,0,0" />
+                                    </StackPanel>
+                                </Border>
                             </Border>
-                            <Border Background="#0D1117" CornerRadius="6" BorderBrush="#30363D" BorderThickness="1" Margin="0,5,5,0" Padding="4">
-                                <oxy:PlotView Model="{Binding CurrentPlotModel}" Background="#0D1117" />
-                            </Border>
-                            <Border Background="#0D1117" CornerRadius="6" BorderBrush="#30363D" BorderThickness="1" Margin="5,5,0,0" Padding="4">
-                                <oxy:PlotView Model="{Binding PowerPlotModel}" Background="#0D1117" />
-                            </Border>
-                        </UniformGrid>
+                        </Grid>
                     </Grid>
                 </Border>
             </Grid>
@@ -281,94 +590,331 @@
                         <RowDefinition Height="*" />
                     </Grid.RowDefinitions>
 
-                    <!-- Section 1: 3-Step Weighing (Matches old right panel) -->
+                    <!-- Section 1: 3-Step Weighing -->
                     <StackPanel Grid.Row="0">
                         <DockPanel Margin="0,0,0,8" LastChildFill="False">
-                            <TextBlock DockPanel.Dock="Left" Text="称重与除尘能力" FontSize="14" FontWeight="Bold" Foreground="#E6EDF3" />
-                            <TextBlock DockPanel.Dock="Right" Text="支持直接采秤或手工输入" FontSize="11" Foreground="#8B949E" VerticalAlignment="Center" />
+                            <StackPanel DockPanel.Dock="Left">
+                                <TextBlock Text="称重与除尘能力" FontSize="14" FontWeight="Bold" Foreground="#E6EDF3" />
+                                <TextBlock Text="按顺序完成称重，支持 PLC 读秤或手工输入"
+                                           FontSize="10.5"
+                                           Foreground="#8B949E"
+                                           Margin="0,3,0,0" />
+                            </StackPanel>
+                            <Border DockPanel.Dock="Right"
+                                    Background="#0D1117"
+                                    BorderBrush="#30363D"
+                                    BorderThickness="1"
+                                    CornerRadius="10"
+                                    Padding="8,3"
+                                    VerticalAlignment="Center">
+                                <TextBlock Text="{Binding WeighingProgressText, Mode=OneWay}"
+                                           Foreground="#A8D1F7"
+                                           FontSize="10"
+                                           FontWeight="SemiBold" />
+                            </Border>
                         </DockPanel>
 
-                        <Grid Margin="0,0,0,8">
-                            <Grid.RowDefinitions>
-                                <RowDefinition Height="Auto" />
-                                <RowDefinition Height="Auto" />
-                                <RowDefinition Height="Auto" />
-                            </Grid.RowDefinitions>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="105" />
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="22" />
-                                <ColumnDefinition Width="118" />
-                            </Grid.ColumnDefinitions>
+                        <Border Background="#10161D"
+                                BorderBrush="#30363D"
+                                BorderThickness="1"
+                                CornerRadius="7"
+                                Padding="10,8"
+                                Margin="0,0,0,6">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="28" />
+                                    <ColumnDefinition Width="8" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="8" />
+                                    <ColumnDefinition Width="68" />
+                                    <ColumnDefinition Width="18" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <Border Grid.Column="0"
+                                        Width="26"
+                                        Height="26"
+                                        CornerRadius="13"
+                                        VerticalAlignment="Center">
+                                    <Border.Style>
+                                        <Style TargetType="Border">
+                                            <Setter Property="Background" Value="#21262D" />
+                                            <Setter Property="BorderBrush" Value="#30363D" />
+                                            <Setter Property="BorderThickness" Value="1" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsDustWeightStepCurrent}" Value="True">
+                                                    <Setter Property="Background" Value="#3D2A5F" />
+                                                    <Setter Property="BorderBrush" Value="#A371F7" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding IsDustWeightStepComplete}" Value="True">
+                                                    <Setter Property="Background" Value="#173B22" />
+                                                    <Setter Property="BorderBrush" Value="#3FB950" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Border.Style>
+                                    <TextBlock Text="{Binding DustWeightStepSymbol, Mode=OneWay}"
+                                               Foreground="#FFFFFF"
+                                               FontSize="12"
+                                               FontWeight="Bold"
+                                               HorizontalAlignment="Center"
+                                               VerticalAlignment="Center" />
+                                </Border>
+                                <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                                    <TextBlock Text="灰尘重量" Foreground="#E6EDF3" FontWeight="SemiBold" />
+                                    <TextBlock Text="{Binding DustWeightSourceText, Mode=OneWay}"
+                                               Foreground="#8B949E"
+                                               FontSize="10"
+                                               Margin="0,2,0,0" />
+                                </StackPanel>
+                                <TextBox Grid.Column="4"
+                                         Text="{Binding DustWeight, StringFormat=F2, UpdateSourceTrigger=LostFocus}"
+                                         Style="{StaticResource DarkTextBoxStyle}"
+                                         TextAlignment="Right"
+                                         FontWeight="SemiBold"
+                                         VerticalAlignment="Center"
+                                         ToolTip="可直接手工输入撒灰重量" />
+                                <TextBlock Grid.Column="5"
+                                           Text="g"
+                                           Foreground="#8B949E"
+                                           HorizontalAlignment="Center"
+                                           VerticalAlignment="Center" />
+                                <Button Grid.Column="6"
+                                        Content="读取"
+                                        Command="{Binding WeighDustCommand}"
+                                        Style="{StaticResource WeighStepButtonStyle}"
+                                        Tag="{Binding IsDustWeightStepCurrent, Mode=OneWay}"
+                                        AutomationProperties.AcceleratorKey="Alt+1"
+                                        ToolTip="从 PLC 或当前电子秤读取灰尘重量 (Alt+1)" />
+                            </Grid>
+                        </Border>
 
-                            <!-- Step 1: 灰尘称重 -->
-                            <TextBlock Grid.Row="0" Grid.Column="0" Text="灰尘称重" Foreground="#8B949E" VerticalAlignment="Center" Margin="0,4" />
-                            <TextBox Grid.Row="0" Grid.Column="1"
-                                     Text="{Binding DustWeight, StringFormat=F2, UpdateSourceTrigger=LostFocus}"
-                                     Style="{StaticResource DarkTextBoxStyle}"
-                                     TextAlignment="Right"
-                                     FontWeight="SemiBold"
-                                     Margin="0,4" />
-                            <TextBlock Grid.Row="0" Grid.Column="2" Text="g" Foreground="#8B949E" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                            <Button Grid.Row="0" Grid.Column="3"
-                                    Content="灰尘称重"
-                                    Command="{Binding WeighDustCommand}"
-                                    Style="{StaticResource WeighButtonStyle}"
-                                    Margin="4,4,0,4" />
+                        <Border Background="#10161D"
+                                BorderBrush="#30363D"
+                                BorderThickness="1"
+                                CornerRadius="7"
+                                Padding="10,8"
+                                Margin="0,0,0,6">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="28" />
+                                    <ColumnDefinition Width="8" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="8" />
+                                    <ColumnDefinition Width="68" />
+                                    <ColumnDefinition Width="18" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <Border Grid.Column="0"
+                                        Width="26"
+                                        Height="26"
+                                        CornerRadius="13"
+                                        VerticalAlignment="Center">
+                                    <Border.Style>
+                                        <Style TargetType="Border">
+                                            <Setter Property="Background" Value="#21262D" />
+                                            <Setter Property="BorderBrush" Value="#30363D" />
+                                            <Setter Property="BorderThickness" Value="1" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsBinEmptyWeightStepCurrent}" Value="True">
+                                                    <Setter Property="Background" Value="#3D2A5F" />
+                                                    <Setter Property="BorderBrush" Value="#A371F7" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding IsBinEmptyWeightStepComplete}" Value="True">
+                                                    <Setter Property="Background" Value="#173B22" />
+                                                    <Setter Property="BorderBrush" Value="#3FB950" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Border.Style>
+                                    <TextBlock Text="{Binding BinEmptyWeightStepSymbol, Mode=OneWay}"
+                                               Foreground="#FFFFFF"
+                                               FontSize="12"
+                                               FontWeight="Bold"
+                                               HorizontalAlignment="Center"
+                                               VerticalAlignment="Center" />
+                                </Border>
+                                <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                                    <TextBlock Text="尘桶净重" Foreground="#E6EDF3" FontWeight="SemiBold" />
+                                    <TextBlock Text="{Binding BinEmptyWeightSourceText, Mode=OneWay}"
+                                               Foreground="#8B949E"
+                                               FontSize="10"
+                                               Margin="0,2,0,0" />
+                                </StackPanel>
+                                <TextBox Grid.Column="4"
+                                         Text="{Binding BinEmptyWeight, StringFormat=F2, UpdateSourceTrigger=LostFocus}"
+                                         Style="{StaticResource DarkTextBoxStyle}"
+                                         TextAlignment="Right"
+                                         FontWeight="SemiBold"
+                                         VerticalAlignment="Center"
+                                         ToolTip="可直接手工输入尘桶净重" />
+                                <TextBlock Grid.Column="5"
+                                           Text="g"
+                                           Foreground="#8B949E"
+                                           HorizontalAlignment="Center"
+                                           VerticalAlignment="Center" />
+                                <Button Grid.Column="6"
+                                        Content="读取"
+                                        Command="{Binding WeighBinEmptyCommand}"
+                                        Style="{StaticResource WeighStepButtonStyle}"
+                                        Tag="{Binding IsBinEmptyWeightStepCurrent, Mode=OneWay}"
+                                        AutomationProperties.AcceleratorKey="Alt+2"
+                                        ToolTip="从 PLC 或当前电子秤读取尘桶净重 (Alt+2)" />
+                            </Grid>
+                        </Border>
 
-                            <!-- Step 2: 尘桶净重称重 -->
-                            <TextBlock Grid.Row="1" Grid.Column="0" Text="尘桶净重称重" Foreground="#8B949E" VerticalAlignment="Center" Margin="0,4" />
-                            <TextBox Grid.Row="1" Grid.Column="1"
-                                     Text="{Binding BinEmptyWeight, StringFormat=F2, UpdateSourceTrigger=LostFocus}"
-                                     Style="{StaticResource DarkTextBoxStyle}"
-                                     TextAlignment="Right"
-                                     FontWeight="SemiBold"
-                                     Margin="0,4" />
-                            <TextBlock Grid.Row="1" Grid.Column="2" Text="g" Foreground="#8B949E" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                            <Button Grid.Row="1" Grid.Column="3"
-                                    Content="尘桶净重称重"
-                                    Command="{Binding WeighBinEmptyCommand}"
-                                    Style="{StaticResource WeighButtonStyle}"
-                                    Margin="4,4,0,4" />
-
-                            <!-- Step 3: 尘桶吸尘后称重 -->
-                            <TextBlock Grid.Row="2" Grid.Column="0" Text="尘桶吸尘后称重" Foreground="#8B949E" VerticalAlignment="Center" Margin="0,4" />
-                            <TextBox Grid.Row="2" Grid.Column="1"
-                                     Text="{Binding BinAfterWeight, StringFormat=F2, UpdateSourceTrigger=LostFocus}"
-                                     Style="{StaticResource DarkTextBoxStyle}"
-                                     TextAlignment="Right"
-                                     FontWeight="SemiBold"
-                                     Margin="0,4" />
-                            <TextBlock Grid.Row="2" Grid.Column="2" Text="g" Foreground="#8B949E" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                            <Button Grid.Row="2" Grid.Column="3"
-                                    Content="尘桶吸尘后称重"
-                                    Command="{Binding WeighBinAfterCommand}"
-                                    Style="{StaticResource WeighButtonStyle}"
-                                    Margin="4,4,0,4" />
-                        </Grid>
+                        <Border Background="#10161D"
+                                BorderBrush="#30363D"
+                                BorderThickness="1"
+                                CornerRadius="7"
+                                Padding="10,8">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="28" />
+                                    <ColumnDefinition Width="8" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="8" />
+                                    <ColumnDefinition Width="68" />
+                                    <ColumnDefinition Width="18" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <Border Grid.Column="0"
+                                        Width="26"
+                                        Height="26"
+                                        CornerRadius="13"
+                                        VerticalAlignment="Center">
+                                    <Border.Style>
+                                        <Style TargetType="Border">
+                                            <Setter Property="Background" Value="#21262D" />
+                                            <Setter Property="BorderBrush" Value="#30363D" />
+                                            <Setter Property="BorderThickness" Value="1" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsBinAfterWeightStepCurrent}" Value="True">
+                                                    <Setter Property="Background" Value="#3D2A5F" />
+                                                    <Setter Property="BorderBrush" Value="#A371F7" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding IsBinAfterWeightStepComplete}" Value="True">
+                                                    <Setter Property="Background" Value="#173B22" />
+                                                    <Setter Property="BorderBrush" Value="#3FB950" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Border.Style>
+                                    <TextBlock Text="{Binding BinAfterWeightStepSymbol, Mode=OneWay}"
+                                               Foreground="#FFFFFF"
+                                               FontSize="12"
+                                               FontWeight="Bold"
+                                               HorizontalAlignment="Center"
+                                               VerticalAlignment="Center" />
+                                </Border>
+                                <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                                    <TextBlock Text="吸尘后重量" Foreground="#E6EDF3" FontWeight="SemiBold" />
+                                    <TextBlock Text="{Binding BinAfterWeightSourceText, Mode=OneWay}"
+                                               Foreground="#8B949E"
+                                               FontSize="10"
+                                               Margin="0,2,0,0" />
+                                </StackPanel>
+                                <TextBox Grid.Column="4"
+                                         Text="{Binding BinAfterWeight, StringFormat=F2, UpdateSourceTrigger=LostFocus}"
+                                         Style="{StaticResource DarkTextBoxStyle}"
+                                         TextAlignment="Right"
+                                         FontWeight="SemiBold"
+                                         VerticalAlignment="Center"
+                                         ToolTip="可直接手工输入尘桶吸尘后的重量" />
+                                <TextBlock Grid.Column="5"
+                                           Text="g"
+                                           Foreground="#8B949E"
+                                           HorizontalAlignment="Center"
+                                           VerticalAlignment="Center" />
+                                <Button Grid.Column="6"
+                                        Content="读取"
+                                        Command="{Binding WeighBinAfterCommand}"
+                                        Style="{StaticResource WeighStepButtonStyle}"
+                                        Tag="{Binding IsBinAfterWeightStepCurrent, Mode=OneWay}"
+                                        AutomationProperties.AcceleratorKey="Alt+3"
+                                        ToolTip="从 PLC 或当前电子秤读取吸尘后的重量 (Alt+3)" />
+                            </Grid>
+                        </Border>
                     </StackPanel>
 
-                    <!-- Section 2: Calculated Dust Pickup Result Cards -->
-                    <UniformGrid Grid.Row="1" Columns="3" Margin="0,0,0,10">
-                        <Border Background="#0D1117" BorderBrush="#30363D" BorderThickness="1" CornerRadius="6" Padding="8,6" Margin="0,0,4,0">
-                            <StackPanel>
-                                <TextBlock Text="撒灰重量 (g)" FontSize="10" Foreground="#8B949E" />
-                                <TextBlock Text="{Binding DustWeight, StringFormat=F2}" FontSize="15" FontWeight="Bold" Foreground="#58A6FF" />
+                    <!-- Section 2: Calculated Dust Pickup Result -->
+                    <Border Grid.Row="1" Padding="12,9" Margin="0,10,0,10">
+                        <Border.Style>
+                            <Style TargetType="Border">
+                                <Setter Property="Background" Value="#0D1117" />
+                                <Setter Property="BorderBrush" Value="#30363D" />
+                                <Setter Property="BorderThickness" Value="1" />
+                                <Setter Property="CornerRadius" Value="7" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsWeighingComplete}" Value="True">
+                                        <Setter Property="Background" Value="#101F18" />
+                                        <Setter Property="BorderBrush" Value="#2EA043" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="1.25*" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                                <TextBlock Text="撒灰重量"
+                                           FontSize="10"
+                                           Foreground="#8B949E" />
+                                <StackPanel Orientation="Horizontal" Margin="0,3,0,0">
+                                    <TextBlock Text="{Binding DustWeightResultText, Mode=OneWay}"
+                                               FontSize="16"
+                                               FontWeight="Bold"
+                                               Foreground="#E6EDF3" />
+                                    <TextBlock Text=" g"
+                                               FontSize="10"
+                                               Foreground="#8B949E"
+                                               VerticalAlignment="Bottom"
+                                               Margin="0,0,0,2" />
+                                </StackPanel>
                             </StackPanel>
-                        </Border>
-                        <Border Background="#0D1117" BorderBrush="#30363D" BorderThickness="1" CornerRadius="6" Padding="8,6" Margin="2,0">
-                            <StackPanel>
-                                <TextBlock Text="有效灰尘 (g)" FontSize="10" Foreground="#8B949E" />
-                                <TextBlock Text="{Binding EffectiveDustWeight, StringFormat=F2, Mode=OneWay}" FontSize="15" FontWeight="Bold" Foreground="#00D4AA" />
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                <TextBlock Text="有效灰尘"
+                                           FontSize="10"
+                                           Foreground="#8B949E" />
+                                <StackPanel Orientation="Horizontal" Margin="0,3,0,0">
+                                    <TextBlock Text="{Binding EffectiveDustWeightResultText, Mode=OneWay}"
+                                               FontSize="16"
+                                               FontWeight="Bold"
+                                               Foreground="#00D4AA" />
+                                    <TextBlock Text=" g"
+                                               FontSize="10"
+                                               Foreground="#8B949E"
+                                               VerticalAlignment="Bottom"
+                                               Margin="0,0,0,2" />
+                                </StackPanel>
                             </StackPanel>
-                        </Border>
-                        <Border Background="#0D1117" BorderBrush="#30363D" BorderThickness="1" CornerRadius="6" Padding="8,6" Margin="4,0,0,0">
-                            <StackPanel>
-                                <TextBlock Text="除尘能力 (%)" FontSize="10" Foreground="#8B949E" />
-                                <TextBlock Text="{Binding DustAbilityPercent, StringFormat=F2, Mode=OneWay}" FontSize="15" FontWeight="Bold" Foreground="#58A6FF" />
-                            </StackPanel>
-                        </Border>
-                    </UniformGrid>
+                            <Border Grid.Column="2"
+                                    BorderBrush="#30363D"
+                                    BorderThickness="1,0,0,0"
+                                    Padding="12,0,0,0"
+                                    VerticalAlignment="Center">
+                                <StackPanel>
+                                    <TextBlock Text="除尘能力"
+                                               FontSize="10"
+                                               Foreground="#8B949E"
+                                               HorizontalAlignment="Right" />
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,2,0,0">
+                                        <TextBlock Text="{Binding DustAbilityPercentResultText, Mode=OneWay}"
+                                                   FontSize="25"
+                                                   FontWeight="Bold"
+                                                   Foreground="#58A6FF" />
+                                        <TextBlock Text="%"
+                                                   FontSize="12"
+                                                   Foreground="#79C0FF"
+                                                   VerticalAlignment="Bottom"
+                                                   Margin="3,0,0,4" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+                        </Grid>
+                    </Border>
 
                     <!-- Section 3: Export Action Row (Matches old ExportReportBtn placement) -->
                     <Grid Grid.Row="2" Margin="0,0,0,10">
@@ -381,12 +927,16 @@
                                 Content="导出 Excel 报表"
                                 Command="{Binding ExportExcelCommand}"
                                 Style="{StaticResource PrimaryButtonStyle}"
-                                Padding="10,7" />
+                                Padding="10,7"
+                                AutomationProperties.AcceleratorKey="Ctrl+E"
+                                ToolTip="导出当前测试数据到 Excel 报表 (Ctrl+E)" />
                         <Button Grid.Column="2"
                                 Content="导出 CSV"
                                 Command="{Binding ExportCsvCommand}"
                                 Style="{StaticResource SecondaryButtonStyle}"
-                                Padding="10,7" />
+                                Padding="10,7"
+                                AutomationProperties.AcceleratorKey="Ctrl+Shift+E"
+                                ToolTip="导出当前测试数据为 CSV (Ctrl+Shift+E)" />
                     </Grid>
 
                     <!-- Section 4: History Sessions & Live Data/Logs Tabs -->
@@ -399,62 +949,233 @@
                             <Grid Margin="4">
                                 <Grid.RowDefinitions>
                                     <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
                                     <RowDefinition Height="*" />
                                     <RowDefinition Height="Auto" />
                                 </Grid.RowDefinitions>
 
                                 <DockPanel Grid.Row="0" Margin="0,0,0,6">
-                                    <TextBlock Text="已保存测试批次" FontWeight="Bold" FontSize="12" Foreground="#E6EDF3" VerticalAlignment="Center" />
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock Text="已保存测试批次"
+                                                   FontWeight="Bold"
+                                                   FontSize="12"
+                                                   Foreground="#E6EDF3" />
+                                        <TextBlock Text="{Binding HistoryResultCountText, Mode=OneWay}"
+                                                   Foreground="#8B949E"
+                                                   FontSize="10"
+                                                   Margin="8,1,0,0" />
+                                    </StackPanel>
                                     <Button DockPanel.Dock="Right"
                                             Content="刷新"
                                             Command="{Binding RefreshHistoryCommand}"
                                             Style="{StaticResource SecondaryButtonStyle}"
-                                            Padding="10,3" />
+                                            Padding="10,3"
+                                            AutomationProperties.AcceleratorKey="F5"
+                                            ToolTip="刷新已保存的历史测试记录 (F5)" />
                                 </DockPanel>
 
-                                <ListBox Grid.Row="1"
-                                         ItemsSource="{Binding HistorySessions}"
-                                         SelectedItem="{Binding SelectedHistorySession}"
-                                         Background="#161B22"
-                                         Foreground="#E6EDF3"
-                                         BorderBrush="#30363D"
-                                         BorderThickness="1">
-                                    <ListBox.ItemTemplate>
-                                        <DataTemplate>
-                                            <StackPanel Margin="4,4">
-                                                <TextBlock Text="{Binding SessionName}" FontWeight="SemiBold" Foreground="#E6EDF3" />
-                                                <TextBlock FontSize="11" Foreground="#8B949E">
-                                                    <Run Text="{Binding StartTime, StringFormat=yyyy-MM-dd HH:mm:ss, Mode=OneWay}" />
-                                                    <Run Text=" | 点数: " />
-                                                    <Run Text="{Binding SampleCount, Mode=OneWay}" />
-                                                    <Run Text=" | 次数: " />
-                                                    <Run Text="{Binding CompletedCycleCount, Mode=OneWay}" />
-                                                    <Run Text=" | 吸尘率: " />
-                                                    <Run Text="{Binding DustAbilityPercent, StringFormat=F1, Mode=OneWay}" />
-                                                    <Run Text="%" />
-                                                </TextBlock>
-                                            </StackPanel>
-                                        </DataTemplate>
-                                    </ListBox.ItemTemplate>
-                                </ListBox>
+                                <Grid Grid.Row="1" Margin="0,0,0,6">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="6" />
+                                        <ColumnDefinition Width="102" />
+                                        <ColumnDefinition Width="6" />
+                                        <ColumnDefinition Width="96" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox Grid.Column="0"
+                                             Text="{Binding HistorySearchText, UpdateSourceTrigger=PropertyChanged}"
+                                             mah:TextBoxHelper.Watermark="搜索记录名或日期"
+                                             mah:TextBoxHelper.ClearTextButton="True"
+                                             Style="{StaticResource DarkTextBoxStyle}"
+                                             Height="32"
+                                             VerticalContentAlignment="Center" />
+                                    <ComboBox Grid.Column="2"
+                                              ItemsSource="{Binding HistoryDateFilterOptions}"
+                                              SelectedItem="{Binding SelectedHistoryDateFilter}"
+                                              Style="{StaticResource StandardComboBoxStyle}" />
+                                    <ComboBox Grid.Column="4"
+                                              ItemsSource="{Binding HistorySortOptions}"
+                                              SelectedItem="{Binding SelectedHistorySortOrder}"
+                                              Style="{StaticResource StandardComboBoxStyle}" />
+                                </Grid>
 
-                                <WrapPanel Grid.Row="2" Margin="0,8,0,0">
+                                <Grid Grid.Row="2">
+                                    <ListBox ItemsSource="{Binding VisibleHistorySessions}"
+                                             SelectedItem="{Binding SelectedHistorySession}"
+                                             Background="#0D1117"
+                                             Foreground="#E6EDF3"
+                                             BorderBrush="#30363D"
+                                             BorderThickness="1"
+                                             HorizontalContentAlignment="Stretch"
+                                             ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                                        <ListBox.ItemContainerStyle>
+                                            <Style TargetType="ListBoxItem">
+                                                <Setter Property="Padding" Value="0" />
+                                                <Setter Property="Margin" Value="0,0,0,6" />
+                                                <Setter Property="Background" Value="Transparent" />
+                                                <Setter Property="BorderThickness" Value="0" />
+                                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                            </Style>
+                                        </ListBox.ItemContainerStyle>
+                                        <ListBox.ItemTemplate>
+                                            <DataTemplate>
+                                                <Border Padding="10,8" CornerRadius="6">
+                                                    <Border.Style>
+                                                        <Style TargetType="Border">
+                                                            <Setter Property="Background" Value="#161B22" />
+                                                            <Setter Property="BorderBrush" Value="#30363D" />
+                                                            <Setter Property="BorderThickness" Value="1" />
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding RelativeSource={RelativeSource AncestorType=ListBoxItem}, Path=IsSelected}" Value="True">
+                                                                    <Setter Property="Background" Value="#132A43" />
+                                                                    <Setter Property="BorderBrush" Value="#58A6FF" />
+                                                                </DataTrigger>
+                                                                <DataTrigger Value="True">
+                                                                    <DataTrigger.Binding>
+                                                                        <MultiBinding Converter="{StaticResource ValuesEqualConverter}">
+                                                                            <Binding Path="Id" />
+                                                                            <Binding RelativeSource="{RelativeSource AncestorType=ListBox}"
+                                                                                     Path="DataContext.LoadedHistorySessionId" />
+                                                                        </MultiBinding>
+                                                                    </DataTrigger.Binding>
+                                                                    <Setter Property="BorderBrush" Value="#2EA043" />
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </Border.Style>
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="12" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <StackPanel Grid.Column="0"
+                                                                    MinWidth="0">
+                                                            <DockPanel LastChildFill="False">
+                                                                <TextBlock DockPanel.Dock="Left"
+                                                                           Text="{Binding SessionName}"
+                                                                           FontWeight="SemiBold"
+                                                                           Foreground="#E6EDF3"
+                                                                           TextTrimming="CharacterEllipsis" />
+                                                                <Border DockPanel.Dock="Right"
+                                                                        Background="#173B22"
+                                                                        BorderBrush="#2EA043"
+                                                                        BorderThickness="1"
+                                                                        CornerRadius="9"
+                                                                        Padding="6,1"
+                                                                        Margin="8,0,0,0">
+                                                                    <Border.Style>
+                                                                        <Style TargetType="Border">
+                                                                            <Setter Property="Visibility" Value="Collapsed" />
+                                                                            <Style.Triggers>
+                                                                                <DataTrigger Value="True">
+                                                                                    <DataTrigger.Binding>
+                                                                                        <MultiBinding Converter="{StaticResource ValuesEqualConverter}">
+                                                                                            <Binding Path="Id" />
+                                                                                            <Binding RelativeSource="{RelativeSource AncestorType=ListBox}"
+                                                                                                     Path="DataContext.LoadedHistorySessionId" />
+                                                                                        </MultiBinding>
+                                                                                    </DataTrigger.Binding>
+                                                                                    <Setter Property="Visibility" Value="Visible" />
+                                                                                </DataTrigger>
+                                                                            </Style.Triggers>
+                                                                        </Style>
+                                                                    </Border.Style>
+                                                                    <TextBlock Text="当前加载"
+                                                                               Foreground="#7EE787"
+                                                                               FontSize="10"
+                                                                               FontWeight="SemiBold" />
+                                                                </Border>
+                                                            </DockPanel>
+                                                            <TextBlock Text="{Binding StartTime, StringFormat=yyyy-MM-dd HH:mm:ss, Mode=OneWay}"
+                                                                       Foreground="#8B949E"
+                                                                       FontSize="10"
+                                                                       Margin="0,3,0,0" />
+                                                            <StackPanel Orientation="Horizontal" Margin="0,5,0,0">
+                                                                <TextBlock Text="完成 "
+                                                                           Foreground="#8B949E"
+                                                                           FontSize="10" />
+                                                                <TextBlock Foreground="#AAB4BF"
+                                                                           FontSize="10"
+                                                                           FontWeight="SemiBold">
+                                                                    <Run Text="{Binding CompletedCycleCount, Mode=OneWay}" />
+                                                                    <Run Text="/" />
+                                                                    <Run Text="{Binding TargetCycleCount, Mode=OneWay}" />
+                                                                </TextBlock>
+                                                                <TextBlock Text=" 次  ·  "
+                                                                           Foreground="#8B949E"
+                                                                           FontSize="10" />
+                                                                <TextBlock Text="{Binding SampleCount, Mode=OneWay}"
+                                                                           Foreground="#AAB4BF"
+                                                                           FontSize="10"
+                                                                           FontWeight="SemiBold" />
+                                                                <TextBlock Text=" 点"
+                                                                           Foreground="#8B949E"
+                                                                           FontSize="10" />
+                                                            </StackPanel>
+                                                        </StackPanel>
+                                                        <StackPanel Grid.Column="2"
+                                                                    VerticalAlignment="Center"
+                                                                    HorizontalAlignment="Right">
+                                                            <TextBlock Text="除尘能力"
+                                                                       Foreground="#8B949E"
+                                                                       FontSize="10"
+                                                                       HorizontalAlignment="Right" />
+                                                            <StackPanel Orientation="Horizontal"
+                                                                        HorizontalAlignment="Right"
+                                                                        Margin="0,1,0,0">
+                                                                <TextBlock Text="{Binding DustAbilityPercent, StringFormat=F1, Mode=OneWay}"
+                                                                           Foreground="#58A6FF"
+                                                                           FontSize="18"
+                                                                           FontWeight="Bold" />
+                                                                <TextBlock Text="%"
+                                                                           Foreground="#79C0FF"
+                                                                           FontSize="10"
+                                                                           VerticalAlignment="Bottom"
+                                                                           Margin="2,0,0,3" />
+                                                            </StackPanel>
+                                                        </StackPanel>
+                                                    </Grid>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ListBox.ItemTemplate>
+                                    </ListBox>
+                                    <TextBlock Text="没有匹配的历史记录"
+                                               Foreground="#8B949E"
+                                               FontSize="12"
+                                               HorizontalAlignment="Center"
+                                               VerticalAlignment="Center"
+                                               IsHitTestVisible="False"
+                                               Visibility="{Binding HasNoVisibleHistorySessions, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                </Grid>
+
+                                <WrapPanel Grid.Row="3"
+                                           Margin="0,8,0,0"
+                                           Visibility="{Binding HasSelectedHistorySelection, Converter={StaticResource BoolToVisibilityConverter}}">
                                     <Button Content="加载曲线"
                                             Command="{Binding LoadHistorySessionCommand}"
                                             Style="{StaticResource PrimaryButtonStyle}"
-                                            Margin="0,0,6,4" />
+                                            Margin="0,0,6,4"
+                                            AutomationProperties.AcceleratorKey="Ctrl+L"
+                                            ToolTip="将选中记录加载到曲线视图 (Ctrl+L)" />
                                     <Button Content="导出 CSV"
                                             Command="{Binding ExportHistoryCsvCommand}"
                                             Style="{StaticResource SecondaryButtonStyle}"
-                                            Margin="0,0,6,4" />
+                                            Margin="0,0,6,4"
+                                            AutomationProperties.AcceleratorKey="Ctrl+Shift+S"
+                                            ToolTip="导出选中历史记录为 CSV (Ctrl+Shift+S)" />
                                     <Button Content="导出 Excel"
                                             Command="{Binding ExportHistoryExcelCommand}"
                                             Style="{StaticResource SuccessButtonStyle}"
-                                            Margin="0,0,6,4" />
+                                            Margin="0,0,6,4"
+                                            AutomationProperties.AcceleratorKey="Ctrl+Shift+X"
+                                            ToolTip="导出选中历史记录到 Excel (Ctrl+Shift+X)" />
                                     <Button Content="删除"
                                             Command="{Binding DeleteHistorySessionCommand}"
                                             Style="{StaticResource DangerButtonStyle}"
-                                            Margin="0,0,0,4" />
+                                            Margin="0,0,0,4"
+                                            AutomationProperties.AcceleratorKey="Ctrl+Delete"
+                                            ToolTip="删除选中历史记录及全部采样点 (Ctrl+Delete)" />
                                 </WrapPanel>
                             </Grid>
                         </TabItem>
@@ -464,7 +1185,7 @@
                                 <Grid.RowDefinitions>
                                     <RowDefinition Height="*" />
                                     <RowDefinition Height="8" />
-                                    <RowDefinition Height="140" />
+                                    <RowDefinition Height="170" />
                                 </Grid.RowDefinitions>
 
                                 <DataGrid Grid.Row="0"
@@ -493,22 +1214,113 @@
                                     <DataGrid.Columns>
                                         <DataGridTextColumn Header="#" Binding="{Binding SampleIndex}" Width="36" />
                                         <DataGridTextColumn Header="次数" Binding="{Binding CycleNumber}" Width="38" />
-                                        <DataGridTextColumn Header="距离" Binding="{Binding Distance}" Width="48" />
-                                        <DataGridTextColumn Header="压力" Binding="{Binding Pressure, StringFormat=F2}" Width="52" />
-                                        <DataGridTextColumn Header="电压" Binding="{Binding Voltage, StringFormat=F2}" Width="52" />
-                                        <DataGridTextColumn Header="电流" Binding="{Binding Current, StringFormat=F2}" Width="52" />
-                                        <DataGridTextColumn Header="功率" Binding="{Binding Power, StringFormat=F2}" Width="52" />
-                                        <DataGridTextColumn Header="电子秤" Binding="{Binding ScaleWeight, StringFormat=F2}" Width="52" />
+                                        <DataGridTextColumn Header="距离 (mm)" Binding="{Binding Distance}" Width="58" />
+                                        <DataGridTextColumn Header="压力 (N)" Binding="{Binding Pressure, StringFormat=F2}" Width="58" />
+                                        <DataGridTextColumn Header="电压 (V)" Binding="{Binding Voltage, StringFormat=F2}" Width="58" />
+                                        <DataGridTextColumn Header="电流 (A)" Binding="{Binding Current, StringFormat=F2}" Width="58" />
+                                        <DataGridTextColumn Header="功率 (W)" Binding="{Binding Power, StringFormat=F2}" Width="58" />
+                                        <DataGridTextColumn Header="电子秤 (g)" Binding="{Binding ScaleWeight, StringFormat=F2}" Width="64" />
                                         <DataGridCheckBoxColumn Header="区间" Binding="{Binding IsInPositionRange, Mode=OneWay}" Width="40" />
                                     </DataGrid.Columns>
                                 </DataGrid>
 
-                                <Border Grid.Row="2" Background="#161B22" BorderBrush="#30363D" BorderThickness="1" CornerRadius="4" Padding="4">
-                                    <ListBox ItemsSource="{Binding ActivityLogs}"
-                                             Background="#161B22"
-                                             Foreground="#8B949E"
-                                             BorderThickness="0"
-                                             FontSize="11" />
+                                <Border Grid.Row="2"
+                                        Background="#161B22"
+                                        BorderBrush="#30363D"
+                                        BorderThickness="1"
+                                        CornerRadius="4"
+                                        Padding="7">
+                                    <Grid>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="*" />
+                                        </Grid.RowDefinitions>
+                                        <DockPanel Grid.Row="0"
+                                                   Margin="0,0,0,6"
+                                                   LastChildFill="False">
+                                            <StackPanel DockPanel.Dock="Left"
+                                                        Orientation="Horizontal"
+                                                        VerticalAlignment="Center">
+                                                <TextBlock Text="运行日志"
+                                                           Foreground="#E6EDF3"
+                                                           FontSize="11"
+                                                           FontWeight="SemiBold" />
+                                                <TextBlock Text="{Binding ActivityLogResultCountText, Mode=OneWay}"
+                                                           Foreground="#8B949E"
+                                                           FontSize="10"
+                                                           Margin="7,1,0,0" />
+                                            </StackPanel>
+                                            <StackPanel DockPanel.Dock="Right"
+                                                        Orientation="Horizontal">
+                                                <CheckBox Content="自动滚动"
+                                                          IsChecked="{Binding AutoScrollActivityLogs}"
+                                                          Foreground="#8B949E"
+                                                          FontSize="10"
+                                                          VerticalAlignment="Center"
+                                                          Margin="0,0,8,0" />
+                                                <ComboBox ItemsSource="{Binding ActivityLogFilterOptions}"
+                                                          SelectedItem="{Binding SelectedActivityLogFilter}"
+                                                          Style="{StaticResource StandardComboBoxStyle}"
+                                                          Width="82"
+                                                          Height="32"
+                                                          ToolTip="按消息严重级别筛选运行日志" />
+                                            </StackPanel>
+                                        </DockPanel>
+                                        <ListBox x:Name="ActivityLogListBox"
+                                                 Grid.Row="1"
+                                                 ItemsSource="{Binding VisibleActivityLogs}"
+                                                 Loaded="OnActivityLogListLoaded"
+                                                 Unloaded="OnActivityLogListUnloaded"
+                                                 Background="#161B22"
+                                                 Foreground="#8B949E"
+                                                 BorderThickness="0"
+                                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                                            <ListBox.ItemContainerStyle>
+                                                <Style TargetType="ListBoxItem">
+                                                    <Setter Property="Padding" Value="0" />
+                                                    <Setter Property="Margin" Value="0,0,0,2" />
+                                                    <Setter Property="Background" Value="Transparent" />
+                                                    <Setter Property="BorderThickness" Value="0" />
+                                                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                                </Style>
+                                            </ListBox.ItemContainerStyle>
+                                            <ListBox.ItemTemplate>
+                                                <DataTemplate DataType="{x:Type vm:ActivityLogEntry}">
+                                                    <Grid Margin="0,1">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="44" />
+                                                            <ColumnDefinition Width="4" />
+                                                            <ColumnDefinition Width="38" />
+                                                            <ColumnDefinition Width="7" />
+                                                            <ColumnDefinition Width="*" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <TextBlock Grid.Column="0"
+                                                                   Text="{Binding Timestamp, StringFormat=HH:mm:ss, Mode=OneWay}"
+                                                                   Foreground="#64748B"
+                                                                   FontSize="10"
+                                                                   VerticalAlignment="Center" />
+                                                        <Border Grid.Column="2"
+                                                                Background="{Binding Severity, Converter={StaticResource UiMessageSeverityToBrushConverter}}"
+                                                                CornerRadius="8"
+                                                                Padding="5,1"
+                                                                VerticalAlignment="Center">
+                                                            <TextBlock Text="{Binding Severity, Converter={StaticResource UiMessageSeverityToTextConverter}}"
+                                                                       Foreground="White"
+                                                                       FontSize="10"
+                                                                       FontWeight="SemiBold"
+                                                                       HorizontalAlignment="Center" />
+                                                        </Border>
+                                                        <TextBlock Grid.Column="4"
+                                                                   Text="{Binding Message}"
+                                                                   Foreground="#AAB4BF"
+                                                                   FontSize="10.5"
+                                                                   TextWrapping="Wrap"
+                                                                   VerticalAlignment="Center" />
+                                                    </Grid>
+                                                </DataTemplate>
+                                            </ListBox.ItemTemplate>
+                                        </ListBox>
+                                    </Grid>
                                 </Border>
                             </Grid>
                         </TabItem>
@@ -519,19 +1331,112 @@
 
         <!-- Bottom Message / Status Bar (Matches old MessageBarBorder) -->
         <Border Grid.Row="2" Style="{StaticResource MainCardStyle}" Padding="12,7" Margin="0,10,0,0">
-            <DockPanel LastChildFill="False">
-                <TextBlock DockPanel.Dock="Left"
-                           Text="{Binding StatusMessage}"
-                           Foreground="#E6EDF3"
-                           FontWeight="SemiBold"
-                           VerticalAlignment="Center" />
-                <TextBlock DockPanel.Dock="Right"
-                           Text="曲线操作: 左键拖动平移 / 滚轮缩放 / 右键框选放大"
-                           Foreground="#8B949E"
-                           FontSize="11"
-                           VerticalAlignment="Center" />
-            </DockPanel>
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <Grid Grid.Column="0" Margin="0,0,18,0" VerticalAlignment="Center">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="12" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="10" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Ellipse Grid.Column="0"
+                             Width="8"
+                             Height="8"
+                             Fill="{Binding AcquisitionState, Converter={StaticResource AcquisitionStateToBrushConverter}}"
+                             Margin="0,0,8,0"
+                             VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="1"
+                               Text="{Binding AcquisitionState, Converter={StaticResource AcquisitionStateToTextConverter}}"
+                               Foreground="#AAB4BF"
+                               FontSize="11"
+                               FontWeight="SemiBold"
+                               VerticalAlignment="Center" />
+                    <Rectangle Grid.Column="2"
+                               Width="1"
+                               Height="14"
+                               Fill="#30363D"
+                               Margin="6,0,5,0"
+                               VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="3"
+                               Text="{Binding StatusMessageTimestamp, StringFormat=HH:mm:ss, Mode=OneWay}"
+                               Foreground="#64748B"
+                               FontSize="10"
+                               VerticalAlignment="Center"
+                               Margin="0,0,6,0" />
+                    <Border Grid.Column="4"
+                            Background="{Binding StatusSeverity, Converter={StaticResource UiMessageSeverityToBrushConverter}}"
+                            CornerRadius="8"
+                            Padding="6,1"
+                            VerticalAlignment="Center">
+                        <TextBlock Text="{Binding StatusSeverity, Converter={StaticResource UiMessageSeverityToTextConverter}}"
+                                   Foreground="White"
+                                   FontSize="10"
+                                   FontWeight="SemiBold" />
+                    </Border>
+                    <TextBlock Grid.Column="6"
+                               Text="{Binding StatusMessage}"
+                               ToolTip="{Binding StatusMessage}"
+                               Foreground="#E6EDF3"
+                               FontWeight="SemiBold"
+                               TextTrimming="CharacterEllipsis"
+                               VerticalAlignment="Center" />
+                </Grid>
+
+                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                        <TextBlock Text="最近数据 "
+                                   Foreground="#8B949E"
+                                   FontSize="11" />
+                        <TextBlock Text="{Binding LastDataTimeText, Mode=OneWay}"
+                                   Foreground="#E6EDF3"
+                                   FontSize="11"
+                                   FontWeight="SemiBold"
+                                   ToolTip="最近一次成功读取 PLC 数据的时间" />
+                        <TextBlock Text="  ·  "
+                                   Foreground="#484F58"
+                                   FontSize="11" />
+                        <TextBlock Text="{Binding ConnectionModeText, Mode=OneWay}"
+                                   Foreground="#A8D1F7"
+                                   FontSize="11" />
+                        <TextBlock Text="  ·  采样 "
+                                   Foreground="#8B949E"
+                                   FontSize="11" />
+                        <TextBlock Text="{Binding SampleIntervalMs, Mode=OneWay}"
+                                   Foreground="#E6EDF3"
+                                   FontSize="11"
+                                   FontWeight="SemiBold" />
+                        <TextBlock Text=" ms"
+                                   Foreground="#8B949E"
+                                   FontSize="11" />
+                        <Border Background="#261A13"
+                                BorderBrush="#713B1F"
+                                BorderThickness="1"
+                                CornerRadius="9"
+                                Padding="6,1"
+                                Margin="8,0,0,0"
+                                Visibility="{Binding IsReconnectPending, Converter={StaticResource BoolToVisibilityConverter}}">
+                            <TextBlock Text="{Binding ReconnectCountdownText, Mode=OneWay}"
+                                       Foreground="#FFA657"
+                                       FontSize="10"
+                                       FontWeight="SemiBold" />
+                        </Border>
+                    </StackPanel>
+                    <TextBlock Text="曲线操作: 左键拖动平移 / 滚轮缩放 / 右键框选放大"
+                               Foreground="#8B949E"
+                               FontSize="10"
+                               HorizontalAlignment="Right"
+                               Margin="0,2,0,0" />
+                </StackPanel>
+            </Grid>
         </Border>
     </Grid>
-</Window>
+</mah:MetroWindow>
 
