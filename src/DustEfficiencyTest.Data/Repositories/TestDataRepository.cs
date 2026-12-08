@@ -57,6 +57,9 @@ public sealed class TestDataRepository : ITestDataRepository
         DateTime startTime,
         AcquisitionSettings settings,
         int targetCycleCount = 1,
+        float dustWeight = 0,
+        float binEmptyWeight = 0,
+        float binAfterWeight = 0,
         CancellationToken cancellationToken = default)
     {
         await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
@@ -79,12 +82,35 @@ public sealed class TestDataRepository : ITestDataRepository
             ScaleAddress = settings.ScaleAddress,
             StartPositionAddress = settings.StartPositionAddress,
             EndPositionAddress = settings.EndPositionAddress,
+            DustWeight = dustWeight,
+            BinEmptyWeight = binEmptyWeight,
+            BinAfterWeight = binAfterWeight,
             SampleCount = 0
         };
 
         db.TestSessions.Add(entity);
         await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
         return entity.ToSummary();
+    }
+
+    public async Task UpdateSessionWeightsAsync(
+        int sessionId,
+        float dustWeight,
+        float binEmptyWeight,
+        float binAfterWeight,
+        CancellationToken cancellationToken = default)
+    {
+        await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+        var session = await db.TestSessions.FirstOrDefaultAsync(s => s.Id == sessionId, cancellationToken).ConfigureAwait(false);
+        if (session is null)
+        {
+            return;
+        }
+
+        session.DustWeight = dustWeight;
+        session.BinEmptyWeight = binEmptyWeight;
+        session.BinAfterWeight = binAfterWeight;
+        await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
     }
 
     public async Task CompleteSessionAsync(
@@ -218,6 +244,12 @@ public sealed class TestDataRepository : ITestDataRepository
             await EnsureColumnAsync(connection, "PlcConfigs", "StartPositionDataType", "INTEGER NOT NULL DEFAULT 2", cancellationToken);
             await EnsureColumnAsync(connection, "PlcConfigs", "EndPositionAddress", "TEXT NOT NULL DEFAULT 'D3018'", cancellationToken);
             await EnsureColumnAsync(connection, "PlcConfigs", "EndPositionDataType", "INTEGER NOT NULL DEFAULT 2", cancellationToken);
+            await EnsureColumnAsync(connection, "PlcConfigs", "DustWeightAddress", "TEXT NOT NULL DEFAULT ''", cancellationToken);
+            await EnsureColumnAsync(connection, "PlcConfigs", "DustWeightDataType", "INTEGER NOT NULL DEFAULT 4", cancellationToken);
+            await EnsureColumnAsync(connection, "PlcConfigs", "BinEmptyWeightAddress", "TEXT NOT NULL DEFAULT ''", cancellationToken);
+            await EnsureColumnAsync(connection, "PlcConfigs", "BinEmptyWeightDataType", "INTEGER NOT NULL DEFAULT 4", cancellationToken);
+            await EnsureColumnAsync(connection, "PlcConfigs", "BinAfterWeightAddress", "TEXT NOT NULL DEFAULT ''", cancellationToken);
+            await EnsureColumnAsync(connection, "PlcConfigs", "BinAfterWeightDataType", "INTEGER NOT NULL DEFAULT 4", cancellationToken);
 
             await EnsureColumnAsync(connection, "TestSessions", "CycleCountAddress", "TEXT NOT NULL DEFAULT 'D3000'", cancellationToken);
             await EnsureColumnAsync(connection, "TestSessions", "TargetCycleCount", "INTEGER NOT NULL DEFAULT 1", cancellationToken);
@@ -225,6 +257,9 @@ public sealed class TestDataRepository : ITestDataRepository
             await EnsureColumnAsync(connection, "TestSessions", "ScaleAddress", "TEXT NOT NULL DEFAULT 'D3014'", cancellationToken);
             await EnsureColumnAsync(connection, "TestSessions", "StartPositionAddress", "TEXT NOT NULL DEFAULT 'D3016'", cancellationToken);
             await EnsureColumnAsync(connection, "TestSessions", "EndPositionAddress", "TEXT NOT NULL DEFAULT 'D3018'", cancellationToken);
+            await EnsureColumnAsync(connection, "TestSessions", "DustWeight", "REAL NOT NULL DEFAULT 0", cancellationToken);
+            await EnsureColumnAsync(connection, "TestSessions", "BinEmptyWeight", "REAL NOT NULL DEFAULT 0", cancellationToken);
+            await EnsureColumnAsync(connection, "TestSessions", "BinAfterWeight", "REAL NOT NULL DEFAULT 0", cancellationToken);
 
             await EnsureColumnAsync(connection, "MeasurementPoints", "CycleNumber", "INTEGER NOT NULL DEFAULT 1", cancellationToken);
             await EnsureColumnAsync(connection, "MeasurementPoints", "CycleElapsedMs", "REAL NOT NULL DEFAULT 0", cancellationToken);

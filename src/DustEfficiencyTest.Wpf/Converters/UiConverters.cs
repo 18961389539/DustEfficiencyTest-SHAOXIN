@@ -30,11 +30,12 @@ public sealed class AcquisitionStateToTextConverter : IValueConverter
         value is AcquisitionState state
             ? state switch
             {
-                AcquisitionState.Disconnected => "未连接",
-                AcquisitionState.ConnectedIdle => "已连接 (待机)",
-                AcquisitionState.MonitoringTrigger => "监听中 (等待启动触发)",
+                AcquisitionState.Disconnected => "未连接 (等待重连)",
+                AcquisitionState.Connecting => "正在自动连接...",
+                AcquisitionState.ConnectedIdle => "已连接 (准备监听)",
+                AcquisitionState.MonitoringTrigger => "自动监听中 (等待触发)",
                 AcquisitionState.Acquiring => "正在采集并绘图",
-                AcquisitionState.Error => "通讯异常",
+                AcquisitionState.Error => "连接中断 (自动重连中)",
                 _ => state.ToString()
             }
             : string.Empty;
@@ -56,6 +57,7 @@ public sealed class AcquisitionStateToBrushConverter : IValueConverter
             ? state switch
             {
                 AcquisitionState.Disconnected => GrayBrush,
+                AcquisitionState.Connecting => BlueBrush,
                 AcquisitionState.ConnectedIdle => BlueBrush,
                 AcquisitionState.MonitoringTrigger => AmberBrush,
                 AcquisitionState.Acquiring => GreenBrush,

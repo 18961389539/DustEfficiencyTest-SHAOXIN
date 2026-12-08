@@ -16,22 +16,22 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 {
     private static readonly OxyColor[] CycleColors =
     {
-        OxyColor.Parse("#2563EB"),
-        OxyColor.Parse("#DC2626"),
-        OxyColor.Parse("#059669"),
-        OxyColor.Parse("#D97706"),
-        OxyColor.Parse("#7C3AED"),
-        OxyColor.Parse("#0891B2"),
-        OxyColor.Parse("#DB2777"),
-        OxyColor.Parse("#4F46E5"),
-        OxyColor.Parse("#65A30D"),
-        OxyColor.Parse("#EA580C"),
-        OxyColor.Parse("#0D9488"),
-        OxyColor.Parse("#9333EA"),
-        OxyColor.Parse("#E11D48"),
-        OxyColor.Parse("#0284C7"),
-        OxyColor.Parse("#CA8A04"),
-        OxyColor.Parse("#334155")
+        OxyColor.Parse("#00D4AA"),
+        OxyColor.Parse("#58A6FF"),
+        OxyColor.Parse("#FFA500"),
+        OxyColor.Parse("#F85149"),
+        OxyColor.Parse("#A371F7"),
+        OxyColor.Parse("#3FB950"),
+        OxyColor.Parse("#FF7B72"),
+        OxyColor.Parse("#79C0FF"),
+        OxyColor.Parse("#D2A8FF"),
+        OxyColor.Parse("#56D364"),
+        OxyColor.Parse("#E3B341"),
+        OxyColor.Parse("#39D353"),
+        OxyColor.Parse("#F778BA"),
+        OxyColor.Parse("#A5D6FF"),
+        OxyColor.Parse("#FFA657"),
+        OxyColor.Parse("#C9D1D9")
     };
 
     private readonly DataAcquisitionService _acquisitionService;
@@ -48,7 +48,10 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     private readonly List<MeasurementSample> _activeSamples = new();
     private readonly List<MeasurementSample> _pendingDbBatch = new();
     private readonly object _persistenceSync = new();
+    private readonly SemaphoreSlim _connectionLifecycleLock = new(1, 1);
     private Task _persistenceTail = Task.CompletedTask;
+    private CancellationTokenSource? _autoConnectionCts;
+    private Task _autoConnectionTask = Task.CompletedTask;
 
     private int? _activeDbSessionId;
     private int? _lastCompletedDbSessionId;
@@ -56,6 +59,9 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     private TestSessionSummary? _lastCompletedSessionSummary;
     private AcquisitionSettings? _savedSettings;
     private bool _isInitialized;
+    private bool _suppressSimulatorAutoSwitch;
+    private bool _suppressWeightPersistence;
+    private bool _isDisposed;
 
     public PlotModel PressurePlotModel { get; }
     public PlotModel VoltagePlotModel { get; }
@@ -72,6 +78,9 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     public AddressChannelViewModel ScaleChannel { get; }
     public AddressChannelViewModel StartPositionChannel { get; }
     public AddressChannelViewModel EndPositionChannel { get; }
+    public AddressChannelViewModel DustWeightChannel { get; }
+    public AddressChannelViewModel BinEmptyWeightChannel { get; }
+    public AddressChannelViewModel BinAfterWeightChannel { get; }
 
     public IReadOnlyList<XinjePlcSeries> PlcSeriesOptions { get; } = Enum.GetValues<XinjePlcSeries>();
     public IReadOnlyList<ByteOrder32> ByteOrderOptions { get; } = Enum.GetValues<ByteOrder32>();
@@ -102,21 +111,15 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     [NotifyCanExecuteChangedFor(nameof(SimTriggerOnCommand))]
     [NotifyCanExecuteChangedFor(nameof(SimTriggerOffCommand))]
     [NotifyCanExecuteChangedFor(nameof(SimNextCycleCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RunAutoSimulationCommand))]
     private bool _useSimulator;
 
     [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(ConnectCommand))]
-    [NotifyCanExecuteChangedFor(nameof(DisconnectCommand))]
-    [NotifyCanExecuteChangedFor(nameof(StartMonitoringCommand))]
-    [NotifyCanExecuteChangedFor(nameof(StopMonitoringCommand))]
     [NotifyCanExecuteChangedFor(nameof(SimTriggerOnCommand))]
     [NotifyCanExecuteChangedFor(nameof(SimTriggerOffCommand))]
     [NotifyCanExecuteChangedFor(nameof(SimNextCycleCommand))]
     [NotifyCanExecuteChangedFor(nameof(RunAutoSimulationCommand))]
-    [NotifyPropertyChangedFor(nameof(IsDisconnected))]
     private AcquisitionState _acquisitionState = AcquisitionState.Disconnected;
-
-    public bool IsDisconnected => AcquisitionState is AcquisitionState.Disconnected or AcquisitionState.Error;
 
     [ObservableProperty]
     private int _currentTriggerValue;
@@ -155,6 +158,24 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     private float _latestScaleWeight;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(EffectiveDustWeight))]
+    [NotifyPropertyChangedFor(nameof(DustAbilityPercent))]
+    private float _dustWeight;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(EffectiveDustWeight))]
+    [NotifyPropertyChangedFor(nameof(DustAbilityPercent))]
+    private float _binEmptyWeight;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(EffectiveDustWeight))]
+    [NotifyPropertyChangedFor(nameof(DustAbilityPercent))]
+    private float _binAfterWeight;
+
+    public float EffectiveDustWeight => Math.Max(0f, BinAfterWeight - BinEmptyWeight);
+    public float DustAbilityPercent => DustWeight > 0f ? (float)Math.Round(EffectiveDustWeight / DustWeight * 100f, 2) : 0f;
+
+    [ObservableProperty]
     private int _latestStartPosition;
 
     [ObservableProperty]
@@ -172,7 +193,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     private string _currentSessionTitle = "暂无测试数据";
 
     [ObservableProperty]
-    private string _statusMessage = "就绪 - 请连接设备并开始监听";
+    private string _statusMessage = "正在初始化并自动连接 PLC...";
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(LoadHistorySessionCommand))]
@@ -226,6 +247,24 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             PlcDataType.Int32,
             requireHoldingRegister: true,
             availableDataTypes: new[] { PlcDataType.Int16, PlcDataType.UInt16, PlcDataType.Int32, PlcDataType.UInt32 });
+        DustWeightChannel = new AddressChannelViewModel(
+            "灰尘称重",
+            string.Empty,
+            PlcDataType.Float32,
+            requireHoldingRegister: true,
+            allowEmpty: true);
+        BinEmptyWeightChannel = new AddressChannelViewModel(
+            "尘桶净重称重",
+            string.Empty,
+            PlcDataType.Float32,
+            requireHoldingRegister: true,
+            allowEmpty: true);
+        BinAfterWeightChannel = new AddressChannelViewModel(
+            "尘桶吸尘后称重",
+            string.Empty,
+            PlcDataType.Float32,
+            requireHoldingRegister: true,
+            allowEmpty: true);
 
         PressurePlotModel = CreatePlotModel("距离 - 压力曲线", "距离 (D3004)", "压力 (D3006)");
         VoltagePlotModel = CreatePlotModel("距离 - 电压曲线", "距离 (D3004)", "电压 (D3008)");
@@ -255,6 +294,64 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         ScaleChannel.SetPlcSeries(value);
         StartPositionChannel.SetPlcSeries(value);
         EndPositionChannel.SetPlcSeries(value);
+        DustWeightChannel.SetPlcSeries(value);
+        BinEmptyWeightChannel.SetPlcSeries(value);
+        BinAfterWeightChannel.SetPlcSeries(value);
+    }
+
+    partial void OnDustWeightChanged(float value) => SyncSessionWeights();
+    partial void OnBinEmptyWeightChanged(float value) => SyncSessionWeights();
+    partial void OnBinAfterWeightChanged(float value) => SyncSessionWeights();
+
+    private void SyncSessionWeights()
+    {
+        if (_suppressWeightPersistence)
+        {
+            return;
+        }
+
+        if (_activeSessionSummary is not null)
+        {
+            _activeSessionSummary = _activeSessionSummary with
+            {
+                DustWeight = DustWeight,
+                BinEmptyWeight = BinEmptyWeight,
+                BinAfterWeight = BinAfterWeight
+            };
+        }
+
+        if (_lastCompletedSessionSummary is not null)
+        {
+            _lastCompletedSessionSummary = _lastCompletedSessionSummary with
+            {
+                DustWeight = DustWeight,
+                BinEmptyWeight = BinEmptyWeight,
+                BinAfterWeight = BinAfterWeight
+            };
+        }
+
+        var dust = DustWeight;
+        var empty = BinEmptyWeight;
+        var after = BinAfterWeight;
+        QueuePersistence(async () =>
+        {
+            var targetId = _activeDbSessionId ?? _lastCompletedDbSessionId;
+            if (targetId is int sessionId)
+            {
+                await _repository.UpdateSessionWeightsAsync(sessionId, dust, empty, after).ConfigureAwait(false);
+                await RefreshHistoryCoreAsync().ConfigureAwait(false);
+            }
+        });
+    }
+
+    partial void OnUseSimulatorChanged(bool value)
+    {
+        if (_suppressSimulatorAutoSwitch || !_isInitialized || _isDisposed)
+        {
+            return;
+        }
+
+        _ = SwitchModeAndReconnectAsync(persistUseSimulator: true);
     }
 
     public async Task InitializeAsync()
@@ -272,86 +369,9 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         UpdatePlotAxisTitles(settings);
         await RefreshHistoryCoreAsync();
         _isInitialized = true;
-        AppendLog($"系统已初始化，默认PLC地址 {settings.IpAddress}:{settings.Port}，采集间隔 {settings.SampleIntervalMs}ms。");
+        AppendLog($"系统已初始化，目标PLC {settings.IpAddress}:{settings.Port}，采集间隔 {settings.SampleIntervalMs}ms，开始自动连接并监听。");
+        StartAutoConnectionSupervisor();
     }
-
-    [RelayCommand(CanExecute = nameof(CanConnect))]
-    private async Task ConnectAsync()
-    {
-        if (!TryBuildSettings(out var settings, out var error))
-        {
-            _dialogService.ShowError("参数校验失败", error!);
-            return;
-        }
-
-        try
-        {
-            StatusMessage = settings.UseSimulator
-                ? "正在启动模拟PLC..."
-                : $"正在连接PLC {settings.IpAddress}:{settings.Port} ...";
-
-            await _repository.SaveSettingsAsync(settings);
-            _savedSettings = settings.Clone();
-            await _acquisitionService.ConnectAsync(settings);
-            if (settings.UseSimulator)
-            {
-                SimulatorCycleCount = 1;
-                _acquisitionService.SetSimulatorCycleCount(1);
-            }
-            UpdatePlotAxisTitles(settings);
-
-            var modeName = settings.UseSimulator ? "模拟PLC" : $"信捷PLC ({settings.IpAddress}:{settings.Port})";
-            StatusMessage = $"已连接 {modeName}";
-            AppendLog($"已连接 {modeName}，点击“开始监听”后将监测 {settings.TriggerAddress} 触发信号。");
-        }
-        catch (Exception ex)
-        {
-            StatusMessage = $"连接失败: {ex.Message}";
-            AppendLog($"连接失败: {ex.Message}");
-            _dialogService.ShowError("PLC连接失败", $"无法连接到 {settings.IpAddress}:{settings.Port}\n\n详细信息: {ex.Message}");
-        }
-    }
-
-    private bool CanConnect() => AcquisitionState is AcquisitionState.Disconnected or AcquisitionState.Error;
-
-    [RelayCommand(CanExecute = nameof(CanDisconnect))]
-    private async Task DisconnectAsync()
-    {
-        await _acquisitionService.DisconnectAsync();
-        StatusMessage = "已断开PLC连接";
-        AppendLog("已断开PLC连接。");
-    }
-
-    private bool CanDisconnect() => AcquisitionState != AcquisitionState.Disconnected;
-
-    [RelayCommand(CanExecute = nameof(CanStartMonitoring))]
-    private void StartMonitoring()
-    {
-        if (!TryBuildSettings(out var settings, out var error))
-        {
-            _dialogService.ShowError("参数校验失败", error!);
-            return;
-        }
-
-        _acquisitionService.UpdateSettings(settings);
-        UpdatePlotAxisTitles(settings);
-        _acquisitionService.StartMonitoring();
-        StatusMessage = $"正在监听触发地址 {settings.TriggerAddress}，按 {settings.CycleCountAddress} 次数叠加曲线";
-        AppendLog(
-            $"开始监听 {settings.TriggerAddress}：触发后将根据 {settings.CycleCountAddress} 数值自动分次叠加绘制曲线。");
-    }
-
-    private bool CanStartMonitoring() => AcquisitionState == AcquisitionState.ConnectedIdle;
-
-    [RelayCommand(CanExecute = nameof(CanStopMonitoring))]
-    private async Task StopMonitoringAsync()
-    {
-        await _acquisitionService.StopMonitoringAsync();
-        StatusMessage = "已停止监听采集";
-        AppendLog("已手动停止监听采集。");
-    }
-
-    private bool CanStopMonitoring() => AcquisitionState is AcquisitionState.MonitoringTrigger or AcquisitionState.Acquiring;
 
     [RelayCommand]
     private void OpenSettings()
@@ -372,15 +392,165 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         _savedSettings = settings.Clone();
         _acquisitionService.UpdateSettings(settings);
         UpdatePlotAxisTitles(settings);
-        StatusMessage = $"配置已保存并应用 (采集间隔 {settings.SampleIntervalMs}ms)";
         AppendLog($"已保存PLC配置：IP={settings.IpAddress}:{settings.Port}, 间隔={settings.SampleIntervalMs}ms, 次数={settings.CycleCountAddress}, 触发={settings.TriggerAddress}, 距离={settings.DistanceAddress}, 压力={settings.PressureAddress}, 电压={settings.VoltageAddress}, 电流={settings.CurrentAddress}, 功率={settings.PowerAddress}, 电子秤={settings.ScaleAddress}, 起始位置={settings.StartPositionAddress}, 结束位置={settings.EndPositionAddress}。");
+        await SwitchModeAndReconnectAsync(persistUseSimulator: false);
     }
 
     public void RestoreSavedSettings()
     {
         if (_savedSettings is not null)
         {
+            var simulatorChanged = UseSimulator != _savedSettings.UseSimulator;
             ApplySettingsToViewModel(_savedSettings);
+            if (simulatorChanged && _isInitialized && !_isDisposed)
+            {
+                _ = SwitchModeAndReconnectAsync(persistUseSimulator: false);
+            }
+        }
+    }
+
+    private void StartAutoConnectionSupervisor()
+    {
+        if (_isDisposed)
+        {
+            return;
+        }
+
+        _autoConnectionCts?.Cancel();
+        _autoConnectionCts?.Dispose();
+        _autoConnectionCts = new CancellationTokenSource();
+        var token = _autoConnectionCts.Token;
+        _autoConnectionTask = Task.Run(() => RunAutoConnectionSupervisorAsync(token));
+    }
+
+    private async Task StopAutoConnectionSupervisorAsync()
+    {
+        if (_autoConnectionCts is not null)
+        {
+            await _autoConnectionCts.CancelAsync().ConfigureAwait(false);
+        }
+
+        try
+        {
+            await _autoConnectionTask.ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    private async Task SwitchModeAndReconnectAsync(bool persistUseSimulator)
+    {
+        if (_isDisposed)
+        {
+            return;
+        }
+
+        await StopAutoConnectionSupervisorAsync().ConfigureAwait(false);
+        await _connectionLifecycleLock.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            await _acquisitionService.DisconnectAsync().ConfigureAwait(false);
+            if (persistUseSimulator && TryBuildSettings(out var updated, out _))
+            {
+                await _repository.SaveSettingsAsync(updated).ConfigureAwait(false);
+                _savedSettings = updated.Clone();
+            }
+        }
+        finally
+        {
+            _connectionLifecycleLock.Release();
+        }
+
+        StartAutoConnectionSupervisor();
+    }
+
+    private async Task RunAutoConnectionSupervisorAsync(CancellationToken ct)
+    {
+        string? lastLoggedError = null;
+
+        while (!ct.IsCancellationRequested && !_isDisposed)
+        {
+            var needsConnect = !_acquisitionService.IsConnected ||
+                               _acquisitionService.State is AcquisitionState.Disconnected or AcquisitionState.Error;
+
+            if (needsConnect)
+            {
+                if (!TryBuildSettings(out var settings, out var validationError))
+                {
+                    _dispatcher.Invoke(() => StatusMessage = $"配置无效，暂停自动连接: {validationError}");
+                }
+                else
+                {
+                    await _connectionLifecycleLock.WaitAsync(ct).ConfigureAwait(false);
+                    try
+                    {
+                        if (ct.IsCancellationRequested || _isDisposed)
+                        {
+                            break;
+                        }
+
+                        _dispatcher.Invoke(() =>
+                        {
+                            AcquisitionState = AcquisitionState.Connecting;
+                            StatusMessage = settings.UseSimulator
+                                ? "正在自动启动模拟PLC..."
+                                : $"正在自动连接 PLC {settings.IpAddress}:{settings.Port} ...";
+                        });
+
+                        await _acquisitionService.ConnectAsync(settings, ct).ConfigureAwait(false);
+                        if (settings.UseSimulator)
+                        {
+                            _dispatcher.Invoke(() => SimulatorCycleCount = 1);
+                            _acquisitionService.SetSimulatorCycleCount(1);
+                        }
+
+                        _acquisitionService.StartMonitoring();
+                        lastLoggedError = null;
+
+                        var modeName = settings.UseSimulator ? "模拟PLC" : $"信捷PLC ({settings.IpAddress}:{settings.Port})";
+                        _dispatcher.Invoke(() =>
+                        {
+                            UpdatePlotAxisTitles(settings);
+                            StatusMessage = $"已自动连接 {modeName}，正在监听触发 ({settings.TriggerAddress})";
+                            AppendLog($"已自动连接 {modeName} 并自动开启监听 ({settings.TriggerAddress})。");
+                        });
+                    }
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                    {
+                        break;
+                    }
+                    catch (Exception ex)
+                    {
+                        _dispatcher.Invoke(() =>
+                        {
+                            AcquisitionState = AcquisitionState.Error;
+                            StatusMessage = settings.UseSimulator
+                                ? $"模拟PLC启动异常: {ex.Message}"
+                                : $"等待 PLC {settings.IpAddress}:{settings.Port} 上线 (2秒后自动重连)...";
+
+                            if (!string.Equals(lastLoggedError, ex.Message, StringComparison.Ordinal))
+                            {
+                                lastLoggedError = ex.Message;
+                                AppendLog($"自动连接未就绪，将在后台自动重试: {ex.Message}");
+                            }
+                        });
+                    }
+                    finally
+                    {
+                        _connectionLifecycleLock.Release();
+                    }
+                }
+            }
+
+            try
+            {
+                await Task.Delay(2000, ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
         }
     }
 
@@ -409,7 +579,16 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     [RelayCommand(CanExecute = nameof(CanRunAutoSimulation))]
     private async Task RunAutoSimulationAsync()
     {
-        UseSimulator = true;
+        _suppressSimulatorAutoSwitch = true;
+        try
+        {
+            UseSimulator = true;
+        }
+        finally
+        {
+            _suppressSimulatorAutoSwitch = false;
+        }
+
         if (!TryBuildSettings(out var settings, out var error))
         {
             _dialogService.ShowError("参数校验失败", error!);
@@ -418,39 +597,124 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
         try
         {
-            if (AcquisitionState is AcquisitionState.Disconnected or AcquisitionState.Error)
+            await StopAutoConnectionSupervisorAsync().ConfigureAwait(false);
+            await _connectionLifecycleLock.WaitAsync().ConfigureAwait(false);
+            try
             {
-                await _repository.SaveSettingsAsync(settings);
+                await _repository.SaveSettingsAsync(settings).ConfigureAwait(false);
                 _savedSettings = settings.Clone();
-                await _acquisitionService.ConnectAsync(settings);
-                UpdatePlotAxisTitles(settings);
-            }
 
-            if (AcquisitionState == AcquisitionState.ConnectedIdle)
+                if (!_acquisitionService.IsConnected || !_acquisitionService.IsSimulatorActive)
+                {
+                    await _acquisitionService.ConnectAsync(settings).ConfigureAwait(false);
+                }
+                else
+                {
+                    _acquisitionService.UpdateSettings(settings);
+                }
+
+                if (_acquisitionService.State == AcquisitionState.ConnectedIdle)
+                {
+                    _acquisitionService.StartMonitoring();
+                }
+
+                _acquisitionService.ResetSessionTracking();
+                _dispatcher.Invoke(() =>
+                {
+                    UpdatePlotAxisTitles(settings);
+                    SimulatorCycleCount = 1;
+                    StatusMessage = "正在执行 3 次自动仿真测试 (区间 20 < 距离 < 440)...";
+                    AppendLog("[自动仿真] 已启动 3 次往复采集演示：依次模拟次数=1→2→3，并在结束后自动保存数据。");
+                });
+                _acquisitionService.StartSimulatorAutoSweep(totalCycles: 3);
+            }
+            finally
             {
-                _acquisitionService.UpdateSettings(settings);
-                _acquisitionService.StartMonitoring();
+                _connectionLifecycleLock.Release();
             }
 
-            _acquisitionService.ResetSessionTracking();
-            SimulatorCycleCount = 1;
-            _acquisitionService.StartSimulatorAutoSweep(totalCycles: 3);
-            StatusMessage = "正在执行 3 次自动仿真测试 (区间 20 < 距离 < 440)...";
-            AppendLog("[自动仿真] 已启动 3 次往复采集演示：依次模拟次数=1→2→3，并在结束后自动保存数据。");
+            StartAutoConnectionSupervisor();
         }
         catch (Exception ex)
         {
             StatusMessage = $"自动仿真启动失败: {ex.Message}";
             _dialogService.ShowError("自动仿真失败", ex.Message);
+            StartAutoConnectionSupervisor();
         }
     }
 
-    private bool CanRunAutoSimulation() =>
-        AcquisitionState is AcquisitionState.Disconnected or AcquisitionState.Error ||
-        (UseSimulator && AcquisitionState is AcquisitionState.ConnectedIdle or AcquisitionState.MonitoringTrigger);
+    private bool CanRunAutoSimulation() => AcquisitionState != AcquisitionState.Acquiring;
 
     private bool CanUseSimulatorTrigger() =>
         UseSimulator && AcquisitionState is AcquisitionState.ConnectedIdle or AcquisitionState.MonitoringTrigger or AcquisitionState.Acquiring;
+
+    [RelayCommand]
+    private async Task WeighDustAsync()
+    {
+        await CaptureWeightAsync(
+            "灰尘称重",
+            DustWeightChannel,
+            val => DustWeight = val);
+    }
+
+    [RelayCommand]
+    private async Task WeighBinEmptyAsync()
+    {
+        await CaptureWeightAsync(
+            "尘桶净重称重",
+            BinEmptyWeightChannel,
+            val => BinEmptyWeight = val);
+    }
+
+    [RelayCommand]
+    private async Task WeighBinAfterAsync()
+    {
+        await CaptureWeightAsync(
+            "尘桶吸尘后称重",
+            BinAfterWeightChannel,
+            val => BinAfterWeight = val);
+    }
+
+    private async Task CaptureWeightAsync(
+        string stepLabel,
+        AddressChannelViewModel channel,
+        Action<float> applyValue)
+    {
+        try
+        {
+            if (!channel.IsValid)
+            {
+                _dialogService.ShowError("称重地址无效", $"{stepLabel}配置的 PLC 地址无效: {channel.ValidationError}");
+                return;
+            }
+
+            float weight;
+            if (_acquisitionService.IsConnected)
+            {
+                weight = await _acquisitionService.ReadWeightChannelAsync(channel.AddressText, channel.DataType);
+            }
+            else if (string.IsNullOrWhiteSpace(channel.AddressText) && LatestScaleWeight > 0)
+            {
+                weight = (float)Math.Round(LatestScaleWeight, 2);
+            }
+            else
+            {
+                StatusMessage = $"PLC 尚未连接，请连接后称重或直接手动输入{stepLabel}";
+                AppendLog($"[称重] {stepLabel}跳过自动读取：PLC 尚未连接。");
+                return;
+            }
+
+            applyValue(weight);
+            StatusMessage = $"{stepLabel}已记录: {weight:F2} g（有效灰尘 {EffectiveDustWeight:F2} g，吸尘率 {DustAbilityPercent:F2}%）";
+            AppendLog($"[称重] {stepLabel}: {weight:F2} g");
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = $"{stepLabel}读取失败: {ex.Message}";
+            AppendLog($"[称重] {stepLabel}失败: {ex.Message}");
+            _dialogService.ShowError("称重失败", $"{stepLabel}读取 PLC 失败: {ex.Message}");
+        }
+    }
 
     [RelayCommand]
     private void ResetZoom()
@@ -635,7 +899,10 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         CompletedCycleCount: CompletedCycleCount,
         ScaleAddress: ScaleChannel.AddressText,
         StartPositionAddress: StartPositionChannel.AddressText,
-        EndPositionAddress: EndPositionChannel.AddressText);
+        EndPositionAddress: EndPositionChannel.AddressText,
+        DustWeight: DustWeight,
+        BinEmptyWeight: BinEmptyWeight,
+        BinAfterWeight: BinAfterWeight);
 
     private void OnAcquisitionStateChanged(object? sender, AcquisitionState state)
     {
@@ -691,7 +958,10 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             var created = await _repository.CreateSessionAsync(
                 e.StartTime,
                 e.SettingsSnapshot,
-                e.TargetCycleCount).ConfigureAwait(false);
+                e.TargetCycleCount,
+                DustWeight,
+                BinEmptyWeight,
+                BinAfterWeight).ConfigureAwait(false);
             _activeDbSessionId = created.Id;
             _lastCompletedDbSessionId = created.Id;
             _activeSessionSummary = created;
@@ -943,6 +1213,17 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         TargetCycleCount = session.TargetCycleCount;
         CompletedCycleCount = session.CompletedCycleCount;
         CurrentCycleNumber = samples.Count == 0 ? 0 : samples[^1].CycleNumber;
+        _suppressWeightPersistence = true;
+        try
+        {
+            DustWeight = session.DustWeight;
+            BinEmptyWeight = session.BinEmptyWeight;
+            BinAfterWeight = session.BinAfterWeight;
+        }
+        finally
+        {
+            _suppressWeightPersistence = false;
+        }
         CurrentSessionTitle = $"{session.SessionName} (历史回放)";
 
         UpdatePlotAxisTitles(new AcquisitionSettings
@@ -1065,10 +1346,12 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             Title = title,
             TitleFont = "Microsoft YaHei",
             TitleFontSize = 13,
-            TitleColor = OxyColor.Parse("#0F172A"),
+            TitleColor = OxyColor.Parse("#E6EDF3"),
             DefaultFont = "Microsoft YaHei",
-            Background = OxyColors.White,
-            PlotAreaBorderColor = OxyColor.Parse("#CBD5E1"),
+            TextColor = OxyColor.Parse("#E6EDF3"),
+            Background = OxyColor.Parse("#0D1117"),
+            PlotAreaBackground = OxyColor.Parse("#0D1117"),
+            PlotAreaBorderColor = OxyColor.Parse("#30363D"),
             PlotAreaBorderThickness = new OxyThickness(1),
             IsLegendVisible = false
         };
@@ -1078,12 +1361,14 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             Position = AxisPosition.Bottom,
             Title = xTitle,
             TitleFontSize = 11,
-            MajorGridlineStyle = LineStyle.Solid,
-            MajorGridlineColor = OxyColor.Parse("#E2E8F0"),
+            MajorGridlineStyle = LineStyle.Dash,
+            MajorGridlineColor = OxyColor.Parse("#30363D"),
             MinorGridlineStyle = LineStyle.Dot,
-            MinorGridlineColor = OxyColor.Parse("#F1F5F9"),
-            TextColor = OxyColor.Parse("#475569"),
-            TitleColor = OxyColor.Parse("#334155")
+            MinorGridlineColor = OxyColor.Parse("#21262D"),
+            AxislineColor = OxyColor.Parse("#30363D"),
+            TicklineColor = OxyColor.Parse("#8B949E"),
+            TextColor = OxyColor.Parse("#8B949E"),
+            TitleColor = OxyColor.Parse("#E6EDF3")
         };
 
         var yAxis = new LinearAxis
@@ -1091,12 +1376,14 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             Position = AxisPosition.Left,
             Title = yTitle,
             TitleFontSize = 11,
-            MajorGridlineStyle = LineStyle.Solid,
-            MajorGridlineColor = OxyColor.Parse("#E2E8F0"),
+            MajorGridlineStyle = LineStyle.Dash,
+            MajorGridlineColor = OxyColor.Parse("#30363D"),
             MinorGridlineStyle = LineStyle.Dot,
-            MinorGridlineColor = OxyColor.Parse("#F1F5F9"),
-            TextColor = OxyColor.Parse("#475569"),
-            TitleColor = OxyColor.Parse("#334155")
+            MinorGridlineColor = OxyColor.Parse("#21262D"),
+            AxislineColor = OxyColor.Parse("#30363D"),
+            TicklineColor = OxyColor.Parse("#8B949E"),
+            TextColor = OxyColor.Parse("#8B949E"),
+            TitleColor = OxyColor.Parse("#E6EDF3")
         };
 
         model.Axes.Add(xAxis);
@@ -1107,8 +1394,9 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             LegendPlacement = LegendPlacement.Inside,
             LegendPosition = LegendPosition.RightTop,
             LegendOrientation = LegendOrientation.Vertical,
-            LegendBackground = OxyColor.Parse("#F8FAFCE6"),
-            LegendBorder = OxyColor.Parse("#CBD5E1"),
+            LegendBackground = OxyColor.Parse("#D8161B22"),
+            LegendBorder = OxyColor.Parse("#30363D"),
+            LegendTextColor = OxyColor.Parse("#E6EDF3"),
             LegendBorderThickness = 1,
             LegendFontSize = 9
         });
@@ -1145,6 +1433,12 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             StartPositionDataType = StartPositionChannel.DataType,
             EndPositionAddress = EndPositionChannel.AddressText.Trim(),
             EndPositionDataType = EndPositionChannel.DataType,
+            DustWeightAddress = DustWeightChannel.AddressText.Trim(),
+            DustWeightDataType = DustWeightChannel.DataType,
+            BinEmptyWeightAddress = BinEmptyWeightChannel.AddressText.Trim(),
+            BinEmptyWeightDataType = BinEmptyWeightChannel.DataType,
+            BinAfterWeightAddress = BinAfterWeightChannel.AddressText.Trim(),
+            BinAfterWeightDataType = BinAfterWeightChannel.DataType,
             UseSimulator = UseSimulator
         };
 
@@ -1163,13 +1457,21 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     private void ApplySettingsToViewModel(AcquisitionSettings s)
     {
-        IpAddress = s.IpAddress;
-        Port = s.Port;
-        SlaveId = s.SlaveId;
-        SelectedPlcSeries = s.PlcSeries;
-        SelectedByteOrder = s.ByteOrder;
-        SampleIntervalMs = s.SampleIntervalMs;
-        UseSimulator = s.UseSimulator;
+        _suppressSimulatorAutoSwitch = true;
+        try
+        {
+            IpAddress = s.IpAddress;
+            Port = s.Port;
+            SlaveId = s.SlaveId;
+            SelectedPlcSeries = s.PlcSeries;
+            SelectedByteOrder = s.ByteOrder;
+            SampleIntervalMs = s.SampleIntervalMs;
+            UseSimulator = s.UseSimulator;
+        }
+        finally
+        {
+            _suppressSimulatorAutoSwitch = false;
+        }
 
         TriggerChannel.SetPlcSeries(s.PlcSeries);
         TriggerChannel.AddressText = s.TriggerAddress;
@@ -1210,6 +1512,18 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         EndPositionChannel.SetPlcSeries(s.PlcSeries);
         EndPositionChannel.AddressText = s.EndPositionAddress;
         EndPositionChannel.DataType = s.EndPositionDataType;
+
+        DustWeightChannel.SetPlcSeries(s.PlcSeries);
+        DustWeightChannel.AddressText = s.DustWeightAddress;
+        DustWeightChannel.DataType = s.DustWeightDataType;
+
+        BinEmptyWeightChannel.SetPlcSeries(s.PlcSeries);
+        BinEmptyWeightChannel.AddressText = s.BinEmptyWeightAddress;
+        BinEmptyWeightChannel.DataType = s.BinEmptyWeightDataType;
+
+        BinAfterWeightChannel.SetPlcSeries(s.PlcSeries);
+        BinAfterWeightChannel.AddressText = s.BinAfterWeightAddress;
+        BinAfterWeightChannel.DataType = s.BinAfterWeightDataType;
     }
 
     private void AppendLog(string message)
@@ -1253,12 +1567,16 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        await _acquisitionService.DisposeAsync();
+        _isDisposed = true;
+        await StopAutoConnectionSupervisorAsync().ConfigureAwait(false);
+        await _acquisitionService.DisposeAsync().ConfigureAwait(false);
         Task persistence;
         lock (_persistenceSync)
         {
             persistence = _persistenceTail;
         }
         await persistence.ConfigureAwait(false);
+        _autoConnectionCts?.Dispose();
+        _connectionLifecycleLock.Dispose();
     }
 }

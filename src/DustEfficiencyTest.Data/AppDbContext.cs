@@ -31,6 +31,9 @@ public sealed class AppDbContext : DbContext
             entity.Property(e => e.ScaleAddress).HasMaxLength(32).IsRequired();
             entity.Property(e => e.StartPositionAddress).HasMaxLength(32).IsRequired();
             entity.Property(e => e.EndPositionAddress).HasMaxLength(32).IsRequired();
+            entity.Property(e => e.DustWeightAddress).HasMaxLength(32).IsRequired();
+            entity.Property(e => e.BinEmptyWeightAddress).HasMaxLength(32).IsRequired();
+            entity.Property(e => e.BinAfterWeightAddress).HasMaxLength(32).IsRequired();
         });
 
         modelBuilder.Entity<TestSessionEntity>(entity =>

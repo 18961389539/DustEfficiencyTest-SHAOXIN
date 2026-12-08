@@ -24,6 +24,9 @@ public sealed class TestSessionEntity
     public string ScaleAddress { get; set; } = "D3014";
     public string StartPositionAddress { get; set; } = "D3016";
     public string EndPositionAddress { get; set; } = "D3018";
+    public float DustWeight { get; set; }
+    public float BinEmptyWeight { get; set; }
+    public float BinAfterWeight { get; set; }
 
     public int SampleCount { get; set; }
 
@@ -49,5 +52,8 @@ public sealed class TestSessionEntity
         CompletedCycleCount: CompletedCycleCount,
         ScaleAddress: ScaleAddress,
         StartPositionAddress: StartPositionAddress,
-        EndPositionAddress: EndPositionAddress);
+        EndPositionAddress: EndPositionAddress,
+        DustWeight: DustWeight,
+        BinEmptyWeight: BinEmptyWeight,
+        BinAfterWeight: BinAfterWeight);
 }

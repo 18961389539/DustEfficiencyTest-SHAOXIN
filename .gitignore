@@ -19,7 +19,9 @@ coverage*.xml
 *.sqlite
 *.sqlite3
 
-# OS / Temp
+# OS / Temp / Local reference folders
 Thumbs.db
 .DS_Store
 *.log
+.workbuddy/
+oldfiles/

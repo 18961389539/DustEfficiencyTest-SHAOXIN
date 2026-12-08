@@ -47,6 +47,7 @@ public sealed class DataAcquisitionService : IAsyncDisposable
 
     public AcquisitionState State { get; private set; } = AcquisitionState.Disconnected;
     public bool IsConnected => _activeClient?.IsConnected == true;
+    public bool IsSimulatorActive => _activeClient is SimulatedPlcClient;
 
     public event EventHandler<AcquisitionState>? StateChanged;
     public event EventHandler<int>? TriggerValueUpdated;
@@ -121,6 +122,19 @@ public sealed class DataAcquisitionService : IAsyncDisposable
         ValidateHoldingRegisterChannel("电子秤", settings.ScaleAddress, settings.PlcSeries);
         ValidateHoldingRegisterChannel("采集起始位置", settings.StartPositionAddress, settings.PlcSeries);
         ValidateHoldingRegisterChannel("采集结束位置", settings.EndPositionAddress, settings.PlcSeries);
+        ValidateOptionalHoldingRegisterChannel("灰尘称重", settings.DustWeightAddress, settings.PlcSeries);
+        ValidateOptionalHoldingRegisterChannel("尘桶净重称重", settings.BinEmptyWeightAddress, settings.PlcSeries);
+        ValidateOptionalHoldingRegisterChannel("尘桶吸尘后称重", settings.BinAfterWeightAddress, settings.PlcSeries);
+    }
+
+    private static void ValidateOptionalHoldingRegisterChannel(string name, string? address, XinjePlcSeries series)
+    {
+        if (string.IsNullOrWhiteSpace(address))
+        {
+            return;
+        }
+
+        ValidateHoldingRegisterChannel(name, address, series);
     }
 
     private static void ValidateHoldingRegisterChannel(string name, string address, XinjePlcSeries series)
@@ -242,6 +256,34 @@ public sealed class DataAcquisitionService : IAsyncDisposable
         {
             sim.StartAutoSweep(totalCycles);
         }
+    }
+
+    public async Task<float> ReadWeightChannelAsync(
+        string? channelAddress,
+        PlcDataType channelDataType,
+        CancellationToken cancellationToken = default)
+    {
+        var client = _activeClient;
+        if (client is null || !client.IsConnected)
+        {
+            throw new InvalidOperationException("PLC 尚未连接，无法读取称重数据。");
+        }
+
+        var cfg = CurrentSettings;
+        var useCustomAddress = !string.IsNullOrWhiteSpace(channelAddress);
+        var address = useCustomAddress ? channelAddress!.Trim() : cfg.ScaleAddress;
+        var dataType = useCustomAddress ? channelDataType : cfg.ScaleDataType;
+        var map = XinjeAddressConverter.Convert(address, cfg.PlcSeries);
+        if (map.Area != ModbusRegisterArea.HoldingRegister)
+        {
+            throw new InvalidOperationException($"称重地址({address})必须是寄存器地址。");
+        }
+
+        var count = XinjeAddressConverter.GetRegisterCount(dataType);
+        var regs = await client.ReadHoldingRegistersAsync(cfg.SlaveId, map.ModbusAddress, count, cancellationToken)
+            .ConfigureAwait(false);
+        var value = RegisterValueDecoder.DecodeAsDouble(regs, dataType, cfg.ByteOrder);
+        return (float)Math.Round(value, 2);
     }
 
     public void ResetSessionTracking()

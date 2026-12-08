@@ -1,4 +1,5 @@
 using System.IO;
+using System.IO.Compression;
 using ClosedXML.Excel;
 using DustEfficiencyTest.Core.Models;
 using DustEfficiencyTest.Core.Services;
@@ -130,18 +131,155 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         Assert.True(File.Exists(xlsxPath));
 
         using var wb = new XLWorkbook(xlsxPath);
-        Assert.Equal(2, wb.Worksheets.Count);
-        var dataSheet = wb.Worksheet("测试数据");
-        Assert.Equal("采集次数", dataSheet.Cell(1, 2).GetString());
-        Assert.Equal("距离 (D3004)", dataSheet.Cell(1, 7).GetString());
-        Assert.Equal("是", dataSheet.Cell(2, 10).GetString());
-        Assert.Equal(50, dataSheet.Cell(2, 7).GetValue<int>());
-        Assert.Equal(130.75, dataSheet.Cell(3, 11).GetValue<double>(), precision: 2);
-        Assert.Equal(12.6, dataSheet.Cell(3, 15).GetValue<double>(), precision: 2);
-        Assert.Equal(2, dataSheet.Cell(3, 2).GetValue<int>());
+        var reportSheet = wb.Worksheet("60312测试记录");
+        Assert.Equal("能效测试_验证", reportSheet.Cell("R2").GetString());
+        Assert.Equal("吸尘器吸尘能力测试", reportSheet.Cell("D8").GetString());
+        Assert.Equal(20.0, reportSheet.Cell("L9").GetValue<double>(), precision: 2);
+        Assert.Equal(380.0, reportSheet.Cell("P9").GetValue<double>(), precision: 2);
+        Assert.Equal(2, reportSheet.Cell("T9").GetValue<int>());
 
-        var summarySheet = wb.Worksheet("测试概览");
-        Assert.Equal("192.168.6.6:502", summarySheet.Cell(4, 2).GetString());
+        // Cycle 1 (B..E) and Cycle 2 (F..I) horizontal template rows starting at row 16
+        Assert.Equal(100.0, reportSheet.Cell("B16").GetValue<double>(), precision: 1);
+        Assert.Equal(50.0, reportSheet.Cell("C16").GetValue<double>(), precision: 2);
+        Assert.Equal(1.87, reportSheet.Cell("D16").GetValue<double>(), precision: 2);
+        Assert.Equal(110.25, reportSheet.Cell("E16").GetValue<double>(), precision: 2);
+
+        Assert.Equal(50.0, reportSheet.Cell("F16").GetValue<double>(), precision: 1);
+        Assert.Equal(100.0, reportSheet.Cell("G16").GetValue<double>(), precision: 2);
+        Assert.Equal(2.00, reportSheet.Cell("H16").GetValue<double>(), precision: 2);
+        Assert.Equal(130.75, reportSheet.Cell("I16").GetValue<double>(), precision: 2);
+
+        // Footer summary & scale weight cells
+        Assert.Equal(0.1, reportSheet.Cell("D43").GetValue<double>(), precision: 1);
+        Assert.Equal(1.87, reportSheet.Cell("D44").GetValue<double>(), precision: 2);
+        Assert.Equal(2.00, reportSheet.Cell("H44").GetValue<double>(), precision: 2);
+        Assert.Equal(11.2, reportSheet.Cell("H47").GetValue<double>(), precision: 2);
+        Assert.Equal(12.6, reportSheet.Cell("L47").GetValue<double>(), precision: 2);
+
+        // Detail sheet preserves all 15 raw columns
+        var detailSheet = wb.Worksheet("原始数据明细");
+        Assert.Equal("距离 (D3004)", detailSheet.Cell(1, 7).GetString());
+        Assert.Equal("是", detailSheet.Cell(2, 10).GetString());
+        Assert.Equal(12.6, detailSheet.Cell(3, 15).GetValue<double>(), precision: 2);
+
+        // Embedded template chart must remain intact
+        using var zip = ZipFile.OpenRead(xlsxPath);
+        Assert.Contains(zip.Entries, e => e.FullName == "xl/charts/chart1.xml");
+    }
+
+    [Fact]
+    public async Task ExportService_ExcelWithManyPointsAndSixCycles_PreservesFooterAndWritesDetailSheet()
+    {
+        var exportService = new DataExportService();
+        var session = new TestSessionSummary(
+            Id: 2,
+            SessionName: "能效测试_6周期",
+            StartTime: new DateTime(2026, 12, 8, 14, 0, 0),
+            EndTime: new DateTime(2026, 12, 8, 14, 1, 0),
+            SampleIntervalMs: 100,
+            PlcIp: "192.168.6.6",
+            PlcPort: 502,
+            TriggerAddress: "D3002",
+            DistanceAddress: "D3004",
+            PressureAddress: "D3006",
+            VoltageAddress: "D3008",
+            CurrentAddress: "D3010",
+            PowerAddress: "D3012",
+            SampleCount: 45,
+            CycleCountAddress: "D3000",
+            TargetCycleCount: 6,
+            CompletedCycleCount: 6,
+            ScaleAddress: "D3014",
+            StartPositionAddress: "D3016",
+            EndPositionAddress: "D3018");
+
+        var samples = new List<MeasurementSample>();
+        long idx = 0;
+        // Cycle 1 has 40 points (>26 template row cap) and Cycles 2..6 have 1 point each
+        for (var i = 0; i < 40; i++)
+        {
+            idx++;
+            samples.Add(new MeasurementSample(
+                idx, DateTime.Now, idx * 100.0, 1,
+                20 + i * 10, 120f + i, 220f, 8f, 1500f + i,
+                CycleNumber: 1, CycleElapsedMs: (i + 1) * 100.0,
+                ScaleWeight: 10f, StartPosition: 10, EndPosition: 500));
+        }
+        for (var cycle = 2; cycle <= 6; cycle++)
+        {
+            idx++;
+            samples.Add(new MeasurementSample(
+                idx, DateTime.Now, idx * 100.0, 1,
+                100 * cycle, 140f, 221f, 8.5f, 1600f,
+                CycleNumber: cycle, CycleElapsedMs: 200.0,
+                ScaleWeight: 12f, StartPosition: 10, EndPosition: 500));
+        }
+
+        var xlsxPath = Path.Combine(_tempDir, "export_6cycles.xlsx");
+        await exportService.ExportToExcelAsync(xlsxPath, session, samples);
+
+        using var wb = new XLWorkbook(xlsxPath);
+        var reportSheet = wb.Worksheet("60312测试记录");
+
+        // Footer row 42 label must remain intact and row 41 must hold the last resampled point of Cycle 1
+        Assert.Equal("能耗：", reportSheet.Cell("B42").GetString());
+        Assert.Equal(410.0, reportSheet.Cell("C41").GetValue<double>(), precision: 1);
+
+        // Cycle 6 written to columns V..Y
+        Assert.Equal("周期：6", reportSheet.Cell("V13").GetString());
+        Assert.Equal(600.0, reportSheet.Cell("W16").GetValue<double>(), precision: 2);
+        Assert.Equal(1600.0, reportSheet.Cell("X16").GetValue<double>(), precision: 2);
+        Assert.Equal(140.0, reportSheet.Cell("Y16").GetValue<double>(), precision: 2);
+
+        // Raw detail sheet holds all 45 rows (+ 1 header row)
+        var detailSheet = wb.Worksheet("原始数据明细");
+        Assert.Equal(46, detailSheet.LastRowUsed()!.RowNumber());
+    }
+
+    [Fact]
+    public async Task ExportService_UsesSessionThreeStepWeightsInFooter()
+    {
+        var exportService = new DataExportService();
+        var session = new TestSessionSummary(
+            Id: 3,
+            SessionName: "称重测试_001",
+            StartTime: new DateTime(2026, 12, 8, 14, 30, 0),
+            EndTime: new DateTime(2026, 12, 8, 14, 30, 5),
+            SampleIntervalMs: 100,
+            PlcIp: "192.168.6.6",
+            PlcPort: 502,
+            TriggerAddress: "D3002",
+            DistanceAddress: "D3004",
+            PressureAddress: "D3006",
+            VoltageAddress: "D3008",
+            CurrentAddress: "D3010",
+            PowerAddress: "D3012",
+            SampleCount: 1,
+            CycleCountAddress: "D3000",
+            TargetCycleCount: 1,
+            CompletedCycleCount: 1,
+            ScaleAddress: "D3014",
+            StartPositionAddress: "D3016",
+            EndPositionAddress: "D3018",
+            DustWeight: 1.41f,
+            BinEmptyWeight: 407.80f,
+            BinAfterWeight: 409.22f);
+
+        var samples = new List<MeasurementSample>
+        {
+            new(1, DateTime.Now, 100, 1, 100, 120f, 220f, 8f, 1500f, 1, 100, 0f, 20, 400)
+        };
+
+        var xlsxPath = Path.Combine(_tempDir, "export_weights.xlsx");
+        await exportService.ExportToExcelAsync(xlsxPath, session, samples);
+
+        using var wb = new XLWorkbook(xlsxPath);
+        var reportSheet = wb.Worksheet("60312测试记录");
+        Assert.Equal(1.41, reportSheet.Cell("D47").GetValue<double>(), precision: 2);
+        Assert.Equal(407.80, reportSheet.Cell("H47").GetValue<double>(), precision: 2);
+        Assert.Equal(409.22, reportSheet.Cell("L47").GetValue<double>(), precision: 2);
+        Assert.Equal(1.42, reportSheet.Cell("P47").GetValue<double>(), precision: 2);
+        Assert.Equal(100.71, reportSheet.Cell("T47").GetValue<double>(), precision: 2);
     }
 
     [Fact]

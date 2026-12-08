@@ -11,6 +11,15 @@ public interface ITestDataRepository
         DateTime startTime,
         AcquisitionSettings settings,
         int targetCycleCount = 1,
+        float dustWeight = 0,
+        float binEmptyWeight = 0,
+        float binAfterWeight = 0,
+        CancellationToken cancellationToken = default);
+    Task UpdateSessionWeightsAsync(
+        int sessionId,
+        float dustWeight,
+        float binEmptyWeight,
+        float binAfterWeight,
         CancellationToken cancellationToken = default);
     Task CompleteSessionAsync(
         int sessionId,

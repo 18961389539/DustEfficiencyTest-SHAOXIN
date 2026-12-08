@@ -52,5 +52,6 @@ public enum AcquisitionState
     ConnectedIdle = 1,
     MonitoringTrigger = 2,
     Acquiring = 3,
-    Error = 4
+    Error = 4,
+    Connecting = 5
 }

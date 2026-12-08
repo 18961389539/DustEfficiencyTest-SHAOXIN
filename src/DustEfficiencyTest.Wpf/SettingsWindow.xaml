@@ -12,14 +12,15 @@
         MinHeight="650"
         MinWidth="620"
         WindowStartupLocation="CenterOwner"
-        Background="#F1F5F9"
+        Background="#0D1117"
+        Foreground="#E6EDF3"
         FontFamily="Microsoft YaHei UI, Microsoft YaHei, Segoe UI"
         ShowInTaskbar="False"
         Closing="OnClosing">
 
     <Window.Resources>
         <DataTemplate x:Key="AddressChannelTemplate" DataType="{x:Type vm:AddressChannelViewModel}">
-            <Border BorderBrush="#E2E8F0"
+            <Border BorderBrush="#30363D"
                     BorderThickness="0,0,0,1"
                     Padding="0,7,0,9"
                     Margin="0,2">
@@ -29,7 +30,7 @@
                         <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
                     <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="98" />
+                        <ColumnDefinition Width="112" />
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="105" />
                     </Grid.ColumnDefinitions>
@@ -39,16 +40,15 @@
                                Text="{Binding Label}"
                                VerticalAlignment="Center"
                                FontWeight="SemiBold"
-                               Foreground="#1E293B" />
+                               Foreground="#E6EDF3" />
 
                     <TextBox Grid.Row="0"
                              Grid.Column="1"
                              Text="{Binding AddressText, UpdateSourceTrigger=PropertyChanged}"
+                             Style="{StaticResource DarkTextBoxStyle}"
                              Margin="6,0,8,0"
                              Padding="8,5"
-                             FontFamily="Consolas, Microsoft YaHei"
-                             BorderBrush="#CBD5E1"
-                             BorderThickness="1" />
+                             FontFamily="Consolas, Microsoft YaHei" />
 
                     <ComboBox Grid.Row="0"
                               Grid.Column="2"
@@ -65,10 +65,10 @@
                                TextWrapping="Wrap">
                         <TextBlock.Style>
                             <Style TargetType="TextBlock">
-                                <Setter Property="Foreground" Value="#0369A1" />
+                                <Setter Property="Foreground" Value="#58A6FF" />
                                 <Style.Triggers>
                                     <DataTrigger Binding="{Binding IsValid}" Value="False">
-                                        <Setter Property="Foreground" Value="#DC2626" />
+                                        <Setter Property="Foreground" Value="#F85149" />
                                         <Setter Property="FontWeight" Value="SemiBold" />
                                     </DataTrigger>
                                 </Style.Triggers>
@@ -91,18 +91,18 @@
             <TextBlock Text="系统设置"
                        FontSize="22"
                        FontWeight="Bold"
-                       Foreground="#0F172A" />
+                       Foreground="#E6EDF3" />
             <TextBlock Text="配置 Modbus TCP 通讯、采集周期以及信捷 PLC 地址转换规则。"
                        Margin="0,5,0,0"
-                       Foreground="#64748B" />
+                       Foreground="#8B949E" />
         </StackPanel>
 
         <ScrollViewer Grid.Row="1"
                       VerticalScrollBarVisibility="Auto"
                       Padding="0,0,6,0">
             <StackPanel>
-                <Border Background="White"
-                        BorderBrush="#CBD5E1"
+                <Border Background="#161B22"
+                        BorderBrush="#30363D"
                         BorderThickness="1"
                         CornerRadius="7"
                         Padding="18"
@@ -111,7 +111,7 @@
                         <TextBlock Text="Modbus TCP 通讯参数"
                                    FontSize="15"
                                    FontWeight="Bold"
-                                   Foreground="#0F172A"
+                                   Foreground="#E6EDF3"
                                    Margin="0,0,0,12" />
 
                         <Grid>
@@ -130,17 +130,20 @@
                             <TextBlock Grid.Row="0"
                                        Grid.Column="0"
                                        Text="PLC IP 地址:"
+                                       Foreground="#8B949E"
                                        VerticalAlignment="Center"
                                        Margin="0,5" />
                             <TextBox Grid.Row="0"
                                      Grid.Column="1"
                                      Text="{Binding IpAddress, UpdateSourceTrigger=PropertyChanged}"
+                                     Style="{StaticResource DarkTextBoxStyle}"
                                      Padding="8,5"
                                      Margin="0,5" />
 
                             <TextBlock Grid.Row="1"
                                        Grid.Column="0"
                                        Text="端口 / 从站号:"
+                                       Foreground="#8B949E"
                                        VerticalAlignment="Center"
                                        Margin="0,5" />
                             <Grid Grid.Row="1" Grid.Column="1" Margin="0,5">
@@ -151,9 +154,11 @@
                                 </Grid.ColumnDefinitions>
                                 <TextBox Grid.Column="0"
                                          Text="{Binding Port, UpdateSourceTrigger=PropertyChanged}"
+                                         Style="{StaticResource DarkTextBoxStyle}"
                                          Padding="8,5" />
                                 <TextBox Grid.Column="2"
                                          Text="{Binding SlaveId, UpdateSourceTrigger=PropertyChanged}"
+                                         Style="{StaticResource DarkTextBoxStyle}"
                                          Padding="8,5"
                                          ToolTip="Modbus 从站 ID" />
                             </Grid>
@@ -161,6 +166,7 @@
                             <TextBlock Grid.Row="2"
                                        Grid.Column="0"
                                        Text="PLC 系列:"
+                                       Foreground="#8B949E"
                                        VerticalAlignment="Center"
                                        Margin="0,5" />
                             <ComboBox Grid.Row="2"
@@ -173,6 +179,7 @@
                             <TextBlock Grid.Row="3"
                                        Grid.Column="0"
                                        Text="32 位字节序:"
+                                       Foreground="#8B949E"
                                        VerticalAlignment="Center"
                                        Margin="0,5" />
                             <ComboBox Grid.Row="3"
@@ -185,11 +192,13 @@
                             <TextBlock Grid.Row="4"
                                        Grid.Column="0"
                                        Text="采集间隔 (ms):"
+                                       Foreground="#8B949E"
                                        VerticalAlignment="Center"
                                        Margin="0,5" />
                             <TextBox Grid.Row="4"
                                      Grid.Column="1"
                                      Text="{Binding SampleIntervalMs, UpdateSourceTrigger=PropertyChanged}"
+                                     Style="{StaticResource DarkTextBoxStyle}"
                                      Padding="8,5"
                                      Margin="0,5" />
                         </Grid>
@@ -198,12 +207,12 @@
                                   IsChecked="{Binding UseSimulator}"
                                   Margin="0,14,0,0"
                                   FontWeight="SemiBold"
-                                  Foreground="#475569" />
+                                  Foreground="#E6EDF3" />
                     </StackPanel>
                 </Border>
 
-                <Border Background="White"
-                        BorderBrush="#CBD5E1"
+                <Border Background="#161B22"
+                        BorderBrush="#30363D"
                         BorderThickness="1"
                         CornerRadius="7"
                         Padding="18">
@@ -211,23 +220,23 @@
                         <TextBlock Text="信捷 PLC 地址与 Modbus 地址映射"
                                    FontSize="15"
                                    FontWeight="Bold"
-                                   Foreground="#0F172A" />
+                                   Foreground="#E6EDF3" />
                         <TextBlock Text="支持 D、HD、SD、TD、CD、M、HM、SM、S、T、C、X、Y，以及 0x/4x 直接地址。"
                                    Margin="0,5,0,10"
                                    FontSize="11"
-                                   Foreground="#64748B"
+                                   Foreground="#8B949E"
                                    TextWrapping="Wrap" />
 
                         <ContentControl Content="{Binding TriggerChannel}"
                                         ContentTemplate="{StaticResource AddressChannelTemplate}" />
-                        <Border Background="#EFF6FF"
-                                BorderBrush="#BFDBFE"
+                        <Border Background="#0D1117"
+                                BorderBrush="#30363D"
                                 BorderThickness="1"
                                 CornerRadius="4"
                                 Padding="8"
                                 Margin="0,2,0,4">
                             <TextBlock Text="D3000 为当前吸尘次数：等于 1 时绘制 1 条曲线，等于 2 时同图叠加 2 条曲线，等于 N 时同图叠加 N 条曲线；仅显示“采集起始位置 &lt; 距离 &lt; 采集结束位置”的数据。"
-                                       Foreground="#1D4ED8"
+                                       Foreground="#58A6FF"
                                        FontSize="11"
                                        TextWrapping="Wrap" />
                         </Border>
@@ -249,6 +258,25 @@
                                         ContentTemplate="{StaticResource AddressChannelTemplate}" />
                         <ContentControl Content="{Binding EndPositionChannel}"
                                         ContentTemplate="{StaticResource AddressChannelTemplate}" />
+
+                        <Separator Background="#30363D" Margin="0,12,0,10" />
+
+                        <TextBlock Text="称重步骤 PLC 地址（待定，留空默认采电子秤）"
+                                   FontSize="13"
+                                   FontWeight="Bold"
+                                   Foreground="#E6EDF3" />
+                        <TextBlock Text="若 PLC 尚未分配单独地址可留空，点击主界面称重按钮时将直接采集当前电子秤数值。"
+                                   Margin="0,4,0,8"
+                                   FontSize="11"
+                                   Foreground="#8B949E"
+                                   TextWrapping="Wrap" />
+
+                        <ContentControl Content="{Binding DustWeightChannel}"
+                                        ContentTemplate="{StaticResource AddressChannelTemplate}" />
+                        <ContentControl Content="{Binding BinEmptyWeightChannel}"
+                                        ContentTemplate="{StaticResource AddressChannelTemplate}" />
+                        <ContentControl Content="{Binding BinAfterWeightChannel}"
+                                        ContentTemplate="{StaticResource AddressChannelTemplate}" />
                     </StackPanel>
                 </Border>
             </StackPanel>
@@ -256,8 +284,8 @@
 
         <DockPanel Grid.Row="2" Margin="0,14,0,0" LastChildFill="False">
             <TextBlock DockPanel.Dock="Left"
-                       Text="提示：修改正在连接的通讯参数后，请重新连接 PLC。"
-                       Foreground="#64748B"
+                       Text="提示：保存配置后将自动按新参数重连并恢复监听。"
+                       Foreground="#8B949E"
                        VerticalAlignment="Center"
                        FontSize="11" />
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">

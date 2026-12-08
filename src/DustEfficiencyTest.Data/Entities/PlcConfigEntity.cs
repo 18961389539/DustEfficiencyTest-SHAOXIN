@@ -44,6 +44,15 @@ public sealed class PlcConfigEntity
     public string EndPositionAddress { get; set; } = "D3018";
     public PlcDataType EndPositionDataType { get; set; } = PlcDataType.Int32;
 
+    public string DustWeightAddress { get; set; } = string.Empty;
+    public PlcDataType DustWeightDataType { get; set; } = PlcDataType.Float32;
+
+    public string BinEmptyWeightAddress { get; set; } = string.Empty;
+    public PlcDataType BinEmptyWeightDataType { get; set; } = PlcDataType.Float32;
+
+    public string BinAfterWeightAddress { get; set; } = string.Empty;
+    public PlcDataType BinAfterWeightDataType { get; set; } = PlcDataType.Float32;
+
     public bool UseSimulator { get; set; }
     public DateTime UpdatedAt { get; set; } = DateTime.Now;
 
@@ -77,6 +86,12 @@ public sealed class PlcConfigEntity
         StartPositionDataType = StartPositionDataType,
         EndPositionAddress = EndPositionAddress,
         EndPositionDataType = EndPositionDataType,
+        DustWeightAddress = DustWeightAddress,
+        DustWeightDataType = DustWeightDataType,
+        BinEmptyWeightAddress = BinEmptyWeightAddress,
+        BinEmptyWeightDataType = BinEmptyWeightDataType,
+        BinAfterWeightAddress = BinAfterWeightAddress,
+        BinAfterWeightDataType = BinAfterWeightDataType,
         UseSimulator = UseSimulator
     };
 
@@ -110,6 +125,12 @@ public sealed class PlcConfigEntity
         StartPositionDataType = settings.StartPositionDataType;
         EndPositionAddress = settings.EndPositionAddress;
         EndPositionDataType = settings.EndPositionDataType;
+        DustWeightAddress = settings.DustWeightAddress;
+        DustWeightDataType = settings.DustWeightDataType;
+        BinEmptyWeightAddress = settings.BinEmptyWeightAddress;
+        BinEmptyWeightDataType = settings.BinEmptyWeightDataType;
+        BinAfterWeightAddress = settings.BinAfterWeightAddress;
+        BinAfterWeightDataType = settings.BinAfterWeightDataType;
         UseSimulator = settings.UseSimulator;
         UpdatedAt = DateTime.Now;
     }

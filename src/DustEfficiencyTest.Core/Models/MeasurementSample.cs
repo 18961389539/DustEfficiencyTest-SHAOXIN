@@ -39,4 +39,11 @@ public sealed record TestSessionSummary(
     int CompletedCycleCount = 0,
     string ScaleAddress = "D3014",
     string StartPositionAddress = "D3016",
-    string EndPositionAddress = "D3018");
+    string EndPositionAddress = "D3018",
+    float DustWeight = 0,
+    float BinEmptyWeight = 0,
+    float BinAfterWeight = 0)
+{
+    public float EffectiveDustWeight => Math.Max(0f, BinAfterWeight - BinEmptyWeight);
+    public float DustAbilityPercent => DustWeight > 0f ? (float)Math.Round(EffectiveDustWeight / DustWeight * 100f, 2) : 0f;
+}

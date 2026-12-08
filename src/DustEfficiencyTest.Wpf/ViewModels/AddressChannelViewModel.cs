@@ -7,6 +7,7 @@ namespace DustEfficiencyTest.Wpf.ViewModels;
 public sealed partial class AddressChannelViewModel : ObservableObject
 {
     private readonly bool _requireHoldingRegister;
+    private readonly bool _allowEmpty;
     private XinjePlcSeries _plcSeries = XinjePlcSeries.XD_XL;
 
     public string Label { get; }
@@ -32,10 +33,12 @@ public sealed partial class AddressChannelViewModel : ObservableObject
         string initialAddress,
         PlcDataType initialDataType,
         bool requireHoldingRegister = true,
-        IReadOnlyList<PlcDataType>? availableDataTypes = null)
+        IReadOnlyList<PlcDataType>? availableDataTypes = null,
+        bool allowEmpty = false)
     {
         Label = label;
         _requireHoldingRegister = requireHoldingRegister;
+        _allowEmpty = allowEmpty;
         AvailableDataTypes = availableDataTypes ?? Enum.GetValues<PlcDataType>();
         _addressText = initialAddress;
         _dataType = initialDataType;
@@ -54,6 +57,14 @@ public sealed partial class AddressChannelViewModel : ObservableObject
 
     public void RefreshConversion()
     {
+        if (_allowEmpty && string.IsNullOrWhiteSpace(AddressText))
+        {
+            IsValid = true;
+            ValidationError = string.Empty;
+            ModbusMappingText = "地址待定（称重时默认读取当前电子秤地址）";
+            return;
+        }
+
         if (!XinjeAddressConverter.TryConvert(AddressText, _plcSeries, out var mapping, out var error) || mapping is null)
         {
             IsValid = false;

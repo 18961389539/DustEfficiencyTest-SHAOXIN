@@ -41,6 +41,15 @@ public sealed class AcquisitionSettings
     public string EndPositionAddress { get; set; } = "D3018";
     public PlcDataType EndPositionDataType { get; set; } = PlcDataType.Int32;
 
+    public string DustWeightAddress { get; set; } = string.Empty;
+    public PlcDataType DustWeightDataType { get; set; } = PlcDataType.Float32;
+
+    public string BinEmptyWeightAddress { get; set; } = string.Empty;
+    public PlcDataType BinEmptyWeightDataType { get; set; } = PlcDataType.Float32;
+
+    public string BinAfterWeightAddress { get; set; } = string.Empty;
+    public PlcDataType BinAfterWeightDataType { get; set; } = PlcDataType.Float32;
+
     public bool UseSimulator { get; set; }
 
     public AcquisitionSettings Clone() => (AcquisitionSettings)MemberwiseClone();
