@@ -1,0 +1,53 @@
+using DustEfficiencyTest.Core.Models;
+
+namespace DustEfficiencyTest.Data.Entities;
+
+public sealed class TestSessionEntity
+{
+    public int Id { get; set; }
+    public string SessionName { get; set; } = string.Empty;
+    public DateTime StartTime { get; set; }
+    public DateTime? EndTime { get; set; }
+    public int SampleIntervalMs { get; set; }
+    public string PlcIp { get; set; } = "192.168.6.6";
+    public int PlcPort { get; set; } = 502;
+
+    public string TriggerAddress { get; set; } = "D3002";
+    public string CycleCountAddress { get; set; } = "D3000";
+    public int TargetCycleCount { get; set; } = 1;
+    public int CompletedCycleCount { get; set; }
+    public string DistanceAddress { get; set; } = "D3004";
+    public string PressureAddress { get; set; } = "D3006";
+    public string VoltageAddress { get; set; } = "D3008";
+    public string CurrentAddress { get; set; } = "D3010";
+    public string PowerAddress { get; set; } = "D3012";
+    public string ScaleAddress { get; set; } = "D3014";
+    public string StartPositionAddress { get; set; } = "D3016";
+    public string EndPositionAddress { get; set; } = "D3018";
+
+    public int SampleCount { get; set; }
+
+    public ICollection<MeasurementPointEntity> Points { get; set; } = new List<MeasurementPointEntity>();
+
+    public TestSessionSummary ToSummary() => new(
+        Id: Id,
+        SessionName: SessionName,
+        StartTime: StartTime,
+        EndTime: EndTime,
+        SampleIntervalMs: SampleIntervalMs,
+        PlcIp: PlcIp,
+        PlcPort: PlcPort,
+        TriggerAddress: TriggerAddress,
+        DistanceAddress: DistanceAddress,
+        PressureAddress: PressureAddress,
+        VoltageAddress: VoltageAddress,
+        CurrentAddress: CurrentAddress,
+        PowerAddress: PowerAddress,
+        SampleCount: SampleCount,
+        CycleCountAddress: CycleCountAddress,
+        TargetCycleCount: TargetCycleCount,
+        CompletedCycleCount: CompletedCycleCount,
+        ScaleAddress: ScaleAddress,
+        StartPositionAddress: StartPositionAddress,
+        EndPositionAddress: EndPositionAddress);
+}

@@ -1,0 +1,47 @@
+namespace DustEfficiencyTest.Core.Models;
+
+public sealed class AcquisitionSettings
+{
+    public string IpAddress { get; set; } = "192.168.6.6";
+    public int Port { get; set; } = 502;
+    public byte SlaveId { get; set; } = 1;
+    public XinjePlcSeries PlcSeries { get; set; } = XinjePlcSeries.XD_XL;
+    public ByteOrder32 ByteOrder { get; set; } = ByteOrder32.CDAB;
+    public int SampleIntervalMs { get; set; } = 100;
+
+    public string CycleCountAddress { get; set; } = "D3000";
+    public PlcDataType CycleCountDataType { get; set; } = PlcDataType.UInt32;
+
+    public string TriggerAddress { get; set; } = "D3002";
+    public PlcDataType TriggerDataType { get; set; } = PlcDataType.Int32;
+    public int TriggerStartValue { get; set; } = 1;
+    public int TriggerStopValue { get; set; } = 0;
+
+    public string DistanceAddress { get; set; } = "D3004";
+    public PlcDataType DistanceDataType { get; set; } = PlcDataType.Int32;
+
+    public string PressureAddress { get; set; } = "D3006";
+    public PlcDataType PressureDataType { get; set; } = PlcDataType.Float32;
+
+    public string VoltageAddress { get; set; } = "D3008";
+    public PlcDataType VoltageDataType { get; set; } = PlcDataType.Float32;
+
+    public string CurrentAddress { get; set; } = "D3010";
+    public PlcDataType CurrentDataType { get; set; } = PlcDataType.Float32;
+
+    public string PowerAddress { get; set; } = "D3012";
+    public PlcDataType PowerDataType { get; set; } = PlcDataType.Float32;
+
+    public string ScaleAddress { get; set; } = "D3014";
+    public PlcDataType ScaleDataType { get; set; } = PlcDataType.Float32;
+
+    public string StartPositionAddress { get; set; } = "D3016";
+    public PlcDataType StartPositionDataType { get; set; } = PlcDataType.Int32;
+
+    public string EndPositionAddress { get; set; } = "D3018";
+    public PlcDataType EndPositionDataType { get; set; } = PlcDataType.Int32;
+
+    public bool UseSimulator { get; set; }
+
+    public AcquisitionSettings Clone() => (AcquisitionSettings)MemberwiseClone();
+}

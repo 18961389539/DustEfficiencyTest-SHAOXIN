@@ -1,0 +1,116 @@
+using DustEfficiencyTest.Core.Models;
+
+namespace DustEfficiencyTest.Data.Entities;
+
+public sealed class PlcConfigEntity
+{
+    public int Id { get; set; }
+    public string IpAddress { get; set; } = "192.168.6.6";
+    public int Port { get; set; } = 502;
+    public byte SlaveId { get; set; } = 1;
+    public XinjePlcSeries PlcSeries { get; set; } = XinjePlcSeries.XD_XL;
+    public ByteOrder32 ByteOrder { get; set; } = ByteOrder32.CDAB;
+    public int SampleIntervalMs { get; set; } = 100;
+
+    public string TriggerAddress { get; set; } = "D3002";
+    public PlcDataType TriggerDataType { get; set; } = PlcDataType.Int32;
+    public int TriggerStartValue { get; set; } = 1;
+    public int TriggerStopValue { get; set; } = 0;
+
+    public string CycleCountAddress { get; set; } = "D3000";
+    public PlcDataType CycleCountDataType { get; set; } = PlcDataType.UInt32;
+
+    public string DistanceAddress { get; set; } = "D3004";
+    public PlcDataType DistanceDataType { get; set; } = PlcDataType.Int32;
+
+    public string PressureAddress { get; set; } = "D3006";
+    public PlcDataType PressureDataType { get; set; } = PlcDataType.Float32;
+
+    public string VoltageAddress { get; set; } = "D3008";
+    public PlcDataType VoltageDataType { get; set; } = PlcDataType.Float32;
+
+    public string CurrentAddress { get; set; } = "D3010";
+    public PlcDataType CurrentDataType { get; set; } = PlcDataType.Float32;
+
+    public string PowerAddress { get; set; } = "D3012";
+    public PlcDataType PowerDataType { get; set; } = PlcDataType.Float32;
+
+    public string ScaleAddress { get; set; } = "D3014";
+    public PlcDataType ScaleDataType { get; set; } = PlcDataType.Float32;
+
+    public string StartPositionAddress { get; set; } = "D3016";
+    public PlcDataType StartPositionDataType { get; set; } = PlcDataType.Int32;
+
+    public string EndPositionAddress { get; set; } = "D3018";
+    public PlcDataType EndPositionDataType { get; set; } = PlcDataType.Int32;
+
+    public bool UseSimulator { get; set; }
+    public DateTime UpdatedAt { get; set; } = DateTime.Now;
+
+    public AcquisitionSettings ToSettings() => new()
+    {
+        IpAddress = IpAddress,
+        Port = Port,
+        SlaveId = SlaveId,
+        PlcSeries = PlcSeries,
+        ByteOrder = ByteOrder,
+        SampleIntervalMs = SampleIntervalMs,
+        TriggerAddress = TriggerAddress,
+        TriggerDataType = TriggerDataType,
+        TriggerStartValue = TriggerStartValue,
+        TriggerStopValue = TriggerStopValue,
+        CycleCountAddress = CycleCountAddress,
+        CycleCountDataType = CycleCountDataType,
+        DistanceAddress = DistanceAddress,
+        DistanceDataType = DistanceDataType,
+        PressureAddress = PressureAddress,
+        PressureDataType = PressureDataType,
+        VoltageAddress = VoltageAddress,
+        VoltageDataType = VoltageDataType,
+        CurrentAddress = CurrentAddress,
+        CurrentDataType = CurrentDataType,
+        PowerAddress = PowerAddress,
+        PowerDataType = PowerDataType,
+        ScaleAddress = ScaleAddress,
+        ScaleDataType = ScaleDataType,
+        StartPositionAddress = StartPositionAddress,
+        StartPositionDataType = StartPositionDataType,
+        EndPositionAddress = EndPositionAddress,
+        EndPositionDataType = EndPositionDataType,
+        UseSimulator = UseSimulator
+    };
+
+    public void ApplyFrom(AcquisitionSettings settings)
+    {
+        IpAddress = settings.IpAddress;
+        Port = settings.Port;
+        SlaveId = settings.SlaveId;
+        PlcSeries = settings.PlcSeries;
+        ByteOrder = settings.ByteOrder;
+        SampleIntervalMs = settings.SampleIntervalMs;
+        TriggerAddress = settings.TriggerAddress;
+        TriggerDataType = settings.TriggerDataType;
+        TriggerStartValue = settings.TriggerStartValue;
+        TriggerStopValue = settings.TriggerStopValue;
+        CycleCountAddress = settings.CycleCountAddress;
+        CycleCountDataType = settings.CycleCountDataType;
+        DistanceAddress = settings.DistanceAddress;
+        DistanceDataType = settings.DistanceDataType;
+        PressureAddress = settings.PressureAddress;
+        PressureDataType = settings.PressureDataType;
+        VoltageAddress = settings.VoltageAddress;
+        VoltageDataType = settings.VoltageDataType;
+        CurrentAddress = settings.CurrentAddress;
+        CurrentDataType = settings.CurrentDataType;
+        PowerAddress = settings.PowerAddress;
+        PowerDataType = settings.PowerDataType;
+        ScaleAddress = settings.ScaleAddress;
+        ScaleDataType = settings.ScaleDataType;
+        StartPositionAddress = settings.StartPositionAddress;
+        StartPositionDataType = settings.StartPositionDataType;
+        EndPositionAddress = settings.EndPositionAddress;
+        EndPositionDataType = settings.EndPositionDataType;
+        UseSimulator = settings.UseSimulator;
+        UpdatedAt = DateTime.Now;
+    }
+}

@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/DustEfficiencyTest.Core/DustEfficiencyTest.Core.csproj" />
+    <Project Path="src/DustEfficiencyTest.Data/DustEfficiencyTest.Data.csproj" />
+    <Project Path="src/DustEfficiencyTest.Wpf/DustEfficiencyTest.Wpf.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/DustEfficiencyTest.Tests/DustEfficiencyTest.Tests.csproj" />
+  </Folder>
+</Solution>

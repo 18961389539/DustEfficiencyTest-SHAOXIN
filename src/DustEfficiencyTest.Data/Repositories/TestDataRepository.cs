@@ -1,0 +1,298 @@
+using DustEfficiencyTest.Core.Models;
+using DustEfficiencyTest.Data.Entities;
+using Microsoft.EntityFrameworkCore;
+using System.Data.Common;
+
+namespace DustEfficiencyTest.Data.Repositories;
+
+public sealed class TestDataRepository : ITestDataRepository
+{
+    private readonly IDbContextFactory<AppDbContext> _contextFactory;
+
+    public TestDataRepository(IDbContextFactory<AppDbContext> contextFactory)
+    {
+        _contextFactory = contextFactory;
+    }
+
+    public async Task EnsureInitializedAsync(CancellationToken cancellationToken = default)
+    {
+        await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+        await db.Database.EnsureCreatedAsync(cancellationToken).ConfigureAwait(false);
+        await UpgradeLegacySchemaAsync(db, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<AcquisitionSettings> GetOrCreateSettingsAsync(CancellationToken cancellationToken = default)
+    {
+        await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+        var config = await db.PlcConfigs.OrderBy(c => c.Id).FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false);
+        if (config is null)
+        {
+            config = new PlcConfigEntity();
+            db.PlcConfigs.Add(config);
+            await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        return config.ToSettings();
+    }
+
+    public async Task SaveSettingsAsync(AcquisitionSettings settings, CancellationToken cancellationToken = default)
+    {
+        await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+        var config = await db.PlcConfigs.OrderBy(c => c.Id).FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false);
+        if (config is null)
+        {
+            config = new PlcConfigEntity();
+            config.ApplyFrom(settings);
+            db.PlcConfigs.Add(config);
+        }
+        else
+        {
+            config.ApplyFrom(settings);
+        }
+
+        await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<TestSessionSummary> CreateSessionAsync(
+        DateTime startTime,
+        AcquisitionSettings settings,
+        int targetCycleCount = 1,
+        CancellationToken cancellationToken = default)
+    {
+        await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+        var entity = new TestSessionEntity
+        {
+            SessionName = $"能效测试_{startTime:yyyyMMdd_HHmmss}",
+            StartTime = startTime,
+            SampleIntervalMs = settings.SampleIntervalMs,
+            PlcIp = settings.IpAddress,
+            PlcPort = settings.Port,
+            TriggerAddress = settings.TriggerAddress,
+            CycleCountAddress = settings.CycleCountAddress,
+            TargetCycleCount = targetCycleCount,
+            CompletedCycleCount = 0,
+            DistanceAddress = settings.DistanceAddress,
+            PressureAddress = settings.PressureAddress,
+            VoltageAddress = settings.VoltageAddress,
+            CurrentAddress = settings.CurrentAddress,
+            PowerAddress = settings.PowerAddress,
+            ScaleAddress = settings.ScaleAddress,
+            StartPositionAddress = settings.StartPositionAddress,
+            EndPositionAddress = settings.EndPositionAddress,
+            SampleCount = 0
+        };
+
+        db.TestSessions.Add(entity);
+        await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        return entity.ToSummary();
+    }
+
+    public async Task CompleteSessionAsync(
+        int sessionId,
+        DateTime endTime,
+        int sampleCount,
+        int completedCycleCount = 1,
+        int targetCycleCount = 1,
+        CancellationToken cancellationToken = default)
+    {
+        await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+        var session = await db.TestSessions.FirstOrDefaultAsync(s => s.Id == sessionId, cancellationToken).ConfigureAwait(false);
+        if (session is null)
+        {
+            return;
+        }
+
+        session.EndTime = endTime;
+        session.SampleCount = sampleCount;
+        session.CompletedCycleCount = completedCycleCount;
+        session.TargetCycleCount = targetCycleCount;
+        await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task ReopenSessionAsync(
+        int sessionId,
+        int targetCycleCount,
+        CancellationToken cancellationToken = default)
+    {
+        await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+        var session = await db.TestSessions.FirstOrDefaultAsync(s => s.Id == sessionId, cancellationToken).ConfigureAwait(false);
+        if (session is null)
+        {
+            return;
+        }
+
+        session.EndTime = null;
+        session.TargetCycleCount = Math.Max(session.TargetCycleCount, targetCycleCount);
+        await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task AddMeasurementBatchAsync(
+        int sessionId,
+        IReadOnlyList<MeasurementSample> samples,
+        CancellationToken cancellationToken = default)
+    {
+        if (samples.Count == 0)
+        {
+            return;
+        }
+
+        await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+        db.ChangeTracker.AutoDetectChangesEnabled = false;
+        var entities = samples.Select(s => MeasurementPointEntity.FromSample(sessionId, s)).ToList();
+        await db.MeasurementPoints.AddRangeAsync(entities, cancellationToken).ConfigureAwait(false);
+
+        var session = await db.TestSessions.FirstOrDefaultAsync(s => s.Id == sessionId, cancellationToken).ConfigureAwait(false);
+        if (session is not null)
+        {
+            session.SampleCount += entities.Count;
+            db.Entry(session).Property(s => s.SampleCount).IsModified = true;
+        }
+
+        await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<IReadOnlyList<TestSessionSummary>> GetRecentSessionsAsync(
+        int maxCount = 50,
+        CancellationToken cancellationToken = default)
+    {
+        await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+        return await db.TestSessions
+            .AsNoTracking()
+            .OrderByDescending(s => s.StartTime)
+            .Take(maxCount)
+            .Select(s => s.ToSummary())
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    public async Task<(TestSessionSummary? Session, IReadOnlyList<MeasurementSample> Samples)> GetSessionSamplesAsync(
+        int sessionId,
+        CancellationToken cancellationToken = default)
+    {
+        await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+        var session = await db.TestSessions
+            .AsNoTracking()
+            .FirstOrDefaultAsync(s => s.Id == sessionId, cancellationToken)
+            .ConfigureAwait(false);
+
+        if (session is null)
+        {
+            return (null, Array.Empty<MeasurementSample>());
+        }
+
+        var points = await db.MeasurementPoints
+            .AsNoTracking()
+            .Where(p => p.TestSessionId == sessionId)
+            .OrderBy(p => p.SampleIndex)
+            .Select(p => p.ToSample())
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        return (session.ToSummary(), points);
+    }
+
+    public async Task DeleteSessionAsync(int sessionId, CancellationToken cancellationToken = default)
+    {
+        await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+        var session = await db.TestSessions.FirstOrDefaultAsync(s => s.Id == sessionId, cancellationToken).ConfigureAwait(false);
+        if (session is not null)
+        {
+            db.TestSessions.Remove(session);
+            await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private static async Task UpgradeLegacySchemaAsync(
+        AppDbContext db,
+        CancellationToken cancellationToken)
+    {
+        await db.Database.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var connection = db.Database.GetDbConnection();
+            await EnsureColumnAsync(connection, "PlcConfigs", "CycleCountAddress", "TEXT NOT NULL DEFAULT 'D3000'", cancellationToken);
+            await EnsureColumnAsync(connection, "PlcConfigs", "CycleCountDataType", "INTEGER NOT NULL DEFAULT 3", cancellationToken);
+            await EnsureColumnAsync(connection, "PlcConfigs", "ScaleAddress", "TEXT NOT NULL DEFAULT 'D3014'", cancellationToken);
+            await EnsureColumnAsync(connection, "PlcConfigs", "ScaleDataType", "INTEGER NOT NULL DEFAULT 4", cancellationToken);
+            await EnsureColumnAsync(connection, "PlcConfigs", "StartPositionAddress", "TEXT NOT NULL DEFAULT 'D3016'", cancellationToken);
+            await EnsureColumnAsync(connection, "PlcConfigs", "StartPositionDataType", "INTEGER NOT NULL DEFAULT 2", cancellationToken);
+            await EnsureColumnAsync(connection, "PlcConfigs", "EndPositionAddress", "TEXT NOT NULL DEFAULT 'D3018'", cancellationToken);
+            await EnsureColumnAsync(connection, "PlcConfigs", "EndPositionDataType", "INTEGER NOT NULL DEFAULT 2", cancellationToken);
+
+            await EnsureColumnAsync(connection, "TestSessions", "CycleCountAddress", "TEXT NOT NULL DEFAULT 'D3000'", cancellationToken);
+            await EnsureColumnAsync(connection, "TestSessions", "TargetCycleCount", "INTEGER NOT NULL DEFAULT 1", cancellationToken);
+            await EnsureColumnAsync(connection, "TestSessions", "CompletedCycleCount", "INTEGER NOT NULL DEFAULT 0", cancellationToken);
+            await EnsureColumnAsync(connection, "TestSessions", "ScaleAddress", "TEXT NOT NULL DEFAULT 'D3014'", cancellationToken);
+            await EnsureColumnAsync(connection, "TestSessions", "StartPositionAddress", "TEXT NOT NULL DEFAULT 'D3016'", cancellationToken);
+            await EnsureColumnAsync(connection, "TestSessions", "EndPositionAddress", "TEXT NOT NULL DEFAULT 'D3018'", cancellationToken);
+
+            await EnsureColumnAsync(connection, "MeasurementPoints", "CycleNumber", "INTEGER NOT NULL DEFAULT 1", cancellationToken);
+            await EnsureColumnAsync(connection, "MeasurementPoints", "CycleElapsedMs", "REAL NOT NULL DEFAULT 0", cancellationToken);
+            await EnsureColumnAsync(connection, "MeasurementPoints", "ScaleWeight", "REAL NOT NULL DEFAULT 0", cancellationToken);
+            await EnsureColumnAsync(connection, "MeasurementPoints", "StartPosition", "INTEGER NOT NULL DEFAULT 0", cancellationToken);
+            await EnsureColumnAsync(connection, "MeasurementPoints", "EndPosition", "INTEGER NOT NULL DEFAULT 0", cancellationToken);
+
+            await using var migrateDefaultsCommand = connection.CreateCommand();
+            migrateDefaultsCommand.CommandText = """
+                UPDATE "PlcConfigs"
+                SET "CycleCountAddress" = 'D3000',
+                    "CycleCountDataType" = 3,
+                    "TriggerAddress" = 'D3002',
+                    "TriggerDataType" = 2,
+                    "DistanceAddress" = 'D3004',
+                    "DistanceDataType" = 2,
+                    "PressureAddress" = 'D3006',
+                    "PressureDataType" = 4,
+                    "VoltageAddress" = 'D3008',
+                    "VoltageDataType" = 4,
+                    "CurrentAddress" = 'D3010',
+                    "CurrentDataType" = 4,
+                    "PowerAddress" = 'D3012',
+                    "PowerDataType" = 4,
+                    "ScaleAddress" = 'D3014',
+                    "ScaleDataType" = 4,
+                    "StartPositionAddress" = 'D3016',
+                    "StartPositionDataType" = 2,
+                    "EndPositionAddress" = 'D3018',
+                    "EndPositionDataType" = 2
+                WHERE "TriggerAddress" = 'D4'
+                  AND "DistanceAddress" = 'D500'
+                  AND "PressureAddress" = 'D400'
+                """;
+            await migrateDefaultsCommand.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+
+            await using var backfillCommand = connection.CreateCommand();
+            backfillCommand.CommandText = """
+                UPDATE "TestSessions"
+                SET "CompletedCycleCount" = 1
+                WHERE "CompletedCycleCount" = 0 AND "EndTime" IS NOT NULL
+                """;
+            await backfillCommand.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            await db.Database.CloseConnectionAsync().ConfigureAwait(false);
+        }
+    }
+
+    private static async Task EnsureColumnAsync(
+        DbConnection connection,
+        string tableName,
+        string columnName,
+        string definition,
+        CancellationToken cancellationToken)
+    {
+        await using var checkCommand = connection.CreateCommand();
+        checkCommand.CommandText =
+            $"SELECT COUNT(*) FROM pragma_table_info('{tableName}') WHERE name = '{columnName}'";
+        var result = await checkCommand.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+        if (Convert.ToInt64(result) > 0)
+        {
+            return;
+        }
+
+        await using var alterCommand = connection.CreateCommand();
+        alterCommand.CommandText = $"ALTER TABLE \"{tableName}\" ADD COLUMN \"{columnName}\" {definition}";
+        await alterCommand.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+}
