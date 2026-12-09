@@ -61,7 +61,7 @@ public sealed partial class AddressChannelViewModel : ObservableObject
         {
             IsValid = true;
             ValidationError = string.Empty;
-            ModbusMappingText = "未配置独立地址，称重时使用当前电子秤读数";
+            ModbusMappingText = "未单独配置 PLC 地址；读取时使用电子秤串口的当前读数。";
             return;
         }
 
@@ -76,7 +76,7 @@ public sealed partial class AddressChannelViewModel : ObservableObject
         if (_requireHoldingRegister && mapping.Area != ModbusRegisterArea.HoldingRegister)
         {
             IsValid = false;
-            ValidationError = "该通道必须配置寄存器地址 (如 D500)";
+            ValidationError = "该通道需要保持寄存器地址，例如 D500；M、X、Y 等线圈地址不适用。";
             ModbusMappingText = ValidationError;
             return;
         }
@@ -85,7 +85,7 @@ public sealed partial class AddressChannelViewModel : ObservableObject
         IsValid = true;
         ValidationError = string.Empty;
         ModbusMappingText = mapping.Area == ModbusRegisterArea.HoldingRegister && regCount > 1
-            ? $"FC{mapping.FunctionCode:D2} | {mapping.HexAddress}~0x{mapping.ModbusAddress + regCount - 1:X4} ({mapping.ModbusAddress}~{mapping.ModbusAddress + regCount - 1})"
-            : mapping.DisplaySummary;
+            ? $"对应 Modbus：FC{mapping.FunctionCode:D2} · {mapping.HexAddress}～0x{mapping.ModbusAddress + regCount - 1:X4} · 连续 {regCount} 个寄存器"
+            : $"对应 Modbus：{mapping.DisplaySummary}";
     }
 }

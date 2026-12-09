@@ -55,3 +55,9 @@ public enum AcquisitionState
     Error = 4,
     Connecting = 5
 }
+
+public enum TestMode
+{
+    CarpetOrFloor = 0,
+    FloorCrevice = 1
+}

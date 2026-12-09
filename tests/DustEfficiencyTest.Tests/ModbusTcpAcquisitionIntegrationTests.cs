@@ -155,7 +155,7 @@ public sealed class ModbusTcpAcquisitionIntegrationTests
                 Assert.Equal(Enumerable.Range(1, 10).ToArray(), samples.Select(s => s.CycleNumber).Distinct().Order().ToArray());
                 first = samples[0];
             }
-            Assert.Equal(18.45f, first.ScaleWeight, precision: 2);
+            Assert.Equal(0f, first.ScaleWeight, precision: 2);
             Assert.Equal(20, first.StartPosition);
             Assert.Equal(500, first.EndPosition);
         }

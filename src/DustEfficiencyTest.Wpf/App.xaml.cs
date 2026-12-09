@@ -64,6 +64,7 @@ public partial class App : Application
         services.AddSingleton<Func<bool, IPlcClient>>(_ =>
             useSimulator => useSimulator ? new SimulatedPlcClient() : new NModbusTcpClient());
         services.AddSingleton<DataAcquisitionService>();
+        services.AddSingleton<IScaleReader, SerialScaleReader>();
         services.AddSingleton<DataExportService>();
         services.AddSingleton<IDialogService, WpfDialogService>();
         services.AddSingleton<IDispatcherService, WpfDispatcherService>();

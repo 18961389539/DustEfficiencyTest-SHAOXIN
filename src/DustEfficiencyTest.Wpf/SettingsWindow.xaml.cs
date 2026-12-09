@@ -19,8 +19,8 @@ public partial class SettingsWindow : MetroWindow
             if (viewModel.IsSavingSettings)
             {
                 MessageBox.Show(
-                    "配置正在保存，请稍候完成后再关闭窗口。",
-                    "正在保存",
+                    "设置正在保存，请等待完成后再关闭窗口。",
+                    "正在保存设置",
                     MessageBoxButton.OK,
                     MessageBoxImage.Information);
                 e.Cancel = true;
@@ -30,8 +30,8 @@ public partial class SettingsWindow : MetroWindow
             if (viewModel.IsSettingsDirty)
             {
                 var result = MessageBox.Show(
-                    "当前有未保存的配置修改，确定放弃这些修改吗？",
-                    "放弃未保存修改",
+                    "当前修改尚未保存。关闭后这些修改将被放弃，确定要关闭吗？",
+                    "放弃未保存设置",
                     MessageBoxButton.YesNo,
                     MessageBoxImage.Warning);
                 if (result != MessageBoxResult.Yes)

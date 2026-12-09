@@ -42,8 +42,7 @@ public sealed record PlcReadbackResult(
     float Pressure,
     float Voltage,
     float Current,
-    float Power,
-    float ScaleWeight);
+    float Power);
 
 public sealed class DataAcquisitionService : IAsyncDisposable
 {
@@ -138,22 +137,32 @@ public sealed class DataAcquisitionService : IAsyncDisposable
         ValidateHoldingRegisterChannel("电压", settings.VoltageAddress, settings.PlcSeries);
         ValidateHoldingRegisterChannel("电流", settings.CurrentAddress, settings.PlcSeries);
         ValidateHoldingRegisterChannel("功率", settings.PowerAddress, settings.PlcSeries);
-        ValidateHoldingRegisterChannel("电子秤", settings.ScaleAddress, settings.PlcSeries);
         ValidateHoldingRegisterChannel("采集起始位置", settings.StartPositionAddress, settings.PlcSeries);
         ValidateHoldingRegisterChannel("采集结束位置", settings.EndPositionAddress, settings.PlcSeries);
-        ValidateOptionalHoldingRegisterChannel("灰尘称重", settings.DustWeightAddress, settings.PlcSeries);
-        ValidateOptionalHoldingRegisterChannel("尘桶净重称重", settings.BinEmptyWeightAddress, settings.PlcSeries);
-        ValidateOptionalHoldingRegisterChannel("尘桶吸尘后称重", settings.BinAfterWeightAddress, settings.PlcSeries);
-    }
-
-    private static void ValidateOptionalHoldingRegisterChannel(string name, string? address, XinjePlcSeries series)
-    {
-        if (string.IsNullOrWhiteSpace(address))
+        if (settings.BrushWidthMillimeters <= 20f)
         {
-            return;
+            throw new ArgumentException("地刷宽度必须大于 20 mm。");
         }
-
-        ValidateHoldingRegisterChannel(name, address, series);
+        if (settings.CreviceLengthMeters <= 0f)
+        {
+            throw new ArgumentException("地板缝长度必须大于 0。");
+        }
+        if (settings.ScaleBaudRate <= 0)
+        {
+            throw new ArgumentException("电子秤波特率必须大于 0。");
+        }
+        if (settings.ScaleCaptureMilliseconds <= 0)
+        {
+            throw new ArgumentException("电子秤采集等待时间必须大于 0。");
+        }
+        if (string.IsNullOrWhiteSpace(settings.ReportOutputDirectory))
+        {
+            throw new ArgumentException("报表输出目录不能为空。");
+        }
+        if (string.IsNullOrWhiteSpace(settings.ReportTemplateFileName))
+        {
+            throw new ArgumentException("报表模板文件名不能为空。");
+        }
     }
 
     private static void ValidateHoldingRegisterChannel(string name, string address, XinjePlcSeries series)
@@ -272,34 +281,6 @@ public sealed class DataAcquisitionService : IAsyncDisposable
         }
     }
 
-    public async Task<float> ReadWeightChannelAsync(
-        string? channelAddress,
-        PlcDataType channelDataType,
-        CancellationToken cancellationToken = default)
-    {
-        var client = _activeClient;
-        if (client is null || !client.IsConnected)
-        {
-            throw new InvalidOperationException("PLC 尚未连接，无法读取称重数据。");
-        }
-
-        var cfg = CurrentSettings;
-        var useCustomAddress = !string.IsNullOrWhiteSpace(channelAddress);
-        var address = useCustomAddress ? channelAddress!.Trim() : cfg.ScaleAddress;
-        var dataType = useCustomAddress ? channelDataType : cfg.ScaleDataType;
-        var map = XinjeAddressConverter.Convert(address, cfg.PlcSeries);
-        if (map.Area != ModbusRegisterArea.HoldingRegister)
-        {
-            throw new InvalidOperationException($"称重地址({address})必须是寄存器地址。");
-        }
-
-        var count = XinjeAddressConverter.GetRegisterCount(dataType);
-        var regs = await client.ReadHoldingRegistersAsync(cfg.SlaveId, map.ModbusAddress, count, cancellationToken)
-            .ConfigureAwait(false);
-        var value = RegisterValueDecoder.DecodeAsDouble(regs, dataType, cfg.ByteOrder);
-        return (float)Math.Round(value, 2);
-    }
-
     public async Task TestConnectionAsync(
         AcquisitionSettings settings,
         CancellationToken cancellationToken = default)
@@ -326,8 +307,7 @@ public sealed class DataAcquisitionService : IAsyncDisposable
             reading.Pressure,
             reading.Voltage,
             reading.Current,
-            reading.Power,
-            reading.ScaleWeight);
+            reading.Power);
     }
 
     public void ResetSessionTracking()
@@ -534,7 +514,7 @@ public sealed class DataAcquisitionService : IAsyncDisposable
                             Power: reading.Power,
                             CycleNumber: currentCycleNumber,
                             CycleElapsedMs: Math.Round(cycleStopwatch.Elapsed.TotalMilliseconds, 1),
-                            ScaleWeight: reading.ScaleWeight,
+                            ScaleWeight: 0f,
                             StartPosition: reading.StartPosition,
                             EndPosition: reading.EndPosition);
 
@@ -644,7 +624,6 @@ public sealed class DataAcquisitionService : IAsyncDisposable
         float Voltage,
         float Current,
         float Power,
-        float ScaleWeight,
         int StartPosition,
         int EndPosition);
 
@@ -661,7 +640,6 @@ public sealed class DataAcquisitionService : IAsyncDisposable
             (Key: "Voltage", Map: XinjeAddressConverter.Convert(cfg.VoltageAddress, cfg.PlcSeries), Type: cfg.VoltageDataType),
             (Key: "Current", Map: XinjeAddressConverter.Convert(cfg.CurrentAddress, cfg.PlcSeries), Type: cfg.CurrentDataType),
             (Key: "Power", Map: XinjeAddressConverter.Convert(cfg.PowerAddress, cfg.PlcSeries), Type: cfg.PowerDataType),
-            (Key: "Scale", Map: XinjeAddressConverter.Convert(cfg.ScaleAddress, cfg.PlcSeries), Type: cfg.ScaleDataType),
             (Key: "StartPosition", Map: XinjeAddressConverter.Convert(cfg.StartPositionAddress, cfg.PlcSeries), Type: cfg.StartPositionDataType),
             (Key: "EndPosition", Map: XinjeAddressConverter.Convert(cfg.EndPositionAddress, cfg.PlcSeries), Type: cfg.EndPositionDataType)
         };
@@ -727,7 +705,6 @@ public sealed class DataAcquisitionService : IAsyncDisposable
         var voltage = (float)DecodeChannel("Voltage");
         var current = (float)DecodeChannel("Current");
         var power = (float)DecodeChannel("Power");
-        var scaleWeight = (float)DecodeChannel("Scale");
         var startPosition = (int)Math.Round(DecodeChannel("StartPosition"));
         var endPosition = (int)Math.Round(DecodeChannel("EndPosition"));
 
@@ -738,7 +715,6 @@ public sealed class DataAcquisitionService : IAsyncDisposable
             Voltage: voltage,
             Current: current,
             Power: power,
-            ScaleWeight: scaleWeight,
             StartPosition: startPosition,
             EndPosition: endPosition);
     }

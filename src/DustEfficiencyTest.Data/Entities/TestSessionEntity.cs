@@ -27,6 +27,9 @@ public sealed class TestSessionEntity
     public float DustWeight { get; set; }
     public float BinEmptyWeight { get; set; }
     public float BinAfterWeight { get; set; }
+    public TestMode TestMode { get; set; } = TestMode.CarpetOrFloor;
+    public float BrushWidthMillimeters { get; set; } = 280f;
+    public float CreviceLengthMeters { get; set; } = 1f;
 
     public int SampleCount { get; set; }
 
@@ -55,5 +58,8 @@ public sealed class TestSessionEntity
         EndPositionAddress: EndPositionAddress,
         DustWeight: DustWeight,
         BinEmptyWeight: BinEmptyWeight,
-        BinAfterWeight: BinAfterWeight);
+        BinAfterWeight: BinAfterWeight,
+        TestMode: TestMode,
+        BrushWidthMillimeters: BrushWidthMillimeters,
+        CreviceLengthMeters: CreviceLengthMeters);
 }

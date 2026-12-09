@@ -79,12 +79,15 @@ public sealed class TestDataRepository : ITestDataRepository
             VoltageAddress = settings.VoltageAddress,
             CurrentAddress = settings.CurrentAddress,
             PowerAddress = settings.PowerAddress,
-            ScaleAddress = settings.ScaleAddress,
+            ScaleAddress = $"串口:{settings.ScalePortName}",
             StartPositionAddress = settings.StartPositionAddress,
             EndPositionAddress = settings.EndPositionAddress,
             DustWeight = dustWeight,
             BinEmptyWeight = binEmptyWeight,
             BinAfterWeight = binAfterWeight,
+            TestMode = settings.TestMode,
+            BrushWidthMillimeters = settings.BrushWidthMillimeters,
+            CreviceLengthMeters = settings.CreviceLengthMeters,
             SampleCount = 0
         };
 
@@ -250,6 +253,15 @@ public sealed class TestDataRepository : ITestDataRepository
             await EnsureColumnAsync(connection, "PlcConfigs", "BinEmptyWeightDataType", "INTEGER NOT NULL DEFAULT 4", cancellationToken);
             await EnsureColumnAsync(connection, "PlcConfigs", "BinAfterWeightAddress", "TEXT NOT NULL DEFAULT ''", cancellationToken);
             await EnsureColumnAsync(connection, "PlcConfigs", "BinAfterWeightDataType", "INTEGER NOT NULL DEFAULT 4", cancellationToken);
+            await EnsureColumnAsync(connection, "PlcConfigs", "TestMode", "INTEGER NOT NULL DEFAULT 0", cancellationToken);
+            await EnsureColumnAsync(connection, "PlcConfigs", "BrushWidthMillimeters", "REAL NOT NULL DEFAULT 280", cancellationToken);
+            await EnsureColumnAsync(connection, "PlcConfigs", "CreviceLengthMeters", "REAL NOT NULL DEFAULT 1", cancellationToken);
+            await EnsureColumnAsync(connection, "PlcConfigs", "ScalePortName", "TEXT NOT NULL DEFAULT 'COM2'", cancellationToken);
+            await EnsureColumnAsync(connection, "PlcConfigs", "ScaleBaudRate", "INTEGER NOT NULL DEFAULT 9600", cancellationToken);
+            await EnsureColumnAsync(connection, "PlcConfigs", "ScaleCaptureMilliseconds", "INTEGER NOT NULL DEFAULT 500", cancellationToken);
+            await EnsureColumnAsync(connection, "PlcConfigs", "ReportOutputDirectory", "TEXT NOT NULL DEFAULT 'Reports'", cancellationToken);
+            await EnsureColumnAsync(connection, "PlcConfigs", "ReportTemplateFileName", "TEXT NOT NULL DEFAULT 'Report.xlsx'", cancellationToken);
+            await EnsureColumnAsync(connection, "PlcConfigs", "OpenReportAfterExport", "INTEGER NOT NULL DEFAULT 1", cancellationToken);
 
             await EnsureColumnAsync(connection, "TestSessions", "CycleCountAddress", "TEXT NOT NULL DEFAULT 'D3000'", cancellationToken);
             await EnsureColumnAsync(connection, "TestSessions", "TargetCycleCount", "INTEGER NOT NULL DEFAULT 1", cancellationToken);
@@ -260,6 +272,9 @@ public sealed class TestDataRepository : ITestDataRepository
             await EnsureColumnAsync(connection, "TestSessions", "DustWeight", "REAL NOT NULL DEFAULT 0", cancellationToken);
             await EnsureColumnAsync(connection, "TestSessions", "BinEmptyWeight", "REAL NOT NULL DEFAULT 0", cancellationToken);
             await EnsureColumnAsync(connection, "TestSessions", "BinAfterWeight", "REAL NOT NULL DEFAULT 0", cancellationToken);
+            await EnsureColumnAsync(connection, "TestSessions", "TestMode", "INTEGER NOT NULL DEFAULT 0", cancellationToken);
+            await EnsureColumnAsync(connection, "TestSessions", "BrushWidthMillimeters", "REAL NOT NULL DEFAULT 280", cancellationToken);
+            await EnsureColumnAsync(connection, "TestSessions", "CreviceLengthMeters", "REAL NOT NULL DEFAULT 1", cancellationToken);
 
             await EnsureColumnAsync(connection, "MeasurementPoints", "CycleNumber", "INTEGER NOT NULL DEFAULT 1", cancellationToken);
             await EnsureColumnAsync(connection, "MeasurementPoints", "CycleElapsedMs", "REAL NOT NULL DEFAULT 0", cancellationToken);

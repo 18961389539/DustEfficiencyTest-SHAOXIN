@@ -7,7 +7,7 @@
                  xmlns:vm="clr-namespace:DustEfficiencyTest.Wpf.ViewModels"
         mc:Ignorable="d"
         d:DataContext="{d:DesignInstance Type=vm:MainViewModel}"
-        Title="系统设置 - PLC 通讯与地址配置"
+        Title="系统设置 - 设备连接、测试参数与报表"
         Icon="Assets/AppIcon.ico"
         GlowBrush="#1F6FEB"
         NonActiveGlowBrush="#30363D"
@@ -147,13 +147,15 @@
                              Text="{Binding AddressText, UpdateSourceTrigger=PropertyChanged}"
                              Style="{StaticResource AddressTextBoxStyle}"
                              Margin="0,0,10,0"
-                             VerticalContentAlignment="Center" />
+                             VerticalContentAlignment="Center"
+                             ToolTip="输入 PLC 地址，如 D3000；也可直接输入 Modbus 地址，如 0x0BB8 或 4x03001。" />
 
                     <ComboBox Grid.Row="0"
                               Grid.Column="2"
                               ItemsSource="{Binding AvailableDataTypes}"
                               SelectedItem="{Binding DataType}"
-                              Style="{StaticResource StandardComboBoxStyle}" />
+                              Style="{StaticResource StandardComboBoxStyle}"
+                              ToolTip="请选择与 PLC 程序中变量完全一致的数据类型。" />
 
                     <Grid Grid.Row="1"
                           Grid.Column="1"
@@ -225,7 +227,7 @@
                                FontSize="24"
                                FontWeight="Bold"
                                Foreground="#E6EDF3" />
-                    <TextBlock Text="统一配置 PLC 通讯、采集参数与设备地址"
+                    <TextBlock Text="修改连接或计算参数后，可先测试；确认无误再保存并应用。"
                                Margin="0,5,0,0"
                                FontSize="12"
                                Foreground="#8B949E" />
@@ -294,7 +296,7 @@
                                     <StackPanel DockPanel.Dock="Left">
                                         <TextBlock Text="通讯与采集"
                                                    Style="{StaticResource SectionTitleStyle}" />
-                                        <TextBlock Text="设置连接目标、字节序和数据读取频率"
+                                        <TextBlock Text="配置 PLC 连接、数据格式和读取频率；保存后系统会自动重新连接。"
                                                    Style="{StaticResource SectionDescriptionStyle}" />
                                     </StackPanel>
                                     <Border DockPanel.Dock="Right"
@@ -322,14 +324,15 @@
                                                  BorderBrush="{Binding HasIpAddressValidationError, Converter={StaticResource ValidationErrorToBrushConverter}}"
                                                  Height="32"
                                                  VerticalContentAlignment="Center"
-                                                 Padding="9,5" />
+                                                 Padding="9,5"
+                                                 ToolTip="输入当前电脑能够访问的 PLC IP 地址。例如 192.168.6.6。" />
                                         <TextBlock Text="{Binding IpAddressValidationMessage, Mode=OneWay}"
                                                    Style="{StaticResource FieldErrorStyle}"
                                                    Visibility="{Binding HasIpAddressValidationError, Converter={StaticResource BoolToVisibilityConverter}}" />
                                     </StackPanel>
 
                                     <StackPanel Margin="8,0,0,12">
-                                        <TextBlock Text="通讯端口"
+                                        <TextBlock Text="Modbus TCP 端口"
                                                    Style="{StaticResource FieldLabelStyle}" />
                                         <mah:NumericUpDown Value="{Binding Port, UpdateSourceTrigger=PropertyChanged}"
                                                            Minimum="1"
@@ -339,14 +342,15 @@
                                                            BorderBrush="{Binding HasPortValidationError, Converter={StaticResource ValidationErrorToBrushConverter}}"
                                                            Height="32"
                                                            VerticalContentAlignment="Center"
-                                                           InterceptMouseWheel="False" />
+                                                           InterceptMouseWheel="False"
+                                                           ToolTip="Modbus TCP 通常使用 502；仅在 PLC 端口被修改时调整。" />
                                         <TextBlock Text="{Binding PortValidationMessage, Mode=OneWay}"
                                                    Style="{StaticResource FieldErrorStyle}"
                                                    Visibility="{Binding HasPortValidationError, Converter={StaticResource BoolToVisibilityConverter}}" />
                                     </StackPanel>
 
                                     <StackPanel Margin="0,0,8,12">
-                                        <TextBlock Text="从站号"
+                                        <TextBlock Text="从站号（Unit ID）"
                                                    Style="{StaticResource FieldLabelStyle}" />
                                         <mah:NumericUpDown Value="{Binding SlaveId, UpdateSourceTrigger=PropertyChanged}"
                                                            Minimum="1"
@@ -356,7 +360,8 @@
                                                            BorderBrush="{Binding HasSlaveIdValidationError, Converter={StaticResource ValidationErrorToBrushConverter}}"
                                                            Height="32"
                                                            VerticalContentAlignment="Center"
-                                                           InterceptMouseWheel="False" />
+                                                           InterceptMouseWheel="False"
+                                                           ToolTip="PLC 的 Modbus 从站编号，范围 1～247，通常为 1。" />
                                         <TextBlock Text="{Binding SlaveIdValidationMessage, Mode=OneWay}"
                                                    Style="{StaticResource FieldErrorStyle}"
                                                    Visibility="{Binding HasSlaveIdValidationError, Converter={StaticResource BoolToVisibilityConverter}}" />
@@ -367,19 +372,21 @@
                                                    Style="{StaticResource FieldLabelStyle}" />
                                         <ComboBox ItemsSource="{Binding PlcSeriesOptions}"
                                                   SelectedItem="{Binding SelectedPlcSeries}"
-                                                  Style="{StaticResource StandardComboBoxStyle}" />
+                                                  Style="{StaticResource StandardComboBoxStyle}"
+                                                  ToolTip="不同 PLC 系列的软元件地址映射不同，请按实际设备型号选择。" />
                                     </StackPanel>
 
                                     <StackPanel Margin="0,0,8,0">
-                                        <TextBlock Text="32 位字节序"
+                                        <TextBlock Text="32 位数据字节序"
                                                    Style="{StaticResource FieldLabelStyle}" />
                                         <ComboBox ItemsSource="{Binding ByteOrderOptions}"
                                                   SelectedItem="{Binding SelectedByteOrder}"
-                                                  Style="{StaticResource StandardComboBoxStyle}" />
+                                                  Style="{StaticResource StandardComboBoxStyle}"
+                                                  ToolTip="影响 Int32、UInt32 和 Float32 数据的解析顺序，必须与 PLC 实际字节顺序一致。" />
                                     </StackPanel>
 
                                     <StackPanel Margin="8,0,0,0">
-                                        <TextBlock Text="采集间隔（ms）"
+                                        <TextBlock Text="读取间隔（ms）"
                                                    Style="{StaticResource FieldLabelStyle}" />
                                         <mah:NumericUpDown Value="{Binding SampleIntervalMs, UpdateSourceTrigger=PropertyChanged}"
                                                            Minimum="20"
@@ -389,7 +396,8 @@
                                                            BorderBrush="{Binding HasSampleIntervalValidationError, Converter={StaticResource ValidationErrorToBrushConverter}}"
                                                            Height="32"
                                                            VerticalContentAlignment="Center"
-                                                           InterceptMouseWheel="False" />
+                                                           InterceptMouseWheel="False"
+                                                           ToolTip="每隔多久读取一次 PLC。数值越小曲线越密集，也会增加 PLC 与网络负载；一般使用 100 ms。" />
                                         <TextBlock Text="{Binding SampleIntervalValidationMessage, Mode=OneWay}"
                                                    Style="{StaticResource FieldErrorStyle}"
                                                    Visibility="{Binding HasSampleIntervalValidationError, Converter={StaticResource BoolToVisibilityConverter}}" />
@@ -411,9 +419,11 @@
                                                           FontWeight="SemiBold"
                                                           VerticalAlignment="Center" />
                                         <TextBlock DockPanel.Dock="Right"
-                                                   Text="无需连接真实设备，可用于调试与演示"
+                                                   Text="使用程序内置数据源，不读取真实 PLC；此设置需保存后生效。"
                                                    Foreground="#8B949E"
                                                    FontSize="11"
+                                                   TextWrapping="Wrap"
+                                                   MaxWidth="420"
                                                    VerticalAlignment="Center"
                                                    HorizontalAlignment="Right"
                                                    Margin="16,0,0,0" />
@@ -425,9 +435,9 @@
                         <Border Style="{StaticResource SettingsCardStyle}"
                                 Margin="0,14,0,0">
                             <StackPanel>
-                                <TextBlock Text="连接验证"
+                                <TextBlock Text="连接与数据读取测试"
                                            Style="{StaticResource SectionTitleStyle}" />
-                                <TextBlock Text="使用当前未保存配置创建临时连接，不中断主界面正在运行的通讯"
+                                <TextBlock Text="使用此页当前参数建立临时连接，不会保存配置，也不会中断主界面正在运行的通讯。"
                                            Style="{StaticResource SectionDescriptionStyle}" />
                                 <Grid Margin="0,14,0,0">
                                     <Grid.ColumnDefinitions>
@@ -436,19 +446,19 @@
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
                                     <Button Grid.Column="0"
-                                            Content="测试连接"
+                                            Content="仅测试连接"
                                             Command="{Binding TestSettingsConnectionCommand}"
                                             Style="{StaticResource PrimaryButtonStyle}"
                                             MinHeight="34"
                                             AutomationProperties.AcceleratorKey="Ctrl+T"
-                                            ToolTip="仅验证临时 PLC 连接是否成功 (Ctrl+T)" />
+                                            ToolTip="检查当前参数能否连接 PLC；不会保存设置或影响当前运行连接 (Ctrl+T)" />
                                     <Button Grid.Column="2"
-                                            Content="读取一次"
+                                            Content="连接后读取一次"
                                             Command="{Binding TestSettingsReadOnceCommand}"
                                             Style="{StaticResource SecondaryButtonStyle}"
                                             MinHeight="34"
                                             AutomationProperties.AcceleratorKey="Ctrl+R"
-                                            ToolTip="临时连接并读取触发、次数及四条曲线的当前值 (Ctrl+R)" />
+                                            ToolTip="临时连接并读取一次触发、次数、距离及四条曲线数据；不会正式开始采集 (Ctrl+R)" />
                                 </Grid>
                                 <Border CornerRadius="6"
                                         Padding="11,9"
@@ -506,9 +516,9 @@
                     <Border Style="{StaticResource SettingsCardStyle}">
                         <StackPanel>
                             <StackPanel Margin="0,0,0,14">
-                                <TextBlock Text="PLC 地址配置"
+                                <TextBlock Text="PLC 数据地址"
                                            Style="{StaticResource SectionTitleStyle}" />
-                                <TextBlock Text="输入地址后即时检查格式，并预览对应的 Modbus 映射"
+                                <TextBlock Text="地址决定每个通道读取哪个 PLC 变量；数据类型必须与 PLC 程序一致，转换结果会即时显示。"
                                            Style="{StaticResource SectionDescriptionStyle}" />
                             </StackPanel>
 
@@ -524,12 +534,12 @@
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="118" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock Text="采集通道"
+                                    <TextBlock Text="数据用途"
                                                Foreground="#8B949E"
                                                FontSize="11"
                                                FontWeight="SemiBold" />
                                     <TextBlock Grid.Column="1"
-                                               Text="PLC / Modbus 地址"
+                                               Text="PLC 地址"
                                                Foreground="#8B949E"
                                                FontSize="11"
                                                FontWeight="SemiBold" />
@@ -557,7 +567,7 @@
                                              Fill="#58A6FF"
                                              Margin="1,0,9,0"
                                              VerticalAlignment="Center" />
-                                    <TextBlock Text="采集次数决定同图叠加的曲线数量；仅显示起始位置与结束位置之间的有效数据。"
+                                    <TextBlock Text="“压力允许采集”控制测试开始与结束；“吸尘次数”用于切换曲线。图表只保留距离严格位于起始位置和结束位置之间的数据。"
                                                Foreground="#A8D1F7"
                                                FontSize="11"
                                                TextWrapping="Wrap"
@@ -577,8 +587,6 @@
                                             ContentTemplate="{StaticResource AddressChannelTemplate}" />
                             <ContentControl Content="{Binding PowerChannel}"
                                             ContentTemplate="{StaticResource AddressChannelTemplate}" />
-                            <ContentControl Content="{Binding ScaleChannel}"
-                                            ContentTemplate="{StaticResource AddressChannelTemplate}" />
                             <ContentControl Content="{Binding StartPositionChannel}"
                                             ContentTemplate="{StaticResource AddressChannelTemplate}" />
                             <ContentControl Content="{Binding EndPositionChannel}"
@@ -588,82 +596,159 @@
                 </ScrollViewer>
             </TabItem>
 
-            <TabItem Header="称重地址" Style="{StaticResource SettingsTabItemStyle}">
+            <TabItem Header="电子秤与报表" Style="{StaticResource SettingsTabItemStyle}">
                 <ScrollViewer VerticalScrollBarVisibility="Auto"
                               HorizontalScrollBarVisibility="Disabled"
                               Padding="0,12,0,0">
-                    <Border Style="{StaticResource SettingsCardStyle}">
-                        <StackPanel>
-                            <DockPanel Margin="0,0,0,14" LastChildFill="False">
-                                <StackPanel DockPanel.Dock="Left">
-                                    <TextBlock Text="称重步骤地址"
+                    <StackPanel>
+                        <Border Style="{StaticResource SettingsCardStyle}">
+                            <StackPanel>
+                                <StackPanel Margin="0,0,0,14">
+                                    <TextBlock Text="电子秤串口"
                                                Style="{StaticResource SectionTitleStyle}" />
-                                    <TextBlock Text="配置独立 PLC 地址；留空时称重使用当前电子秤读数"
+                                    <TextBlock Text="主界面的三次称重均从电子秤串口读取；串口不可用时，仍可在主界面手工录入重量。"
                                                Style="{StaticResource SectionDescriptionStyle}" />
                                 </StackPanel>
-                                <Border DockPanel.Dock="Right"
-                                        Background="#2A2435"
-                                        BorderBrush="#4B3D65"
+                                <Border Background="#122033"
+                                        BorderBrush="#284567"
                                         BorderThickness="1"
-                                        CornerRadius="10"
-                                        Padding="8,3"
-                                        VerticalAlignment="Center">
-                                    <TextBlock Text="可选"
-                                               Foreground="#C5A6FF"
-                                               FontSize="10"
-                                               FontWeight="SemiBold" />
+                                        CornerRadius="5"
+                                        Padding="10,8"
+                                        Margin="0,0,0,12">
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding ScaleConnectionStatusText, Mode=OneWay}"
+                                                   Foreground="#A8D1F7"
+                                                   FontSize="11"
+                                                   FontWeight="SemiBold" />
+                                        <TextBlock Text="串口号留空或指定串口不可用时，程序会自动选择名称排序靠前的可用串口。"
+                                                   Foreground="#8B949E"
+                                                   FontSize="10.5"
+                                                   TextWrapping="Wrap"
+                                                   Margin="0,3,0,0" />
+                                    </StackPanel>
                                 </Border>
-                            </DockPanel>
+                                <UniformGrid Columns="3">
+                                    <StackPanel Margin="0,0,8,0">
+                                        <TextBlock Text="电子秤串口"
+                                                   Style="{StaticResource FieldLabelStyle}" />
+                                        <TextBox Text="{Binding ScalePortName, UpdateSourceTrigger=PropertyChanged}"
+                                                 mah:TextBoxHelper.Watermark="例如 COM2；留空时自动选择"
+                                                 mah:TextBoxHelper.ClearTextButton="True"
+                                                 Style="{StaticResource DarkTextBoxStyle}"
+                                                 Height="32"
+                                                 Padding="9,5"
+                                                 ToolTip="输入 Windows 中显示的串口号，例如 COM2。留空或该串口不可用时会自动选择可用串口。" />
+                                    </StackPanel>
+                                    <StackPanel Margin="4,0">
+                                        <TextBlock Text="波特率"
+                                                   Style="{StaticResource FieldLabelStyle}" />
+                                        <mah:NumericUpDown Value="{Binding ScaleBaudRate, UpdateSourceTrigger=PropertyChanged}"
+                                                           Minimum="1200"
+                                                           Maximum="115200"
+                                                           Interval="1200"
+                                                           StringFormat="F0"
+                                                           BorderBrush="{Binding HasScaleBaudRateValidationError, Converter={StaticResource ValidationErrorToBrushConverter}}"
+                                                           Height="32"
+                                                           InterceptMouseWheel="False"
+                                                           ToolTip="必须与电子秤设备的通讯设置一致，多数设备使用 9600。" />
+                                    </StackPanel>
+                                    <StackPanel Margin="8,0,0,0">
+                                        <TextBlock Text="单次读取超时（ms）"
+                                                   Style="{StaticResource FieldLabelStyle}" />
+                                        <mah:NumericUpDown Value="{Binding ScaleCaptureMilliseconds, UpdateSourceTrigger=PropertyChanged}"
+                                                           Minimum="100"
+                                                           Maximum="10000"
+                                                           Interval="100"
+                                                           StringFormat="F0"
+                                                           BorderBrush="{Binding HasScaleCaptureValidationError, Converter={StaticResource ValidationErrorToBrushConverter}}"
+                                                           Height="32"
+                                                           InterceptMouseWheel="False"
+                                                           ToolTip="点击读取按钮后等待电子秤返回有效重量的最长时间；超时将提示读取失败。" />
+                                    </StackPanel>
+                                </UniformGrid>
+                            </StackPanel>
+                        </Border>
 
-                            <Border Background="#122033"
-                                    BorderBrush="#284567"
-                                    BorderThickness="1"
-                                    CornerRadius="5"
-                                    Padding="10,8"
-                                    Margin="0,0,0,10">
-                                <TextBlock Text="三项地址都可留空。点击主界面的“读取”时，会自动回退到当前电子秤通道。"
-                                           Foreground="#A8D1F7"
-                                           FontSize="11"
-                                           TextWrapping="Wrap" />
-                            </Border>
-
-                            <Border Background="#0D1117"
-                                    BorderBrush="#30363D"
-                                    BorderThickness="1"
-                                    CornerRadius="5"
-                                    Padding="11,7"
-                                    Margin="0,0,0,6">
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="132" />
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="118" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Text="称重步骤"
-                                               Foreground="#8B949E"
-                                               FontSize="11"
-                                               FontWeight="SemiBold" />
-                                    <TextBlock Grid.Column="1"
-                                               Text="PLC / Modbus 地址"
-                                               Foreground="#8B949E"
-                                               FontSize="11"
-                                               FontWeight="SemiBold" />
-                                    <TextBlock Grid.Column="2"
-                                               Text="数据类型"
-                                               Foreground="#8B949E"
-                                               FontSize="11"
-                                               FontWeight="SemiBold" />
-                                </Grid>
-                            </Border>
-
-                            <ContentControl Content="{Binding DustWeightChannel}"
-                                            ContentTemplate="{StaticResource AddressChannelTemplate}" />
-                            <ContentControl Content="{Binding BinEmptyWeightChannel}"
-                                            ContentTemplate="{StaticResource AddressChannelTemplate}" />
-                            <ContentControl Content="{Binding BinAfterWeightChannel}"
-                                            ContentTemplate="{StaticResource AddressChannelTemplate}" />
-                        </StackPanel>
-                    </Border>
+                        <Border Style="{StaticResource SettingsCardStyle}"
+                                Margin="0,14,0,0">
+                            <StackPanel>
+                                <TextBlock Text="测试计算与报表"
+                                           Style="{StaticResource SectionTitleStyle}" />
+                                <TextBlock Text="测试参数参与推荐撒灰量、除尘率和单位能耗计算；报表设置只影响导出文件的模板、位置和打开方式。"
+                                           Style="{StaticResource SectionDescriptionStyle}" />
+                                <UniformGrid Columns="2" Margin="0,14,0,0">
+                                    <StackPanel Margin="0,0,8,12">
+                                        <TextBlock Text="地刷宽度 (mm)"
+                                                   Style="{StaticResource FieldLabelStyle}" />
+                                        <mah:NumericUpDown Value="{Binding BrushWidthMillimeters, UpdateSourceTrigger=PropertyChanged}"
+                                                           Minimum="21"
+                                                           Maximum="2000"
+                                                           Interval="1"
+                                                           StringFormat="F0"
+                                                           BorderBrush="{Binding HasBrushWidthValidationError, Converter={StaticResource ValidationErrorToBrushConverter}}"
+                                                           Height="32"
+                                                           InterceptMouseWheel="False"
+                                                           ToolTip="按设备实际地刷宽度填写，用于计算推荐撒灰量等测试参数。" />
+                                    </StackPanel>
+                                    <StackPanel Margin="8,0,0,12">
+                                        <TextBlock Text="地板缝长度 (m)"
+                                                   Style="{StaticResource FieldLabelStyle}" />
+                                        <mah:NumericUpDown Value="{Binding CreviceLengthMeters, UpdateSourceTrigger=PropertyChanged}"
+                                                           Minimum="0.01"
+                                                           Maximum="1000"
+                                                           Interval="0.1"
+                                                           StringFormat="F2"
+                                                           BorderBrush="{Binding HasCreviceLengthValidationError, Converter={StaticResource ValidationErrorToBrushConverter}}"
+                                                           Height="32"
+                                                           InterceptMouseWheel="False"
+                                                           ToolTip="仅在“地板缝模式”下参与相关计算，请按实际测试地板缝长度填写。" />
+                                    </StackPanel>
+                                    <StackPanel Margin="0,0,8,12">
+                                        <TextBlock Text="报表输出目录"
+                                                   Style="{StaticResource FieldLabelStyle}" />
+                                        <TextBox Text="{Binding ReportOutputDirectory, UpdateSourceTrigger=PropertyChanged}"
+                                                 mah:TextBoxHelper.Watermark="Reports（支持绝对路径）"
+                                                 Style="{StaticResource DarkTextBoxStyle}"
+                                                 BorderBrush="{Binding HasReportOutputValidationError, Converter={StaticResource ValidationErrorToBrushConverter}}"
+                                                 Height="32"
+                                                 Padding="9,5"
+                                                 ToolTip="可填写绝对路径，也可填写相对路径；相对路径以程序目录为基准。" />
+                                    </StackPanel>
+                                    <StackPanel Margin="8,0,0,12">
+                                        <TextBlock Text="模板文件名"
+                                                   Style="{StaticResource FieldLabelStyle}" />
+                                        <TextBox Text="{Binding ReportTemplateFileName, UpdateSourceTrigger=PropertyChanged}"
+                                                 mah:TextBoxHelper.Watermark="Report.xlsx"
+                                                 Style="{StaticResource DarkTextBoxStyle}"
+                                                 BorderBrush="{Binding HasReportTemplateValidationError, Converter={StaticResource ValidationErrorToBrushConverter}}"
+                                                 Height="32"
+                                                 Padding="9,5"
+                                                 ToolTip="可填写文件名或绝对路径。文件名会依次从输出目录、程序目录和 Templates 目录查找。" />
+                                    </StackPanel>
+                                </UniformGrid>
+                                <Border Background="#10161D"
+                                        BorderBrush="#30363D"
+                                        BorderThickness="1"
+                                        CornerRadius="6"
+                                        Padding="11,10"
+                                        Margin="0,2,0,0">
+                                    <DockPanel LastChildFill="False">
+                                        <mah:ToggleSwitch DockPanel.Dock="Left"
+                                                          Header="生成报表后自动打开 Excel"
+                                                          IsOn="{Binding OpenReportAfterExport}"
+                                                          OnContent="生成后打开"
+                                                          OffContent="仅保存文件"
+                                                          VerticalAlignment="Center" />
+                                        <TextBlock DockPanel.Dock="Right"
+                                                   Text="每次导出会生成新文件：Report_年月日_时分秒.xlsx"
+                                                   Foreground="#8B949E"
+                                                   FontSize="11"
+                                                   VerticalAlignment="Center" />
+                                    </DockPanel>
+                                </Border>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
                 </ScrollViewer>
             </TabItem>
         </TabControl>
@@ -736,14 +821,14 @@
                             MinHeight="34"
                             Margin="0,0,10,0"
                             AutomationProperties.AcceleratorKey="Esc"
-                            ToolTip="关闭设置；有未保存修改时会提示确认 (Esc)" />
+                            ToolTip="关闭设置；若有未保存修改，将提示是否放弃 (Esc)" />
                     <Button Content="{Binding SaveAndApplyButtonText, Mode=OneWay}"
                             Command="{Binding SaveAndApplyConfigCommand}"
                             Style="{StaticResource PrimaryButtonStyle}"
                             MinWidth="120"
                             MinHeight="34"
                             AutomationProperties.AcceleratorKey="Ctrl+S"
-                            ToolTip="保存配置并按新参数重新连接 PLC (Ctrl+S)" />
+                            ToolTip="保存全部设置，并按新参数重新连接 PLC 和电子秤 (Ctrl+S)" />
                 </StackPanel>
             </Grid>
         </Border>

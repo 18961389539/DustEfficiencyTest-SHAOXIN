@@ -72,7 +72,6 @@ public sealed class MainViewModelTests : IDisposable
         Assert.Equal("D3008", vm.VoltageChannel.AddressText);
         Assert.Equal("D3010", vm.CurrentChannel.AddressText);
         Assert.Equal("D3012", vm.PowerChannel.AddressText);
-        Assert.Equal("D3014", vm.ScaleChannel.AddressText);
         Assert.Equal("D3016", vm.StartPositionChannel.AddressText);
         Assert.Equal("D3018", vm.EndPositionChannel.AddressText);
         Assert.Contains("mm", vm.PressurePlotModel.Axes[0].Title);
@@ -177,6 +176,15 @@ public sealed class MainViewModelTests : IDisposable
         dialog.SavePathToReturn = Path.Combine(_tempDir, "vm_export.csv");
         await vm.ExportCsvCommand.ExecuteAsync(null);
         Assert.True(File.Exists(dialog.SavePathToReturn));
+
+        var reportsDirectory = Path.Combine(_tempDir, "Reports");
+        vm.ReportOutputDirectory = reportsDirectory;
+        vm.OpenReportAfterExport = true;
+        await vm.ExportExcelCommand.ExecuteAsync(null);
+        Assert.NotNull(dialog.OpenedFilePath);
+        Assert.True(File.Exists(dialog.OpenedFilePath));
+        Assert.Equal(reportsDirectory, Path.GetDirectoryName(dialog.OpenedFilePath));
+        Assert.StartsWith("Report_", Path.GetFileName(dialog.OpenedFilePath));
     }
 
     [Fact]
@@ -232,8 +240,9 @@ public sealed class MainViewModelTests : IDisposable
         var export = new DataExportService();
         var dialog = new FakeDialogService();
         var dispatcher = new InlineDispatcherService();
+        var scale = new FakeScaleReader();
 
-        await using var vm = new MainViewModel(acq, repo, export, dialog, dispatcher);
+        await using var vm = new MainViewModel(acq, repo, export, dialog, dispatcher, scale);
         await vm.InitializeAsync();
 
         vm.SampleIntervalMs = 20;
@@ -241,6 +250,7 @@ public sealed class MainViewModelTests : IDisposable
         vm.OpenSimulationToolsCommand.Execute(null);
         Assert.True(vm.IsSimulationToolsOpen);
         vm.IsSimulationToolsOpen = false;
+        scale.PublishWeight(55.5f);
         await vm.RunAutoSimulationCommand.ExecuteAsync(null);
         Assert.True(vm.IsSimulationToolsOpen);
 
@@ -271,6 +281,11 @@ public sealed class MainViewModelTests : IDisposable
             vm.PressurePlotModel.Series.Cast<LineSeries>(),
             s => Assert.All(s.Points, pt => Assert.InRange(pt.X, 21, 439)));
         Assert.Equal(3, vm.HistorySessions[0].CompletedCycleCount);
+        Assert.NotEmpty(vm.RecentSamples);
+        Assert.All(vm.RecentSamples, sample => Assert.Equal(55.5f, sample.ScaleWeight, precision: 2));
+        var (_, persistedSamples) = await repo.GetSessionSamplesAsync(vm.HistorySessions[0].Id);
+        Assert.NotEmpty(persistedSamples);
+        Assert.All(persistedSamples, sample => Assert.Equal(55.5f, sample.ScaleWeight, precision: 2));
     }
 
     [Fact]
@@ -354,7 +369,7 @@ public sealed class MainViewModelTests : IDisposable
     }
 
     [Fact]
-    public async Task ViewModel_ThreeStepWeighing_SupportsOptionalFallbackAndCustomPlcAddresses()
+    public async Task ViewModel_ThreeStepWeighing_ReadsOnlyFromSerialScale()
     {
         var factory = new TestDbContextFactory(_dbPath);
         var repo = new TestDataRepository(factory);
@@ -363,16 +378,13 @@ public sealed class MainViewModelTests : IDisposable
         var export = new DataExportService();
         var dialog = new FakeDialogService();
         var dispatcher = new InlineDispatcherService();
+        var scale = new FakeScaleReader();
 
-        await using var vm = new MainViewModel(acq, repo, export, dialog, dispatcher);
+        await using var vm = new MainViewModel(acq, repo, export, dialog, dispatcher, scale);
         await vm.InitializeAsync();
         await WaitUntilAsync(() => vm.AcquisitionState == AcquisitionState.MonitoringTrigger, TimeSpan.FromSeconds(4));
+        Assert.True(scale.IsConnected);
 
-        // Optional addresses default to empty and remain valid
-        Assert.True(vm.DustWeightChannel.IsValid);
-        Assert.True(vm.BinEmptyWeightChannel.IsValid);
-        Assert.True(vm.BinAfterWeightChannel.IsValid);
-        Assert.Contains("当前电子秤读数", vm.DustWeightChannel.ModbusMappingText);
         Assert.Equal("0/3 已完成", vm.WeighingProgressText);
         Assert.True(vm.IsDustWeightStepCurrent);
         Assert.Equal("待录入", vm.DustWeightSourceText);
@@ -381,37 +393,99 @@ public sealed class MainViewModelTests : IDisposable
         Assert.Equal("手工输入", vm.DustWeightSourceText);
         Assert.True(vm.IsBinEmptyWeightStepCurrent);
 
-        // Step 1: Empty address -> reads D3014 electronic scale (10.00 g)
-        client.ScaleValue = 10.00f;
+        // Step 1: serial scale is the only automatic weighing source.
+        client.ScaleValue = 999.00f;
+        scale.EnqueueWeight(10.00f);
         await vm.WeighDustCommand.ExecuteAsync(null);
         Assert.Equal(10.00f, vm.DustWeight, precision: 2);
-        Assert.Equal("PLC 读取", vm.DustWeightSourceText);
+        Assert.Equal("串口 COM9", vm.DustWeightSourceText);
         Assert.Equal("✓", vm.DustWeightStepSymbol);
         Assert.True(vm.IsBinEmptyWeightStepCurrent);
 
-        // Step 2: custom PLC address D3020 -> reads 400.00 g
-        vm.BinEmptyWeightChannel.AddressText = "D3020";
-        Assert.True(vm.BinEmptyWeightChannel.IsValid);
-        await vm.SaveAndApplyConfigCommand.ExecuteAsync(null);
-        await WaitUntilAsync(() => vm.AcquisitionState == AcquisitionState.MonitoringTrigger, TimeSpan.FromSeconds(4));
-        client.CustomBinEmptyValue = 400.00f;
+        scale.EnqueueWeight(400.00f);
         await vm.WeighBinEmptyCommand.ExecuteAsync(null);
         Assert.Equal(400.00f, vm.BinEmptyWeight, precision: 2);
-        Assert.Equal("PLC 读取", vm.BinEmptyWeightSourceText);
+        Assert.Equal("串口 COM9", vm.BinEmptyWeightSourceText);
         Assert.True(vm.IsBinAfterWeightStepCurrent);
 
-        // Step 3: TBD address -> reads D3014 electronic scale (408.50 g)
-        client.ScaleValue = 408.50f;
+        scale.EnqueueWeight(408.50f);
         await vm.WeighBinAfterCommand.ExecuteAsync(null);
         Assert.Equal(408.50f, vm.BinAfterWeight, precision: 2);
 
         Assert.True(vm.IsWeighingComplete);
         Assert.Equal("3/3 已完成", vm.WeighingProgressText);
-        Assert.Equal("PLC 读取", vm.BinAfterWeightSourceText);
+        Assert.Equal("串口 COM9", vm.BinAfterWeightSourceText);
         Assert.Equal(8.50f, vm.EffectiveDustWeight, precision: 2);
         Assert.Equal(85.00f, vm.DustAbilityPercent, precision: 2);
         Assert.Equal("8.50", vm.EffectiveDustWeightResultText);
         Assert.Equal("85.00", vm.DustAbilityPercentResultText);
+    }
+
+    private sealed class FakeScaleReader : IScaleReader
+    {
+        private readonly Queue<float> _readings = new();
+
+        public bool IsConnected { get; private set; }
+        public string? ActivePortName => IsConnected ? "COM9" : null;
+        public float? LatestWeight { get; private set; }
+        public event EventHandler<ScaleWeightReceivedEventArgs>? WeightReceived;
+        public event EventHandler<string>? ErrorOccurred
+        {
+            add { }
+            remove { }
+        }
+
+        public void EnqueueWeight(float weight) => _readings.Enqueue(weight);
+
+        public void PublishWeight(float weight)
+        {
+            LatestWeight = weight;
+            WeightReceived?.Invoke(
+                this,
+                new ScaleWeightReceivedEventArgs(weight, DateTime.Now, "COM9"));
+        }
+
+        public Task ConnectAsync(
+            string? portName,
+            int baudRate,
+            CancellationToken cancellationToken = default)
+        {
+            IsConnected = true;
+            return Task.CompletedTask;
+        }
+
+        public Task DisconnectAsync()
+        {
+            IsConnected = false;
+            return Task.CompletedTask;
+        }
+
+        public Task<float> ReadWeightAsync(
+            int captureMilliseconds,
+            CancellationToken cancellationToken = default)
+        {
+            if (!IsConnected)
+            {
+                throw new InvalidOperationException("串口未连接。");
+            }
+            if (_readings.Count == 0)
+            {
+                throw new TimeoutException("没有预置称重值。");
+            }
+
+            var weight = _readings.Dequeue();
+            LatestWeight = weight;
+            WeightReceived?.Invoke(
+                this,
+                new ScaleWeightReceivedEventArgs(weight, DateTime.Now, "COM9"));
+            return Task.FromResult(weight);
+        }
+
+        public ValueTask DisposeAsync()
+        {
+            IsConnected = false;
+            return ValueTask.CompletedTask;
+        }
     }
 
     private sealed class WeighingPlcClient : IPlcClient
@@ -662,9 +736,11 @@ public sealed class MainViewModelTests : IDisposable
     private sealed class FakeDialogService : IDialogService
     {
         public string? SavePathToReturn { get; set; }
+        public string? OpenedFilePath { get; private set; }
         public object? SettingsDataContext { get; private set; }
         public void ShowSettings(object dataContext) => SettingsDataContext = dataContext;
         public string? ShowSaveFileDialog(string title, string filter, string defaultFileName) => SavePathToReturn;
+        public void OpenFile(string filePath) => OpenedFilePath = filePath;
         public void ShowInfo(string title, string message) { }
         public void ShowError(string title, string message) => throw new InvalidOperationException($"Unexpected dialog error: {title} - {message}");
         public bool Confirm(string title, string message) => true;

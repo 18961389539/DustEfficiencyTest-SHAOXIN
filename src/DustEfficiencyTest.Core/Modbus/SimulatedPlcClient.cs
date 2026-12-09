@@ -203,14 +203,12 @@ public sealed class SimulatedPlcClient : IPlcClient
         var voltage = (float)(220.0 + 16.0 * Math.Cos(phase * 0.8 + _cycleCount * 0.15) + cycleOffset * 0.3 + noise);
         var current = (float)(8.5 + 2.8 * Math.Sin(phase * 0.6 + 0.4) + 0.002 * distance + (_cycleCount - 1) * 0.25 + noise * 0.2);
         var power = (float)(voltage * current * 0.92 / 1000.0); // kW
-        var scaleWeight = (float)(10.0 + (_cycleCount - 1) * 4.5 + step * 0.18 + noise * 0.05);
 
         WriteTypedValue(_settings.DistanceAddress, _settings.DistanceDataType, distance);
         WriteTypedValue(_settings.PressureAddress, _settings.PressureDataType, pressure);
         WriteTypedValue(_settings.VoltageAddress, _settings.VoltageDataType, voltage);
         WriteTypedValue(_settings.CurrentAddress, _settings.CurrentDataType, current);
         WriteTypedValue(_settings.PowerAddress, _settings.PowerDataType, power);
-        WriteTypedValue(_settings.ScaleAddress, _settings.ScaleDataType, scaleWeight);
         WriteTypedValue(_settings.StartPositionAddress, _settings.StartPositionDataType, startPosition);
         WriteTypedValue(_settings.EndPositionAddress, _settings.EndPositionDataType, endPosition);
     }

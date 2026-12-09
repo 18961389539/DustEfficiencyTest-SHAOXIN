@@ -45,14 +45,31 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         Assert.Equal("D3014", defaultSettings.ScaleAddress);
         Assert.Equal("D3016", defaultSettings.StartPositionAddress);
         Assert.Equal("D3018", defaultSettings.EndPositionAddress);
+        Assert.Equal(TestMode.CarpetOrFloor, defaultSettings.TestMode);
+        Assert.Equal(280f, defaultSettings.BrushWidthMillimeters);
+        Assert.Equal(1f, defaultSettings.CreviceLengthMeters);
+        Assert.Equal("COM2", defaultSettings.ScalePortName);
+        Assert.Equal(9600, defaultSettings.ScaleBaudRate);
+        Assert.Equal(500, defaultSettings.ScaleCaptureMilliseconds);
+        Assert.Equal("Reports", defaultSettings.ReportOutputDirectory);
+        Assert.True(defaultSettings.OpenReportAfterExport);
 
         defaultSettings.DistanceAddress = "D3020";
         defaultSettings.SampleIntervalMs = 200;
+        defaultSettings.TestMode = TestMode.FloorCrevice;
+        defaultSettings.BrushWidthMillimeters = 300f;
+        defaultSettings.CreviceLengthMeters = 2f;
+        defaultSettings.ScalePortName = "COM8";
+        defaultSettings.ReportOutputDirectory = "CustomReports";
         await repo.SaveSettingsAsync(defaultSettings);
 
         var reloaded = await repo.GetOrCreateSettingsAsync();
         Assert.Equal("D3020", reloaded.DistanceAddress);
         Assert.Equal(200, reloaded.SampleIntervalMs);
+        Assert.Equal(TestMode.FloorCrevice, reloaded.TestMode);
+        Assert.Equal(300f, reloaded.BrushWidthMillimeters);
+        Assert.Equal("COM8", reloaded.ScalePortName);
+        Assert.Equal("CustomReports", reloaded.ReportOutputDirectory);
 
         var session = await repo.CreateSessionAsync(DateTime.Now, reloaded, targetCycleCount: 2);
         var batch = new List<MeasurementSample>
@@ -78,6 +95,9 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         Assert.Equal(500, loadedSamples[0].EndPosition);
         Assert.Equal(2, loadedSession!.TargetCycleCount);
         Assert.Equal(2, loadedSession.CompletedCycleCount);
+        Assert.Equal(TestMode.FloorCrevice, loadedSession.TestMode);
+        Assert.Equal(300f, loadedSession.BrushWidthMillimeters);
+        Assert.Equal(2f, loadedSession.CreviceLengthMeters);
         Assert.Equal(new[] { 1, 2 }, loadedSamples.Select(x => x.CycleNumber).ToArray());
 
         await repo.DeleteSessionAsync(session.Id);
@@ -123,7 +143,7 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         Assert.Contains("采集次数", csvText);
         Assert.Contains("距离(D3004)", csvText);
         Assert.Contains("压力(D3006)", csvText);
-        Assert.Contains("电子秤(D3014)", csvText);
+        Assert.Contains("电子秤(串口)", csvText);
         Assert.Contains("110.2500", csvText);
 
         var xlsxPath = Path.Combine(_tempDir, "export.xlsx");
@@ -317,6 +337,24 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
             await legacyDb.Database.ExecuteSqlRawAsync(
                 """ALTER TABLE "PlcConfigs" DROP COLUMN "EndPositionDataType" """);
             await legacyDb.Database.ExecuteSqlRawAsync(
+                """ALTER TABLE "PlcConfigs" DROP COLUMN "TestMode" """);
+            await legacyDb.Database.ExecuteSqlRawAsync(
+                """ALTER TABLE "PlcConfigs" DROP COLUMN "BrushWidthMillimeters" """);
+            await legacyDb.Database.ExecuteSqlRawAsync(
+                """ALTER TABLE "PlcConfigs" DROP COLUMN "CreviceLengthMeters" """);
+            await legacyDb.Database.ExecuteSqlRawAsync(
+                """ALTER TABLE "PlcConfigs" DROP COLUMN "ScalePortName" """);
+            await legacyDb.Database.ExecuteSqlRawAsync(
+                """ALTER TABLE "PlcConfigs" DROP COLUMN "ScaleBaudRate" """);
+            await legacyDb.Database.ExecuteSqlRawAsync(
+                """ALTER TABLE "PlcConfigs" DROP COLUMN "ScaleCaptureMilliseconds" """);
+            await legacyDb.Database.ExecuteSqlRawAsync(
+                """ALTER TABLE "PlcConfigs" DROP COLUMN "ReportOutputDirectory" """);
+            await legacyDb.Database.ExecuteSqlRawAsync(
+                """ALTER TABLE "PlcConfigs" DROP COLUMN "ReportTemplateFileName" """);
+            await legacyDb.Database.ExecuteSqlRawAsync(
+                """ALTER TABLE "PlcConfigs" DROP COLUMN "OpenReportAfterExport" """);
+            await legacyDb.Database.ExecuteSqlRawAsync(
                 """ALTER TABLE "TestSessions" DROP COLUMN "CycleCountAddress" """);
             await legacyDb.Database.ExecuteSqlRawAsync(
                 """ALTER TABLE "TestSessions" DROP COLUMN "TargetCycleCount" """);
@@ -328,6 +366,12 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
                 """ALTER TABLE "TestSessions" DROP COLUMN "StartPositionAddress" """);
             await legacyDb.Database.ExecuteSqlRawAsync(
                 """ALTER TABLE "TestSessions" DROP COLUMN "EndPositionAddress" """);
+            await legacyDb.Database.ExecuteSqlRawAsync(
+                """ALTER TABLE "TestSessions" DROP COLUMN "TestMode" """);
+            await legacyDb.Database.ExecuteSqlRawAsync(
+                """ALTER TABLE "TestSessions" DROP COLUMN "BrushWidthMillimeters" """);
+            await legacyDb.Database.ExecuteSqlRawAsync(
+                """ALTER TABLE "TestSessions" DROP COLUMN "CreviceLengthMeters" """);
             await legacyDb.Database.ExecuteSqlRawAsync(
                 """ALTER TABLE "MeasurementPoints" DROP COLUMN "CycleNumber" """);
             await legacyDb.Database.ExecuteSqlRawAsync(
@@ -350,6 +394,10 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         Assert.Equal("D3014", upgradedSettings.ScaleAddress);
         Assert.Equal("D3016", upgradedSettings.StartPositionAddress);
         Assert.Equal("D3018", upgradedSettings.EndPositionAddress);
+        Assert.Equal(TestMode.CarpetOrFloor, upgradedSettings.TestMode);
+        Assert.Equal(280f, upgradedSettings.BrushWidthMillimeters);
+        Assert.Equal("COM2", upgradedSettings.ScalePortName);
+        Assert.Equal("Reports", upgradedSettings.ReportOutputDirectory);
         Assert.NotNull(upgradedSession);
         Assert.Equal(1, upgradedSession.TargetCycleCount);
         Assert.Equal(1, upgradedSession.CompletedCycleCount);

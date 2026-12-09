@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Diagnostics;
 using Microsoft.Win32;
 
 namespace DustEfficiencyTest.Wpf.Services;
@@ -26,6 +27,13 @@ public sealed class WpfDialogService : IDialogService
         };
         return dialog.ShowDialog() == true ? dialog.FileName : null;
     }
+
+    public void OpenFile(string filePath) =>
+        Process.Start(new ProcessStartInfo
+        {
+            FileName = filePath,
+            UseShellExecute = true
+        });
 
     public void ShowInfo(string title, string message) =>
         MessageBox.Show(message, title, MessageBoxButton.OK, MessageBoxImage.Information);

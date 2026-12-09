@@ -53,6 +53,16 @@ public sealed class PlcConfigEntity
     public string BinAfterWeightAddress { get; set; } = string.Empty;
     public PlcDataType BinAfterWeightDataType { get; set; } = PlcDataType.Float32;
 
+    public TestMode TestMode { get; set; } = TestMode.CarpetOrFloor;
+    public float BrushWidthMillimeters { get; set; } = 280f;
+    public float CreviceLengthMeters { get; set; } = 1f;
+    public string ScalePortName { get; set; } = "COM2";
+    public int ScaleBaudRate { get; set; } = 9600;
+    public int ScaleCaptureMilliseconds { get; set; } = 500;
+    public string ReportOutputDirectory { get; set; } = "Reports";
+    public string ReportTemplateFileName { get; set; } = "Report.xlsx";
+    public bool OpenReportAfterExport { get; set; } = true;
+
     public bool UseSimulator { get; set; }
     public DateTime UpdatedAt { get; set; } = DateTime.Now;
 
@@ -92,6 +102,15 @@ public sealed class PlcConfigEntity
         BinEmptyWeightDataType = BinEmptyWeightDataType,
         BinAfterWeightAddress = BinAfterWeightAddress,
         BinAfterWeightDataType = BinAfterWeightDataType,
+        TestMode = TestMode,
+        BrushWidthMillimeters = BrushWidthMillimeters,
+        CreviceLengthMeters = CreviceLengthMeters,
+        ScalePortName = ScalePortName,
+        ScaleBaudRate = ScaleBaudRate,
+        ScaleCaptureMilliseconds = ScaleCaptureMilliseconds,
+        ReportOutputDirectory = ReportOutputDirectory,
+        ReportTemplateFileName = ReportTemplateFileName,
+        OpenReportAfterExport = OpenReportAfterExport,
         UseSimulator = UseSimulator
     };
 
@@ -131,6 +150,15 @@ public sealed class PlcConfigEntity
         BinEmptyWeightDataType = settings.BinEmptyWeightDataType;
         BinAfterWeightAddress = settings.BinAfterWeightAddress;
         BinAfterWeightDataType = settings.BinAfterWeightDataType;
+        TestMode = settings.TestMode;
+        BrushWidthMillimeters = settings.BrushWidthMillimeters;
+        CreviceLengthMeters = settings.CreviceLengthMeters;
+        ScalePortName = settings.ScalePortName;
+        ScaleBaudRate = settings.ScaleBaudRate;
+        ScaleCaptureMilliseconds = settings.ScaleCaptureMilliseconds;
+        ReportOutputDirectory = settings.ReportOutputDirectory;
+        ReportTemplateFileName = settings.ReportTemplateFileName;
+        OpenReportAfterExport = settings.OpenReportAfterExport;
         UseSimulator = settings.UseSimulator;
         UpdatedAt = DateTime.Now;
     }

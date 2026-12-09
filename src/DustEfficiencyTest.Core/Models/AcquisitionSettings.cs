@@ -32,6 +32,7 @@ public sealed class AcquisitionSettings
     public string PowerAddress { get; set; } = "D3012";
     public PlcDataType PowerDataType { get; set; } = PlcDataType.Float32;
 
+    // Retained for SQLite schema compatibility; electronic scale data now comes only from the serial port.
     public string ScaleAddress { get; set; } = "D3014";
     public PlcDataType ScaleDataType { get; set; } = PlcDataType.Float32;
 
@@ -41,6 +42,7 @@ public sealed class AcquisitionSettings
     public string EndPositionAddress { get; set; } = "D3018";
     public PlcDataType EndPositionDataType { get; set; } = PlcDataType.Int32;
 
+    // Retained for SQLite schema compatibility; these PLC addresses are no longer used for weighing.
     public string DustWeightAddress { get; set; } = string.Empty;
     public PlcDataType DustWeightDataType { get; set; } = PlcDataType.Float32;
 
@@ -49,6 +51,18 @@ public sealed class AcquisitionSettings
 
     public string BinAfterWeightAddress { get; set; } = string.Empty;
     public PlcDataType BinAfterWeightDataType { get; set; } = PlcDataType.Float32;
+
+    public TestMode TestMode { get; set; } = TestMode.CarpetOrFloor;
+    public float BrushWidthMillimeters { get; set; } = 280f;
+    public float CreviceLengthMeters { get; set; } = 1f;
+
+    public string ScalePortName { get; set; } = "COM2";
+    public int ScaleBaudRate { get; set; } = 9600;
+    public int ScaleCaptureMilliseconds { get; set; } = 500;
+
+    public string ReportOutputDirectory { get; set; } = "Reports";
+    public string ReportTemplateFileName { get; set; } = "Report.xlsx";
+    public bool OpenReportAfterExport { get; set; } = true;
 
     public bool UseSimulator { get; set; }
 

@@ -26,8 +26,10 @@ public sealed class DataExportService
         sb.AppendLine($"# 结束时间,{(session.EndTime.HasValue ? session.EndTime.Value.ToString("yyyy-MM-dd HH:mm:ss.fff") : "-")}");
         sb.AppendLine($"# PLC地址,{session.PlcIp}:{session.PlcPort},采样间隔(ms),{session.SampleIntervalMs}");
         sb.AppendLine($"# 采集次数,{session.CompletedCycleCount}/{session.TargetCycleCount},次数地址,{session.CycleCountAddress}");
+        sb.AppendLine($"# 测试模式,{GetTestModeDisplayName(session.TestMode)}");
+        sb.AppendLine($"# 地刷宽度(mm),{session.BrushWidthMillimeters:F2},地板缝长度(m),{session.CreviceLengthMeters:F2}");
         sb.AppendLine(
-            $"序号,采集次数,采集时间,整体相对时间(ms),本次相对时间(ms),触发({session.TriggerAddress}),距离({session.DistanceAddress}),起始位置({session.StartPositionAddress}),结束位置({session.EndPositionAddress}),曲线有效,压力({session.PressureAddress}),电压({session.VoltageAddress}),电流({session.CurrentAddress}),功率({session.PowerAddress}),电子秤({session.ScaleAddress})");
+            $"序号,采集次数,采集时间,整体相对时间(ms),本次相对时间(ms),触发({session.TriggerAddress}),距离({session.DistanceAddress}),起始位置({session.StartPositionAddress}),结束位置({session.EndPositionAddress}),曲线有效,压力({session.PressureAddress}),电压({session.VoltageAddress}),电流({session.CurrentAddress}),功率({session.PowerAddress}),电子秤(串口)");
 
         foreach (var s in samples)
         {
@@ -59,13 +61,14 @@ public sealed class DataExportService
         string filePath,
         TestSessionSummary session,
         IReadOnlyList<MeasurementSample> samples,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? templateFilePath = null)
     {
         return Task.Run(() =>
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            CopyTemplateToTarget(filePath);
+            CopyTemplateToTarget(filePath, templateFilePath);
 
             using var document = SpreadsheetDocument.Open(filePath, isEditable: true);
             var workbookPart = document.WorkbookPart ?? throw new InvalidOperationException("Excel 模板工作簿无效。");
@@ -98,12 +101,52 @@ public sealed class DataExportService
         }, cancellationToken);
     }
 
-    private static void CopyTemplateToTarget(string targetFilePath)
+    public static string CreateUniqueReportPath(string outputDirectory, DateTime? timestamp = null)
+    {
+        Directory.CreateDirectory(outputDirectory);
+        var now = timestamp ?? DateTime.Now;
+        var baseName = $"Report_{now:yyyyMMdd_HHmmss}";
+        var path = Path.Combine(outputDirectory, $"{baseName}.xlsx");
+        if (!File.Exists(path))
+        {
+            return path;
+        }
+
+        path = Path.Combine(outputDirectory, $"{baseName}_{now:fff}.xlsx");
+        if (!File.Exists(path))
+        {
+            return path;
+        }
+
+        var suffix = 1;
+        while (true)
+        {
+            path = Path.Combine(outputDirectory, $"{baseName}_{suffix:D3}.xlsx");
+            if (!File.Exists(path))
+            {
+                return path;
+            }
+            suffix++;
+        }
+    }
+
+    private static void CopyTemplateToTarget(string targetFilePath, string? templateFilePath)
     {
         var directory = Path.GetDirectoryName(targetFilePath);
         if (!string.IsNullOrWhiteSpace(directory))
         {
             Directory.CreateDirectory(directory);
+        }
+
+        if (!string.IsNullOrWhiteSpace(templateFilePath))
+        {
+            if (!File.Exists(templateFilePath))
+            {
+                throw new FileNotFoundException($"未找到配置的 Excel 报表模板: {templateFilePath}", templateFilePath);
+            }
+
+            File.Copy(templateFilePath, targetFilePath, overwrite: true);
+            return;
         }
 
         var localTemplatePath = Path.Combine(AppContext.BaseDirectory, "Templates", "Report.xlsx");
@@ -164,7 +207,7 @@ public sealed class DataExportService
             ["R2"] = session.SessionName,
             ["R3"] = string.Empty,
             ["R4"] = "实验室",
-            ["R5"] = "地毯/地板模式",
+            ["R5"] = GetTestModeDisplayName(session.TestMode),
             ["R6"] = "OP001",
             ["D8"] = "吸尘器吸尘能力测试",
             ["H8"] = "0.00",
@@ -286,7 +329,26 @@ public sealed class DataExportService
 
         SetCell(worksheetPart, "D45", totalDuration.ToString("F1", CultureInfo.InvariantCulture));
         SetCell(worksheetPart, "H45", overallAvgPower.ToString("F2", CultureInfo.InvariantCulture));
-        SetCell(worksheetPart, "L45", "0.00");
+        var cyclePowerAverages = cycleGroups
+            .Select(group =>
+            {
+                var powers = group.CurvePoints
+                    .Select(point => (double)point.Power)
+                    .Where(power => Math.Abs(power) > 0.0001d)
+                    .ToList();
+                return powers.Count > 0 ? powers.Average() : 0d;
+            })
+            .Where(value => value > 0d)
+            .ToList();
+        var unitEnergyConsumption = cyclePowerAverages.Count > 0 && session.BrushWidthMillimeters > 0f
+            ? new CarpetCleaningEnergyCalculator()
+                .Calculate(session.BrushWidthMillimeters / 1000d, cyclePowerAverages)
+                .EnergyConsumptionFor1SquareMeter
+            : 0d;
+        SetCell(
+            worksheetPart,
+            "L45",
+            unitEnergyConsumption.ToString("F2", CultureInfo.InvariantCulture));
 
         var hasManualOrCapturedWeights =
             Math.Abs(session.DustWeight) > 0.0001f ||
@@ -294,28 +356,42 @@ public sealed class DataExportService
             Math.Abs(session.BinAfterWeight) > 0.0001f;
 
         var dustWeight = hasManualOrCapturedWeights ? session.DustWeight : 0f;
+        var useScaleSamplesFallback =
+            !hasManualOrCapturedWeights && session.TestMode == TestMode.CarpetOrFloor;
         var binEmpty = hasManualOrCapturedWeights
             ? session.BinEmptyWeight
-            : (samples.Count > 0 ? samples[0].ScaleWeight : 0f);
+            : (useScaleSamplesFallback && samples.Count > 0 ? samples[0].ScaleWeight : 0f);
         var binAfter = hasManualOrCapturedWeights
             ? session.BinAfterWeight
-            : (samples.Count > 0 ? samples[^1].ScaleWeight : 0f);
-        var effectiveDust = Math.Max(0f, binAfter - binEmpty);
-        var abilityPercent = dustWeight > 0f
-            ? (float)Math.Round(effectiveDust / dustWeight * 100f, 2)
-            : 0f;
+            : (useScaleSamplesFallback && samples.Count > 0 ? samples[^1].ScaleWeight : 0f);
+        var calculation = DustCleaningCalculator.Calculate(
+            session.TestMode,
+            dustWeight,
+            binEmpty,
+            binAfter,
+            session.BrushWidthMillimeters,
+            session.CreviceLengthMeters);
 
-        SetCell(worksheetPart, "B46", "地板/地毯吸尘能力：");
-        SetCell(worksheetPart, "B47", "施加灰尘重量（g）");
+        var isFloorCrevice = session.TestMode == TestMode.FloorCrevice;
+        SetCell(worksheetPart, "B46", isFloorCrevice
+            ? "地板缝吸尘能力："
+            : "地板/地毯吸尘能力：");
+        SetCell(worksheetPart, "B47", isFloorCrevice
+            ? "板条净重（g）"
+            : "施加灰尘重量（g）");
         SetCell(worksheetPart, "D47", dustWeight.ToString("F2", CultureInfo.InvariantCulture));
-        SetCell(worksheetPart, "F47", "尘桶净重（g）");
+        SetCell(worksheetPart, "F47", isFloorCrevice
+            ? "板条和灰总重（g）"
+            : "尘桶净重（g）");
         SetCell(worksheetPart, "H47", binEmpty.ToString("F2", CultureInfo.InvariantCulture));
-        SetCell(worksheetPart, "J47", "吸尘后尘桶重量（g）");
+        SetCell(worksheetPart, "J47", isFloorCrevice
+            ? "吸尘后板条重量（g）"
+            : "吸尘后尘桶重量（g）");
         SetCell(worksheetPart, "L47", binAfter.ToString("F2", CultureInfo.InvariantCulture));
         SetCell(worksheetPart, "N47", "有效灰尘重量（g）");
-        SetCell(worksheetPart, "P47", effectiveDust.ToString("F2", CultureInfo.InvariantCulture));
-        SetCell(worksheetPart, "R47", "吸尘率（%）");
-        SetCell(worksheetPart, "T47", abilityPercent.ToString("F2", CultureInfo.InvariantCulture));
+        SetCell(worksheetPart, "P47", calculation.EffectiveDustWeight.ToString("F2", CultureInfo.InvariantCulture));
+        SetCell(worksheetPart, "R47", isFloorCrevice ? "除尘能力（%）" : "吸尘率（%）");
+        SetCell(worksheetPart, "T47", calculation.DustAbilityPercent.ToString("F2", CultureInfo.InvariantCulture));
     }
 
     private static void FillRawDetailsSheet(
@@ -340,7 +416,7 @@ public sealed class DataExportService
             $"电压 ({session.VoltageAddress})",
             $"电流 ({session.CurrentAddress})",
             $"功率 ({session.PowerAddress})",
-            $"电子秤 ({session.ScaleAddress})"
+            "电子秤 (串口)"
         };
 
         for (var col = 0; col < headers.Length; col++)
@@ -376,6 +452,9 @@ public sealed class DataExportService
         var nonZero = values.Where(v => Math.Abs(v) > 0.0001f).ToArray();
         return nonZero.Length == 0 ? 0f : (float)Math.Round(nonZero.Average(), 2);
     }
+
+    private static string GetTestModeDisplayName(TestMode mode) =>
+        mode == TestMode.FloorCrevice ? "地板缝模式" : "地毯/地板模式";
 
     private static void SetCell(WorksheetPart worksheetPart, string cellReference, string? value)
     {

@@ -1,3 +1,5 @@
+using DustEfficiencyTest.Core.Services;
+
 namespace DustEfficiencyTest.Core.Models;
 
 public sealed record MeasurementSample(
@@ -42,8 +44,40 @@ public sealed record TestSessionSummary(
     string EndPositionAddress = "D3018",
     float DustWeight = 0,
     float BinEmptyWeight = 0,
-    float BinAfterWeight = 0)
+    float BinAfterWeight = 0,
+    TestMode TestMode = TestMode.CarpetOrFloor,
+    float BrushWidthMillimeters = 280f,
+    float CreviceLengthMeters = 1f)
 {
-    public float EffectiveDustWeight => Math.Max(0f, BinAfterWeight - BinEmptyWeight);
-    public float DustAbilityPercent => DustWeight > 0f ? (float)Math.Round(EffectiveDustWeight / DustWeight * 100f, 2) : 0f;
+    public float InitialDustWeight => DustCleaningCalculator.Calculate(
+        TestMode,
+        DustWeight,
+        BinEmptyWeight,
+        BinAfterWeight,
+        BrushWidthMillimeters,
+        CreviceLengthMeters).InitialDustWeight;
+
+    public float FinalDustWeight => DustCleaningCalculator.Calculate(
+        TestMode,
+        DustWeight,
+        BinEmptyWeight,
+        BinAfterWeight,
+        BrushWidthMillimeters,
+        CreviceLengthMeters).FinalDustWeight;
+
+    public float EffectiveDustWeight => DustCleaningCalculator.Calculate(
+        TestMode,
+        DustWeight,
+        BinEmptyWeight,
+        BinAfterWeight,
+        BrushWidthMillimeters,
+        CreviceLengthMeters).EffectiveDustWeight;
+
+    public float DustAbilityPercent => DustCleaningCalculator.Calculate(
+        TestMode,
+        DustWeight,
+        BinEmptyWeight,
+        BinAfterWeight,
+        BrushWidthMillimeters,
+        CreviceLengthMeters).DustAbilityPercent;
 }

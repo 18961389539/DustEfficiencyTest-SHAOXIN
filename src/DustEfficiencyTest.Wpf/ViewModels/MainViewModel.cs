@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Collections.ObjectModel;
+using System.IO;
 using System.Net;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -12,6 +13,7 @@ using OxyPlot.Annotations;
 using OxyPlot.Axes;
 using OxyPlot.Legends;
 using OxyPlot.Series;
+using TestModeOption = DustEfficiencyTest.Core.Models.TestMode;
 
 namespace DustEfficiencyTest.Wpf.ViewModels;
 
@@ -42,6 +44,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     private readonly DataAcquisitionService _acquisitionService;
     private readonly ITestDataRepository _repository;
     private readonly DataExportService _exportService;
+    private readonly IScaleReader? _scaleReader;
     private readonly IDialogService _dialogService;
     private readonly IDispatcherService _dispatcher;
 
@@ -85,12 +88,8 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     public AddressChannelViewModel VoltageChannel { get; }
     public AddressChannelViewModel CurrentChannel { get; }
     public AddressChannelViewModel PowerChannel { get; }
-    public AddressChannelViewModel ScaleChannel { get; }
     public AddressChannelViewModel StartPositionChannel { get; }
     public AddressChannelViewModel EndPositionChannel { get; }
-    public AddressChannelViewModel DustWeightChannel { get; }
-    public AddressChannelViewModel BinEmptyWeightChannel { get; }
-    public AddressChannelViewModel BinAfterWeightChannel { get; }
 
     public IReadOnlyList<XinjePlcSeries> PlcSeriesOptions { get; } = Enum.GetValues<XinjePlcSeries>();
     public IReadOnlyList<ByteOrder32> ByteOrderOptions { get; } = Enum.GetValues<ByteOrder32>();
@@ -123,6 +122,33 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     [ObservableProperty]
     private int _sampleIntervalMs = 100;
+
+    [ObservableProperty]
+    private TestMode _testMode = TestMode.CarpetOrFloor;
+
+    [ObservableProperty]
+    private float _brushWidthMillimeters = 280f;
+
+    [ObservableProperty]
+    private float _creviceLengthMeters = 1f;
+
+    [ObservableProperty]
+    private string _scalePortName = "COM2";
+
+    [ObservableProperty]
+    private int _scaleBaudRate = 9600;
+
+    [ObservableProperty]
+    private int _scaleCaptureMilliseconds = 500;
+
+    [ObservableProperty]
+    private string _reportOutputDirectory = "Reports";
+
+    [ObservableProperty]
+    private string _reportTemplateFileName = "Report.xlsx";
+
+    [ObservableProperty]
+    private bool _openReportAfterExport = true;
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(SimTriggerOnCommand))]
@@ -196,20 +222,60 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(EffectiveDustWeight))]
     [NotifyPropertyChangedFor(nameof(DustAbilityPercent))]
+    [NotifyPropertyChangedFor(nameof(InitialDustWeight))]
+    [NotifyPropertyChangedFor(nameof(FinalDustWeight))]
     private float _dustWeight;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(EffectiveDustWeight))]
     [NotifyPropertyChangedFor(nameof(DustAbilityPercent))]
+    [NotifyPropertyChangedFor(nameof(InitialDustWeight))]
+    [NotifyPropertyChangedFor(nameof(FinalDustWeight))]
     private float _binEmptyWeight;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(EffectiveDustWeight))]
     [NotifyPropertyChangedFor(nameof(DustAbilityPercent))]
+    [NotifyPropertyChangedFor(nameof(InitialDustWeight))]
+    [NotifyPropertyChangedFor(nameof(FinalDustWeight))]
     private float _binAfterWeight;
 
-    public float EffectiveDustWeight => Math.Max(0f, BinAfterWeight - BinEmptyWeight);
-    public float DustAbilityPercent => DustWeight > 0f ? (float)Math.Round(EffectiveDustWeight / DustWeight * 100f, 2) : 0f;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(UnitEnergyConsumptionResultText))]
+    private float _unitEnergyConsumption;
+
+    [ObservableProperty]
+    private string _scaleConnectionStatusText = "串口电子秤未连接";
+
+    [ObservableProperty]
+    private DateTime? _lastScaleDataReceivedAt;
+
+    public bool IsFloorCreviceMode
+    {
+        get => TestMode == TestModeOption.FloorCrevice;
+        set => TestMode = value ? TestModeOption.FloorCrevice : TestModeOption.CarpetOrFloor;
+    }
+
+    public bool IsCarpetOrFloorMode => !IsFloorCreviceMode;
+    public string TestModeDisplayName => IsFloorCreviceMode ? "地板缝模式" : "地毯/地板模式";
+    public string WeighStep1Label => IsFloorCreviceMode ? "板条净重" : "灰尘净重";
+    public string WeighStep2Label => IsFloorCreviceMode ? "板条和灰总重" : "尘桶净重";
+    public string WeighStep3Label => IsFloorCreviceMode ? "吸尘后板条重量" : "尘桶吸尘后";
+    public string InitialDustLabel => IsFloorCreviceMode ? "初始灰尘" : "撒灰重量";
+    public float CalculatedDustWeight => DustCleaningCalculator.CalculateRecommendedDustWeight(BrushWidthMillimeters);
+
+    private DustCleaningResult DustCalculation => DustCleaningCalculator.Calculate(
+        TestMode,
+        DustWeight,
+        BinEmptyWeight,
+        BinAfterWeight,
+        BrushWidthMillimeters,
+        CreviceLengthMeters);
+
+    public float InitialDustWeight => DustCalculation.InitialDustWeight;
+    public float FinalDustWeight => DustCalculation.FinalDustWeight;
+    public float EffectiveDustWeight => DustCalculation.EffectiveDustWeight;
+    public float DustAbilityPercent => DustCalculation.DustAbilityPercent;
     public bool IsDustWeightStepComplete => DustWeight > 0f;
     public bool IsBinEmptyWeightStepComplete => BinEmptyWeight > 0f;
     public bool IsBinAfterWeightStepComplete => BinAfterWeight > 0f;
@@ -233,7 +299,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     public string BinEmptyWeightStepSymbol => IsBinEmptyWeightStepComplete ? "✓" : "2";
     public string BinAfterWeightStepSymbol => IsBinAfterWeightStepComplete ? "✓" : "3";
     public string DustWeightResultText => IsDustWeightStepComplete
-        ? DustWeight.ToString("F2")
+        ? InitialDustWeight.ToString("F2")
         : "—";
     public string EffectiveDustWeightResultText =>
         IsBinEmptyWeightStepComplete && IsBinAfterWeightStepComplete
@@ -242,31 +308,58 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     public string DustAbilityPercentResultText => IsWeighingComplete
         ? DustAbilityPercent.ToString("F2")
         : "—";
+    public string UnitEnergyConsumptionResultText => UnitEnergyConsumption > 0f
+        ? UnitEnergyConsumption.ToString("F2")
+        : "—";
     public string IpAddressValidationMessage => string.IsNullOrWhiteSpace(IpAddress)
-        ? "PLC IP 地址不能为空"
+        ? "请输入 PLC IP 地址，例如 192.168.6.6。"
         : IPAddress.TryParse(IpAddress.Trim(), out _)
             ? string.Empty
-            : "请输入有效的 IPv4 或 IPv6 地址";
+            : "IP 地址格式不正确，请输入有效的 IPv4 或 IPv6 地址。";
     public string PortValidationMessage => Port is >= 1 and <= 65535
         ? string.Empty
-        : "通讯端口必须在 1~65535 之间";
+        : "端口必须在 1～65535 之间；Modbus TCP 通常使用 502。";
     public string SlaveIdValidationMessage => SlaveId is >= 1 and <= 247
         ? string.Empty
-        : "从站号必须在 1~247 之间";
+        : "从站号必须在 1～247 之间；通常使用 1。";
     public string SampleIntervalValidationMessage => SampleIntervalMs is >= 20 and <= 60000
         ? string.Empty
-        : "采集间隔必须在 20~60000 ms 之间";
+        : "读取间隔必须在 20～60000 ms 之间；数值越小，读取越密集。";
+    public string BrushWidthValidationMessage => BrushWidthMillimeters > 20f
+        ? string.Empty
+        : "请输入大于 20 mm 的实际地刷宽度。";
+    public string CreviceLengthValidationMessage => CreviceLengthMeters > 0f
+        ? string.Empty
+        : "请输入大于 0 m 的实际地板缝长度。";
+    public string ScaleBaudRateValidationMessage => ScaleBaudRate > 0
+        ? string.Empty
+        : "请输入大于 0 的电子秤波特率，并与设备设置保持一致。";
+    public string ScaleCaptureValidationMessage => ScaleCaptureMilliseconds > 0
+        ? string.Empty
+        : "单次读取超时必须大于 0 ms。";
+    public string ReportOutputValidationMessage => string.IsNullOrWhiteSpace(ReportOutputDirectory)
+        ? "请填写报表输出目录；也可使用 Reports 之类的相对路径。"
+        : string.Empty;
+    public string ReportTemplateValidationMessage => string.IsNullOrWhiteSpace(ReportTemplateFileName)
+        ? "请填写 Excel 模板文件名或绝对路径，例如 Report.xlsx。"
+        : string.Empty;
     public bool HasIpAddressValidationError => IpAddressValidationMessage.Length > 0;
     public bool HasPortValidationError => PortValidationMessage.Length > 0;
     public bool HasSlaveIdValidationError => SlaveIdValidationMessage.Length > 0;
     public bool HasSampleIntervalValidationError => SampleIntervalValidationMessage.Length > 0;
+    public bool HasBrushWidthValidationError => BrushWidthValidationMessage.Length > 0;
+    public bool HasCreviceLengthValidationError => CreviceLengthValidationMessage.Length > 0;
+    public bool HasScaleBaudRateValidationError => ScaleBaudRateValidationMessage.Length > 0;
+    public bool HasScaleCaptureValidationError => ScaleCaptureValidationMessage.Length > 0;
+    public bool HasReportOutputValidationError => ReportOutputValidationMessage.Length > 0;
+    public bool HasReportTemplateValidationError => ReportTemplateValidationMessage.Length > 0;
     public bool IsSettingsConfigurationValid => SettingsValidationErrorCount == 0;
     public string SettingsValidationSummary => IsSettingsConfigurationValid
-        ? "配置有效"
-        : $"{SettingsValidationErrorCount} 项配置错误";
+        ? "配置有效，可以保存"
+        : $"{SettingsValidationErrorCount} 项配置错误，请先修正";
     public string SettingsDirtyStatusText => IsSettingsDirty
         ? "有未保存修改"
-        : "当前配置已保存";
+        : "已保存，无待应用修改";
     public string SaveAndApplyButtonText => IsSavingSettings
         ? "保存中..."
         : "保存并应用";
@@ -304,6 +397,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     public bool HasSelectedHistorySelection => SelectedHistorySession is not null;
     public bool HasNoVisibleHistorySessions => VisibleHistorySessions.Count == 0;
     public string HistoryResultCountText => $"{VisibleHistorySessions.Count}/{HistorySessions.Count} 条";
+    public string HistoryRefreshButtonText => IsRefreshingHistory ? "刷新中..." : "刷新记录";
     public string ActivityLogResultCountText => $"{VisibleActivityLogs.Count}/{ActivityLogs.Count} 条";
 
     [ObservableProperty]
@@ -375,7 +469,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     private bool _settingsProbeSucceeded;
 
     [ObservableProperty]
-    private string _settingsProbeMessage = "使用当前未保存配置进行独立连接测试，不会中断主连接。";
+    private string _settingsProbeMessage = "可用此页当前参数进行临时测试；测试不会保存配置，也不会影响主界面的运行连接。";
 
     [ObservableProperty]
     private string _selectedActivityLogFilter = "全部";
@@ -387,7 +481,12 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     private bool _settingsSaveSucceeded;
 
     [ObservableProperty]
-    private string _settingsFeedbackMessage = "配置有效，当前没有未保存修改。";
+    [NotifyPropertyChangedFor(nameof(HistoryRefreshButtonText))]
+    [NotifyCanExecuteChangedFor(nameof(RefreshHistoryCommand))]
+    private bool _isRefreshingHistory;
+
+    [ObservableProperty]
+    private string _settingsFeedbackMessage = "当前配置有效，与已保存内容一致。";
 
     [ObservableProperty]
     private string _dustWeightSourceText = "待录入";
@@ -423,11 +522,13 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         ITestDataRepository repository,
         DataExportService exportService,
         IDialogService dialogService,
-        IDispatcherService dispatcher)
+        IDispatcherService dispatcher,
+        IScaleReader? scaleReader = null)
     {
         _acquisitionService = acquisitionService;
         _repository = repository;
         _exportService = exportService;
+        _scaleReader = scaleReader;
         _dialogService = dialogService;
         _dispatcher = dispatcher;
 
@@ -449,8 +550,6 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             "电流", "D3010", PlcDataType.Float32, requireHoldingRegister: true);
         PowerChannel = new AddressChannelViewModel(
             "功率", "D3012", PlcDataType.Float32, requireHoldingRegister: true);
-        ScaleChannel = new AddressChannelViewModel(
-            "电子秤", "D3014", PlcDataType.Float32, requireHoldingRegister: true);
         StartPositionChannel = new AddressChannelViewModel(
             "采集起始位置",
             "D3016",
@@ -463,25 +562,6 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             PlcDataType.Int32,
             requireHoldingRegister: true,
             availableDataTypes: new[] { PlcDataType.Int16, PlcDataType.UInt16, PlcDataType.Int32, PlcDataType.UInt32 });
-        DustWeightChannel = new AddressChannelViewModel(
-            "灰尘称重",
-            string.Empty,
-            PlcDataType.Float32,
-            requireHoldingRegister: true,
-            allowEmpty: true);
-        BinEmptyWeightChannel = new AddressChannelViewModel(
-            "尘桶净重称重",
-            string.Empty,
-            PlcDataType.Float32,
-            requireHoldingRegister: true,
-            allowEmpty: true);
-        BinAfterWeightChannel = new AddressChannelViewModel(
-            "尘桶吸尘后称重",
-            string.Empty,
-            PlcDataType.Float32,
-            requireHoldingRegister: true,
-            allowEmpty: true);
-
         PressurePlotModel = CreatePlotModel("距离 - 压力曲线", "距离 (mm)", "压力 (N)");
         VoltagePlotModel = CreatePlotModel("距离 - 电压曲线", "距离 (mm)", "电压 (V)");
         CurrentPlotModel = CreatePlotModel("距离 - 电流曲线", "距离 (mm)", "电流 (A)");
@@ -497,6 +577,11 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         _acquisitionService.SampleReceived += OnSampleReceived;
         _acquisitionService.SessionCompleted += OnSessionCompleted;
         _acquisitionService.ErrorOccurred += OnErrorOccurred;
+        if (_scaleReader is not null)
+        {
+            _scaleReader.WeightReceived += OnScaleWeightReceived;
+            _scaleReader.ErrorOccurred += OnScaleErrorOccurred;
+        }
         SubscribeToSettingsEditorChanges();
         RefreshSettingsEditorState();
     }
@@ -510,12 +595,8 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         VoltageChannel.SetPlcSeries(value);
         CurrentChannel.SetPlcSeries(value);
         PowerChannel.SetPlcSeries(value);
-        ScaleChannel.SetPlcSeries(value);
         StartPositionChannel.SetPlcSeries(value);
         EndPositionChannel.SetPlcSeries(value);
-        DustWeightChannel.SetPlcSeries(value);
-        BinEmptyWeightChannel.SetPlcSeries(value);
-        BinAfterWeightChannel.SetPlcSeries(value);
         RefreshSettingsEditorState();
     }
 
@@ -524,6 +605,42 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     partial void OnSlaveIdChanged(byte value) => RefreshSettingsEditorState();
     partial void OnSelectedByteOrderChanged(ByteOrder32 value) => RefreshSettingsEditorState();
     partial void OnSampleIntervalMsChanged(int value) => RefreshSettingsEditorState();
+    partial void OnTestModeChanged(TestMode value)
+    {
+        OnPropertyChanged(nameof(IsFloorCreviceMode));
+        OnPropertyChanged(nameof(IsCarpetOrFloorMode));
+        NotifyWeighingStateChanged();
+        OnPropertyChanged(nameof(TestModeDisplayName));
+        OnPropertyChanged(nameof(WeighStep1Label));
+        OnPropertyChanged(nameof(WeighStep2Label));
+        OnPropertyChanged(nameof(WeighStep3Label));
+        OnPropertyChanged(nameof(InitialDustLabel));
+        SyncAcquisitionTestProfile();
+        RefreshSettingsEditorState();
+    }
+
+    partial void OnBrushWidthMillimetersChanged(float value)
+    {
+        OnPropertyChanged(nameof(CalculatedDustWeight));
+        NotifyWeighingStateChanged();
+        SyncAcquisitionTestProfile();
+        RecalculateUnitEnergyConsumption();
+        RefreshSettingsEditorState();
+    }
+
+    partial void OnCreviceLengthMetersChanged(float value)
+    {
+        NotifyWeighingStateChanged();
+        SyncAcquisitionTestProfile();
+        RefreshSettingsEditorState();
+    }
+
+    partial void OnScalePortNameChanged(string value) => RefreshSettingsEditorState();
+    partial void OnScaleBaudRateChanged(int value) => RefreshSettingsEditorState();
+    partial void OnScaleCaptureMillisecondsChanged(int value) => RefreshSettingsEditorState();
+    partial void OnReportOutputDirectoryChanged(string value) => RefreshSettingsEditorState();
+    partial void OnReportTemplateFileNameChanged(string value) => RefreshSettingsEditorState();
+    partial void OnOpenReportAfterExportChanged(bool value) => RefreshSettingsEditorState();
 
     partial void OnDustWeightChanged(float value)
     {
@@ -581,7 +698,10 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             {
                 DustWeight = DustWeight,
                 BinEmptyWeight = BinEmptyWeight,
-                BinAfterWeight = BinAfterWeight
+                BinAfterWeight = BinAfterWeight,
+                TestMode = TestMode,
+                BrushWidthMillimeters = BrushWidthMillimeters,
+                CreviceLengthMeters = CreviceLengthMeters
             };
         }
 
@@ -591,7 +711,10 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             {
                 DustWeight = DustWeight,
                 BinEmptyWeight = BinEmptyWeight,
-                BinAfterWeight = BinAfterWeight
+                BinAfterWeight = BinAfterWeight,
+                TestMode = TestMode,
+                BrushWidthMillimeters = BrushWidthMillimeters,
+                CreviceLengthMeters = CreviceLengthMeters
             };
         }
 
@@ -640,6 +763,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         UpdatePlotAxisTitles(settings);
         await RefreshHistoryCoreAsync();
         _isInitialized = true;
+        await ReconnectScaleReaderAsync(settings, logFailure: true);
         AppendLog($"系统已初始化，目标PLC {settings.IpAddress}:{settings.Port}，采集间隔 {settings.SampleIntervalMs}ms，开始自动连接并监听。");
         StartAutoConnectionSupervisor();
     }
@@ -651,7 +775,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         SettingsSaveSucceeded = false;
         SettingsProbeHasResult = false;
         SettingsProbeSucceeded = false;
-        SettingsProbeMessage = "使用当前未保存配置进行独立连接测试，不会中断主连接。";
+        SettingsProbeMessage = "准备测试：将使用此页当前参数建立临时连接，不会保存配置或影响主界面的运行连接。";
         RefreshSettingsEditorState();
         try
         {
@@ -676,14 +800,14 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         RefreshSettingsEditorState();
         if (!TryBuildSettings(out var settings, out var error))
         {
-            SettingsFeedbackMessage = $"保存失败：{error}";
-            _dialogService.ShowError("配置无效", error!);
+            SettingsFeedbackMessage = $"无法保存：{error}";
+            _dialogService.ShowError("设置尚未完善", error!);
             return;
         }
 
         IsSavingSettings = true;
         SettingsSaveSucceeded = false;
-        SettingsFeedbackMessage = "正在保存配置并重新连接 PLC...";
+        SettingsFeedbackMessage = "正在保存设置，并重新连接 PLC 与电子秤...";
         try
         {
             await _repository.SaveSettingsAsync(settings);
@@ -691,17 +815,18 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             ApplySettingsToViewModel(settings);
             _acquisitionService.UpdateSettings(settings);
             UpdatePlotAxisTitles(settings);
-            AppendLog($"已保存PLC配置：IP={settings.IpAddress}:{settings.Port}, 间隔={settings.SampleIntervalMs}ms, 次数={settings.CycleCountAddress}, 触发={settings.TriggerAddress}, 距离={settings.DistanceAddress}, 压力={settings.PressureAddress}, 电压={settings.VoltageAddress}, 电流={settings.CurrentAddress}, 功率={settings.PowerAddress}, 电子秤={settings.ScaleAddress}, 起始位置={settings.StartPositionAddress}, 结束位置={settings.EndPositionAddress}。");
+            AppendLog($"已保存配置：PLC={settings.IpAddress}:{settings.Port}, 间隔={settings.SampleIntervalMs}ms, 串口电子秤={settings.ScalePortName} @{settings.ScaleBaudRate}, 次数={settings.CycleCountAddress}, 触发={settings.TriggerAddress}, 起始位置={settings.StartPositionAddress}, 结束位置={settings.EndPositionAddress}。");
+            await ReconnectScaleReaderAsync(settings, logFailure: true);
             await SwitchModeAndReconnectAsync(persistUseSimulator: false);
 
             SettingsSaveSucceeded = true;
-            SettingsFeedbackMessage = "配置已保存并应用，系统正在自动重新连接。";
-            SetStatusMessage("配置已保存并应用，正在按新参数自动重新连接...", UiMessageSeverity.Info);
+            SettingsFeedbackMessage = "设置已保存并应用，系统正在使用新参数重新连接。";
+            SetStatusMessage("设置已保存并应用，正在使用新参数重新连接...", UiMessageSeverity.Info);
         }
         catch (Exception ex)
         {
             SettingsSaveSucceeded = false;
-            SettingsFeedbackMessage = $"保存或应用失败：{ex.Message}";
+            SettingsFeedbackMessage = $"设置未能保存或应用：{ex.Message}";
             _dialogService.ShowError("保存失败", ex.Message);
         }
         finally
@@ -727,7 +852,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         {
             SettingsProbeHasResult = true;
             SettingsProbeSucceeded = false;
-            SettingsProbeMessage = $"无法开始测试：{error}";
+            SettingsProbeMessage = $"当前设置无法测试：{error} 请先修正后重试。";
             return;
         }
 
@@ -735,8 +860,8 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         SettingsProbeHasResult = false;
         SettingsProbeSucceeded = false;
         SettingsProbeMessage = readOnce
-            ? "正在连接 PLC 并读取一次数据..."
-            : "正在测试 PLC 连接...";
+            ? "正在使用当前参数连接 PLC，并读取一次数据..."
+            : "正在使用当前参数测试 PLC 连接...";
         try
         {
             if (readOnce)
@@ -747,9 +872,9 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
                     SettingsProbeSucceeded = true;
                     SettingsProbeHasResult = true;
                     SettingsProbeMessage =
-                        $"读取成功：触发={result.TriggerValue}，次数={result.CycleCount}，距离={result.Distance} mm，" +
+                        $"读取成功：允许采集={result.TriggerValue}，吸尘次数={result.CycleCount}，距离={result.Distance} mm，" +
                         $"压力={result.Pressure:F2} N，电压={result.Voltage:F2} V，电流={result.Current:F2} A，" +
-                        $"功率={result.Power:F2} W，秤={result.ScaleWeight:F2} g";
+                        $"功率={result.Power:F2} W。此次仅测试 PLC 数据，不读取电子秤。";
                 });
             }
             else
@@ -760,8 +885,8 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
                     SettingsProbeSucceeded = true;
                     SettingsProbeHasResult = true;
                     SettingsProbeMessage = settings.UseSimulator
-                        ? "模拟 PLC 连接测试成功。"
-                        : $"连接成功：{settings.IpAddress}:{settings.Port}";
+                        ? "模拟 PLC 连接测试成功；当前主连接未改变。"
+                        : $"连接测试成功：{settings.IpAddress}:{settings.Port}；当前主连接未改变。";
                 });
             }
         }
@@ -771,7 +896,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             {
                 SettingsProbeSucceeded = false;
                 SettingsProbeHasResult = true;
-                SettingsProbeMessage = $"测试失败：{ex.Message}";
+                SettingsProbeMessage = $"测试失败：{ex.Message} 请核对连接参数和设备状态后重试。";
             });
         }
         finally
@@ -782,6 +907,124 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     private bool CanRunSettingsProbe() =>
         !IsRunningSettingsProbe && IsSettingsConfigurationValid;
+
+    private async Task ReconnectScaleReaderAsync(
+        AcquisitionSettings settings,
+        bool logFailure)
+    {
+        if (_scaleReader is null)
+        {
+            ScaleConnectionStatusText = "电子秤读取服务未启用";
+            return;
+        }
+
+        try
+        {
+            await _scaleReader.DisconnectAsync().ConfigureAwait(false);
+            await _scaleReader.ConnectAsync(
+                settings.ScalePortName,
+                settings.ScaleBaudRate).ConfigureAwait(false);
+            _dispatcher.Invoke(() =>
+            {
+                ScaleConnectionStatusText =
+                    $"已连接 {_scaleReader.ActivePortName ?? settings.ScalePortName} · 波特率 {settings.ScaleBaudRate}";
+                AppendLog($"串口电子秤已连接: {ScaleConnectionStatusText}。");
+            });
+        }
+        catch (Exception ex)
+        {
+            _dispatcher.Invoke(() =>
+            {
+                ScaleConnectionStatusText = $"电子秤未连接 · {ex.Message}";
+                if (logFailure)
+                {
+                    AppendLog(
+                        $"电子秤串口连接失败: {ex.Message}。请检查设置，必要时可在主界面手工录入重量。",
+                        UiMessageSeverity.Warning);
+                }
+            });
+        }
+    }
+
+    private void OnScaleWeightReceived(object? sender, ScaleWeightReceivedEventArgs e)
+    {
+        _dispatcher.Invoke(() =>
+        {
+            LatestScaleWeight = e.Weight;
+            LastScaleDataReceivedAt = e.ReceivedAt;
+            ScaleConnectionStatusText =
+                $"{e.PortName} · 波特率 {ScaleBaudRate} · 最近收到 {e.ReceivedAt:HH:mm:ss}";
+        });
+    }
+
+    private void OnScaleErrorOccurred(object? sender, string message)
+    {
+        _dispatcher.Invoke(() =>
+        {
+            ScaleConnectionStatusText = $"串口异常 · {message}";
+            AppendLog(message, UiMessageSeverity.Warning);
+        });
+    }
+
+    private void SyncAcquisitionTestProfile()
+    {
+        if (BrushWidthMillimeters <= 20f || CreviceLengthMeters <= 0f)
+        {
+            return;
+        }
+
+        var settings = _acquisitionService.CurrentSettings;
+        settings.TestMode = TestMode;
+        settings.BrushWidthMillimeters = BrushWidthMillimeters;
+        settings.CreviceLengthMeters = CreviceLengthMeters;
+        _acquisitionService.UpdateSettings(settings);
+
+        if (_activeSessionSummary is not null)
+        {
+            _activeSessionSummary = _activeSessionSummary with
+            {
+                TestMode = TestMode,
+                BrushWidthMillimeters = BrushWidthMillimeters,
+                CreviceLengthMeters = CreviceLengthMeters
+            };
+        }
+    }
+
+    private void RecalculateUnitEnergyConsumption()
+    {
+        UnitEnergyConsumption = CalculateUnitEnergyConsumption(_activeSamples);
+    }
+
+    private float CalculateUnitEnergyConsumption(IReadOnlyList<MeasurementSample> samples)
+    {
+        if (BrushWidthMillimeters <= 0f || samples.Count == 0)
+        {
+            return 0f;
+        }
+
+        var powers = samples
+            .GroupBy(sample => Math.Max(1, sample.CycleNumber))
+            .Select(group =>
+            {
+                var validPowers = group
+                    .Where(sample => sample.IsInPositionRange)
+                    .Select(sample => (double)sample.Power)
+                    .Where(power => Math.Abs(power) > 0.0001d)
+                    .ToList();
+                return validPowers.Count > 0 ? validPowers.Average() : 0d;
+            })
+            .Where(power => power > 0d)
+            .ToList();
+        if (powers.Count == 0)
+        {
+            return 0f;
+        }
+
+        var result = new CarpetCleaningEnergyCalculator().Calculate(
+            BrushWidthMillimeters / 1000d,
+            powers);
+        return (float)result.EnergyConsumptionFor1SquareMeter;
+    }
 
     public void RestoreSavedSettings()
     {
@@ -798,7 +1041,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             RefreshSettingsEditorState();
             SettingsProbeHasResult = false;
             SettingsProbeSucceeded = false;
-            SettingsProbeMessage = "使用当前已保存配置进行独立连接测试，不会中断主连接。";
+            SettingsProbeMessage = "将使用已保存参数进行临时连接测试，不会保存新设置或影响当前通讯。";
         }
     }
 
@@ -1108,8 +1351,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     private async Task WeighDustAsync()
     {
         await CaptureWeightAsync(
-            "灰尘称重",
-            DustWeightChannel,
+            WeighStep1Label,
             val => DustWeight = val,
             source => DustWeightSourceText = source);
     }
@@ -1118,8 +1360,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     private async Task WeighBinEmptyAsync()
     {
         await CaptureWeightAsync(
-            "尘桶净重称重",
-            BinEmptyWeightChannel,
+            WeighStep2Label,
             val => BinEmptyWeight = val,
             source => BinEmptyWeightSourceText = source);
     }
@@ -1128,48 +1369,32 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     private async Task WeighBinAfterAsync()
     {
         await CaptureWeightAsync(
-            "尘桶吸尘后称重",
-            BinAfterWeightChannel,
+            WeighStep3Label,
             val => BinAfterWeight = val,
             source => BinAfterWeightSourceText = source);
     }
 
     private async Task CaptureWeightAsync(
         string stepLabel,
-        AddressChannelViewModel channel,
         Action<float> applyValue,
         Action<string> applySource)
     {
         try
         {
-            if (!channel.IsValid)
+            if (_scaleReader is null)
             {
-                _dialogService.ShowError("称重地址无效", $"{stepLabel}配置的 PLC 地址无效: {channel.ValidationError}");
-                return;
+                throw new InvalidOperationException("串口电子秤服务未初始化。");
             }
 
-            float weight;
-            string source;
-            if (_acquisitionService.IsConnected)
+            if (!_scaleReader.IsConnected)
             {
-                weight = await _acquisitionService.ReadWeightChannelAsync(channel.AddressText, channel.DataType);
-                source = UseSimulator ? "模拟 PLC" : "PLC 读取";
+                await _scaleReader.ConnectAsync(ScalePortName, ScaleBaudRate).ConfigureAwait(false);
             }
-            else if (string.IsNullOrWhiteSpace(channel.AddressText) && LatestScaleWeight > 0)
-            {
-                weight = (float)Math.Round(LatestScaleWeight, 2);
-                source = "当前秤值";
-            }
-            else
-            {
-                SetStatusMessage(
-                    $"PLC 尚未连接，请连接后称重或直接手动输入{stepLabel}",
-                    UiMessageSeverity.Warning);
-                AppendLog(
-                    $"[称重] {stepLabel}跳过自动读取：PLC 尚未连接。",
-                    UiMessageSeverity.Warning);
-                return;
-            }
+
+            var weight = (float)Math.Round(
+                await _scaleReader.ReadWeightAsync(ScaleCaptureMilliseconds).ConfigureAwait(false),
+                2);
+            var source = $"串口 {_scaleReader.ActivePortName ?? ScalePortName}";
 
             _suppressWeightSourceUpdate = true;
             try
@@ -1191,7 +1416,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         {
             SetStatusMessage($"{stepLabel}读取失败: {ex.Message}", UiMessageSeverity.Error);
             AppendLog($"[称重] {stepLabel}失败: {ex.Message}", UiMessageSeverity.Error);
-            _dialogService.ShowError("称重失败", $"{stepLabel}读取 PLC 失败: {ex.Message}");
+            _dialogService.ShowError("串口称重失败", $"{stepLabel}读取电子秤串口失败: {ex.Message}");
         }
     }
 
@@ -1221,6 +1446,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         _activeSamples.Clear();
         RecentSamples.Clear();
         CollectedSampleCount = 0;
+        UnitEnergyConsumption = 0f;
         CurrentCycleNumber = 0;
         ActiveCurveCount = 0;
         TargetCycleCount = 0;
@@ -1249,11 +1475,31 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     private bool CanExportCurrent() => CollectedSampleCount > 0;
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanRefreshHistory))]
     private async Task RefreshHistoryAsync()
     {
-        await RefreshHistoryCoreAsync();
+        IsRefreshingHistory = true;
+        try
+        {
+            await RefreshHistoryCoreAsync();
+            var message = $"历史记录已刷新，共 {HistorySessions.Count} 条。";
+            SetStatusMessage(message, UiMessageSeverity.Info);
+            AppendLog(message);
+        }
+        catch (Exception ex)
+        {
+            var message = $"刷新历史记录失败: {ex.Message}";
+            SetStatusMessage(message, UiMessageSeverity.Error);
+            AppendLog(message, UiMessageSeverity.Error);
+            _dialogService.ShowError("刷新失败", ex.Message);
+        }
+        finally
+        {
+            IsRefreshingHistory = false;
+        }
     }
+
+    private bool CanRefreshHistory() => !IsRefreshingHistory;
 
     [RelayCommand(CanExecute = nameof(HasSelectedHistory))]
     private async Task LoadHistorySessionAsync()
@@ -1341,21 +1587,36 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             return;
         }
 
-        var summary = session ?? BuildFallbackSummary(samples.Count);
-        var ext = isExcel ? "xlsx" : "csv";
-        var filter = isExcel ? "Excel 工作簿 (*.xlsx)|*.xlsx" : "CSV 文件 (*.csv)|*.csv";
-        var defaultName = $"{summary.SessionName}.{ext}";
-        var filePath = _dialogService.ShowSaveFileDialog(isExcel ? "导出为 Excel" : "导出为 CSV", filter, defaultName);
-        if (string.IsNullOrWhiteSpace(filePath))
+        var summary = ApplyCurrentProfileToSummary(
+            session ?? BuildFallbackSummary(samples.Count));
+        string? filePath;
+        if (isExcel)
         {
-            return;
+            filePath = DataExportService.CreateUniqueReportPath(
+                ResolveReportOutputDirectory(),
+                DateTime.Now);
+        }
+        else
+        {
+            filePath = _dialogService.ShowSaveFileDialog(
+                "导出为 CSV",
+                "CSV 文件 (*.csv)|*.csv",
+                $"{summary.SessionName}.csv");
+            if (string.IsNullOrWhiteSpace(filePath))
+            {
+                return;
+            }
         }
 
         try
         {
             if (isExcel)
             {
-                await _exportService.ExportToExcelAsync(filePath, summary, samples);
+                await _exportService.ExportToExcelAsync(
+                    filePath,
+                    summary,
+                    samples,
+                    templateFilePath: ResolveReportTemplatePath());
             }
             else
             {
@@ -1366,7 +1627,28 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
                 $"已导出 {samples.Count} 条数据至 {filePath}",
                 UiMessageSeverity.Info);
             AppendLog($"导出成功: {filePath}");
-            _dialogService.ShowInfo("导出成功", $"成功导出 {samples.Count} 条测试数据！\n路径: {filePath}");
+            if (isExcel && OpenReportAfterExport)
+            {
+                try
+                {
+                    _dialogService.OpenFile(filePath);
+                }
+                catch (Exception ex)
+                {
+                    SetStatusMessage(
+                        $"报表已生成，但无法自动打开: {ex.Message}",
+                        UiMessageSeverity.Warning);
+                    AppendLog(
+                        $"报表已生成 ({filePath})，自动打开失败: {ex.Message}",
+                        UiMessageSeverity.Warning);
+                }
+            }
+            else if (!isExcel)
+            {
+                _dialogService.ShowInfo(
+                    "导出成功",
+                    $"成功导出 {samples.Count} 条测试数据！\n路径: {filePath}");
+            }
         }
         catch (Exception ex)
         {
@@ -1392,12 +1674,71 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         SampleCount: count,
         TargetCycleCount: TargetCycleCount,
         CompletedCycleCount: CompletedCycleCount,
-        ScaleAddress: ScaleChannel.AddressText,
+        ScaleAddress: $"串口:{ScalePortName}",
         StartPositionAddress: StartPositionChannel.AddressText,
         EndPositionAddress: EndPositionChannel.AddressText,
         DustWeight: DustWeight,
         BinEmptyWeight: BinEmptyWeight,
-        BinAfterWeight: BinAfterWeight);
+        BinAfterWeight: BinAfterWeight,
+        TestMode: TestMode,
+        BrushWidthMillimeters: BrushWidthMillimeters,
+        CreviceLengthMeters: CreviceLengthMeters);
+
+    private TestSessionSummary ApplyCurrentProfileToSummary(TestSessionSummary summary)
+    {
+        var isCurrentSession =
+            summary.Id == 0 ||
+            summary.Id == _activeDbSessionId ||
+            summary.Id == _lastCompletedDbSessionId;
+        return isCurrentSession
+            ? summary with
+            {
+                DustWeight = DustWeight,
+                BinEmptyWeight = BinEmptyWeight,
+                BinAfterWeight = BinAfterWeight,
+                TestMode = TestMode,
+                BrushWidthMillimeters = BrushWidthMillimeters,
+                CreviceLengthMeters = CreviceLengthMeters
+            }
+            : summary;
+    }
+
+    private string ResolveReportOutputDirectory()
+    {
+        var path = string.IsNullOrWhiteSpace(ReportOutputDirectory)
+            ? "Reports"
+            : ReportOutputDirectory.Trim();
+        return Path.IsPathRooted(path)
+            ? path
+            : Path.Combine(AppContext.BaseDirectory, path);
+    }
+
+    private string? ResolveReportTemplatePath()
+    {
+        var fileName = string.IsNullOrWhiteSpace(ReportTemplateFileName)
+            ? "Report.xlsx"
+            : ReportTemplateFileName.Trim();
+        if (Path.IsPathRooted(fileName))
+        {
+            return File.Exists(fileName) ? fileName : throw new FileNotFoundException(
+                $"未找到配置的 Excel 报表模板: {fileName}",
+                fileName);
+        }
+
+        var candidates = new[]
+        {
+            Path.Combine(ResolveReportOutputDirectory(), fileName),
+            Path.Combine(AppContext.BaseDirectory, fileName),
+            Path.Combine(AppContext.BaseDirectory, "Templates", fileName)
+        };
+        var existing = candidates.FirstOrDefault(File.Exists);
+        if (existing is not null || string.Equals(fileName, "Report.xlsx", StringComparison.OrdinalIgnoreCase))
+        {
+            return existing;
+        }
+
+        throw new FileNotFoundException($"未找到配置的 Excel 报表模板: {fileName}", fileName);
+    }
 
     private void OnAcquisitionStateChanged(object? sender, AcquisitionState state)
     {
@@ -1549,36 +1890,41 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     private void OnSampleReceived(object? sender, MeasurementSample sample)
     {
-        QueuePersistence(() => PersistSampleBufferedAsync(sample));
+        var serialScaleWeight = _scaleReader?.LatestWeight ?? 0f;
+        var sampleWithSerialScale = serialScaleWeight > 0f
+            ? sample with { ScaleWeight = serialScaleWeight }
+            : sample with { ScaleWeight = 0f };
+        QueuePersistence(() => PersistSampleBufferedAsync(sampleWithSerialScale));
 
         _dispatcher.Invoke(() =>
         {
-            _activeSamples.Add(sample);
-            RecentSamples.Insert(0, sample);
+            _activeSamples.Add(sampleWithSerialScale);
+            RecentSamples.Insert(0, sampleWithSerialScale);
             if (RecentSamples.Count > 200)
             {
                 RecentSamples.RemoveAt(RecentSamples.Count - 1);
             }
 
-            LatestDistance = sample.Distance;
-            LatestPressure = sample.Pressure;
-            LatestVoltage = sample.Voltage;
-            LatestCurrent = sample.Current;
-            LatestPower = sample.Power;
-            LatestScaleWeight = sample.ScaleWeight;
-            LatestStartPosition = sample.StartPosition;
-            LatestEndPosition = sample.EndPosition;
-            LatestInPositionRange = sample.IsInPositionRange;
-            LastDataReceivedAt = sample.Timestamp;
-            CurrentCycleNumber = sample.CycleNumber;
+            LatestDistance = sampleWithSerialScale.Distance;
+            LatestPressure = sampleWithSerialScale.Pressure;
+            LatestVoltage = sampleWithSerialScale.Voltage;
+            LatestCurrent = sampleWithSerialScale.Current;
+            LatestPower = sampleWithSerialScale.Power;
+            LatestScaleWeight = sampleWithSerialScale.ScaleWeight;
+            LatestStartPosition = sampleWithSerialScale.StartPosition;
+            LatestEndPosition = sampleWithSerialScale.EndPosition;
+            LatestInPositionRange = sampleWithSerialScale.IsInPositionRange;
+            LastDataReceivedAt = sampleWithSerialScale.Timestamp;
+            CurrentCycleNumber = sampleWithSerialScale.CycleNumber;
             CollectedSampleCount = _activeSamples.Count;
 
-            AddSampleToPlots(sample);
+            AddSampleToPlots(sampleWithSerialScale);
             ActiveCurveCount = _pressureSeriesByCycle.Count;
+            RecalculateUnitEnergyConsumption();
             SetStatusMessage(
-                sample.IsInPositionRange
-                    ? $"正在采集第 {sample.CycleNumber} 次曲线 (同图共 {ActiveCurveCount} 条)"
-                    : $"第 {sample.CycleNumber} 次等待进入有效位置区间 ({sample.StartPosition} < {sample.Distance} < {sample.EndPosition})",
+                sampleWithSerialScale.IsInPositionRange
+                    ? $"正在采集第 {sampleWithSerialScale.CycleNumber} 次曲线 (同图共 {ActiveCurveCount} 条)"
+                    : $"第 {sampleWithSerialScale.CycleNumber} 次等待进入有效位置区间 ({sampleWithSerialScale.StartPosition} < {sampleWithSerialScale.Distance} < {sampleWithSerialScale.EndPosition})",
                 UiMessageSeverity.Info);
 
             InvalidateAllPlots();
@@ -1778,6 +2124,9 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         _suppressWeightSourceUpdate = true;
         try
         {
+            TestMode = session.TestMode;
+            BrushWidthMillimeters = session.BrushWidthMillimeters;
+            CreviceLengthMeters = session.CreviceLengthMeters;
             DustWeight = session.DustWeight;
             BinEmptyWeight = session.BinEmptyWeight;
             BinAfterWeight = session.BinAfterWeight;
@@ -1802,11 +2151,16 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         });
 
         ResetZoom();
+        RecalculateUnitEnergyConsumption();
         InvalidateAllPlots();
     }
 
     private void NotifyWeighingStateChanged()
     {
+        OnPropertyChanged(nameof(InitialDustWeight));
+        OnPropertyChanged(nameof(FinalDustWeight));
+        OnPropertyChanged(nameof(EffectiveDustWeight));
+        OnPropertyChanged(nameof(DustAbilityPercent));
         OnPropertyChanged(nameof(IsDustWeightStepComplete));
         OnPropertyChanged(nameof(IsBinEmptyWeightStepComplete));
         OnPropertyChanged(nameof(IsBinAfterWeightStepComplete));
@@ -1822,6 +2176,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         OnPropertyChanged(nameof(DustWeightResultText));
         OnPropertyChanged(nameof(EffectiveDustWeightResultText));
         OnPropertyChanged(nameof(DustAbilityPercentResultText));
+        OnPropertyChanged(nameof(UnitEnergyConsumptionResultText));
     }
 
     private void ClearPlotData()
@@ -2148,7 +2503,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             {
                 if (SettingsProbeHasResult)
                 {
-                    SettingsProbeMessage = "配置已修改，请重新测试连接。";
+                    SettingsProbeMessage = "设置已修改，之前的测试结果已失效，请重新测试。";
                 }
                 SettingsProbeHasResult = false;
                 SettingsProbeSucceeded = false;
@@ -2159,20 +2514,32 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         OnPropertyChanged(nameof(PortValidationMessage));
         OnPropertyChanged(nameof(SlaveIdValidationMessage));
         OnPropertyChanged(nameof(SampleIntervalValidationMessage));
+        OnPropertyChanged(nameof(BrushWidthValidationMessage));
+        OnPropertyChanged(nameof(CreviceLengthValidationMessage));
+        OnPropertyChanged(nameof(ScaleBaudRateValidationMessage));
+        OnPropertyChanged(nameof(ScaleCaptureValidationMessage));
+        OnPropertyChanged(nameof(ReportOutputValidationMessage));
+        OnPropertyChanged(nameof(ReportTemplateValidationMessage));
         OnPropertyChanged(nameof(HasIpAddressValidationError));
         OnPropertyChanged(nameof(HasPortValidationError));
         OnPropertyChanged(nameof(HasSlaveIdValidationError));
         OnPropertyChanged(nameof(HasSampleIntervalValidationError));
+        OnPropertyChanged(nameof(HasBrushWidthValidationError));
+        OnPropertyChanged(nameof(HasCreviceLengthValidationError));
+        OnPropertyChanged(nameof(HasScaleBaudRateValidationError));
+        OnPropertyChanged(nameof(HasScaleCaptureValidationError));
+        OnPropertyChanged(nameof(HasReportOutputValidationError));
+        OnPropertyChanged(nameof(HasReportTemplateValidationError));
 
         if (!preserveFeedback && !IsSavingSettings)
         {
             SettingsFeedbackMessage = SettingsValidationErrorCount > 0
-                ? $"请修正 {SettingsValidationErrorCount} 项配置后再保存。"
+                ? $"还有 {SettingsValidationErrorCount} 项配置需要修正，请处理后再保存。"
                 : IsSettingsDirty
-                    ? "配置已修改，保存后将自动重连 PLC。"
+                    ? "设置已修改；建议先测试，再点击“保存并应用”。"
                     : SettingsSaveSucceeded
-                        ? "配置已保存并应用。"
-                        : "配置有效，当前没有未保存修改。";
+                        ? "设置已保存并应用，当前内容与已保存配置一致。"
+                        : "当前配置有效，与已保存内容一致。";
         }
 
         SaveAndApplyConfigCommand.NotifyCanExecuteChanged();
@@ -2199,6 +2566,30 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         {
             errors.Add(SampleIntervalValidationMessage);
         }
+        if (HasBrushWidthValidationError)
+        {
+            errors.Add(BrushWidthValidationMessage);
+        }
+        if (HasCreviceLengthValidationError)
+        {
+            errors.Add(CreviceLengthValidationMessage);
+        }
+        if (HasScaleBaudRateValidationError)
+        {
+            errors.Add(ScaleBaudRateValidationMessage);
+        }
+        if (HasScaleCaptureValidationError)
+        {
+            errors.Add(ScaleCaptureValidationMessage);
+        }
+        if (HasReportOutputValidationError)
+        {
+            errors.Add(ReportOutputValidationMessage);
+        }
+        if (HasReportTemplateValidationError)
+        {
+            errors.Add(ReportTemplateValidationMessage);
+        }
 
         errors.AddRange(GetSettingsAddressChannels()
             .Where(channel => !channel.IsValid)
@@ -2215,12 +2606,8 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         VoltageChannel,
         CurrentChannel,
         PowerChannel,
-        ScaleChannel,
         StartPositionChannel,
-        EndPositionChannel,
-        DustWeightChannel,
-        BinEmptyWeightChannel,
-        BinAfterWeightChannel
+        EndPositionChannel
     ];
 
     private AcquisitionSettings BuildSettingsSnapshot() => new()
@@ -2245,18 +2632,19 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         CurrentDataType = CurrentChannel.DataType,
         PowerAddress = PowerChannel.AddressText.Trim(),
         PowerDataType = PowerChannel.DataType,
-        ScaleAddress = ScaleChannel.AddressText.Trim(),
-        ScaleDataType = ScaleChannel.DataType,
         StartPositionAddress = StartPositionChannel.AddressText.Trim(),
         StartPositionDataType = StartPositionChannel.DataType,
         EndPositionAddress = EndPositionChannel.AddressText.Trim(),
         EndPositionDataType = EndPositionChannel.DataType,
-        DustWeightAddress = DustWeightChannel.AddressText.Trim(),
-        DustWeightDataType = DustWeightChannel.DataType,
-        BinEmptyWeightAddress = BinEmptyWeightChannel.AddressText.Trim(),
-        BinEmptyWeightDataType = BinEmptyWeightChannel.DataType,
-        BinAfterWeightAddress = BinAfterWeightChannel.AddressText.Trim(),
-        BinAfterWeightDataType = BinAfterWeightChannel.DataType,
+        TestMode = TestMode,
+        BrushWidthMillimeters = BrushWidthMillimeters,
+        CreviceLengthMeters = CreviceLengthMeters,
+        ScalePortName = ScalePortName.Trim(),
+        ScaleBaudRate = ScaleBaudRate,
+        ScaleCaptureMilliseconds = ScaleCaptureMilliseconds,
+        ReportOutputDirectory = ReportOutputDirectory.Trim(),
+        ReportTemplateFileName = ReportTemplateFileName.Trim(),
+        OpenReportAfterExport = OpenReportAfterExport,
         UseSimulator = UseSimulator
     };
 
@@ -2318,18 +2706,19 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         left.CurrentDataType == right.CurrentDataType &&
         string.Equals(left.PowerAddress, right.PowerAddress, StringComparison.Ordinal) &&
         left.PowerDataType == right.PowerDataType &&
-        string.Equals(left.ScaleAddress, right.ScaleAddress, StringComparison.Ordinal) &&
-        left.ScaleDataType == right.ScaleDataType &&
         string.Equals(left.StartPositionAddress, right.StartPositionAddress, StringComparison.Ordinal) &&
         left.StartPositionDataType == right.StartPositionDataType &&
         string.Equals(left.EndPositionAddress, right.EndPositionAddress, StringComparison.Ordinal) &&
         left.EndPositionDataType == right.EndPositionDataType &&
-        string.Equals(left.DustWeightAddress, right.DustWeightAddress, StringComparison.Ordinal) &&
-        left.DustWeightDataType == right.DustWeightDataType &&
-        string.Equals(left.BinEmptyWeightAddress, right.BinEmptyWeightAddress, StringComparison.Ordinal) &&
-        left.BinEmptyWeightDataType == right.BinEmptyWeightDataType &&
-        string.Equals(left.BinAfterWeightAddress, right.BinAfterWeightAddress, StringComparison.Ordinal) &&
-        left.BinAfterWeightDataType == right.BinAfterWeightDataType &&
+        left.TestMode == right.TestMode &&
+        Math.Abs(left.BrushWidthMillimeters - right.BrushWidthMillimeters) < 0.001f &&
+        Math.Abs(left.CreviceLengthMeters - right.CreviceLengthMeters) < 0.0001f &&
+        string.Equals(left.ScalePortName, right.ScalePortName, StringComparison.Ordinal) &&
+        left.ScaleBaudRate == right.ScaleBaudRate &&
+        left.ScaleCaptureMilliseconds == right.ScaleCaptureMilliseconds &&
+        string.Equals(left.ReportOutputDirectory, right.ReportOutputDirectory, StringComparison.Ordinal) &&
+        string.Equals(left.ReportTemplateFileName, right.ReportTemplateFileName, StringComparison.Ordinal) &&
+        left.OpenReportAfterExport == right.OpenReportAfterExport &&
         left.UseSimulator == right.UseSimulator;
 
     private void ApplySettingsToViewModel(AcquisitionSettings s)
@@ -2343,6 +2732,15 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             SelectedPlcSeries = s.PlcSeries;
             SelectedByteOrder = s.ByteOrder;
             SampleIntervalMs = s.SampleIntervalMs;
+            TestMode = s.TestMode;
+            BrushWidthMillimeters = s.BrushWidthMillimeters;
+            CreviceLengthMeters = s.CreviceLengthMeters;
+            ScalePortName = s.ScalePortName;
+            ScaleBaudRate = s.ScaleBaudRate;
+            ScaleCaptureMilliseconds = s.ScaleCaptureMilliseconds;
+            ReportOutputDirectory = s.ReportOutputDirectory;
+            ReportTemplateFileName = s.ReportTemplateFileName;
+            OpenReportAfterExport = s.OpenReportAfterExport;
             UseSimulator = s.UseSimulator;
         }
         finally
@@ -2378,10 +2776,6 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         PowerChannel.AddressText = s.PowerAddress;
         PowerChannel.DataType = s.PowerDataType;
 
-        ScaleChannel.SetPlcSeries(s.PlcSeries);
-        ScaleChannel.AddressText = s.ScaleAddress;
-        ScaleChannel.DataType = s.ScaleDataType;
-
         StartPositionChannel.SetPlcSeries(s.PlcSeries);
         StartPositionChannel.AddressText = s.StartPositionAddress;
         StartPositionChannel.DataType = s.StartPositionDataType;
@@ -2390,17 +2784,6 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         EndPositionChannel.AddressText = s.EndPositionAddress;
         EndPositionChannel.DataType = s.EndPositionDataType;
 
-        DustWeightChannel.SetPlcSeries(s.PlcSeries);
-        DustWeightChannel.AddressText = s.DustWeightAddress;
-        DustWeightChannel.DataType = s.DustWeightDataType;
-
-        BinEmptyWeightChannel.SetPlcSeries(s.PlcSeries);
-        BinEmptyWeightChannel.AddressText = s.BinEmptyWeightAddress;
-        BinEmptyWeightChannel.DataType = s.BinEmptyWeightDataType;
-
-        BinAfterWeightChannel.SetPlcSeries(s.PlcSeries);
-        BinAfterWeightChannel.AddressText = s.BinAfterWeightAddress;
-        BinAfterWeightChannel.DataType = s.BinAfterWeightDataType;
         RefreshSettingsEditorState();
     }
 
@@ -2478,6 +2861,12 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         _isDisposed = true;
         await StopAutoConnectionSupervisorAsync().ConfigureAwait(false);
         await _acquisitionService.DisposeAsync().ConfigureAwait(false);
+        if (_scaleReader is not null)
+        {
+            _scaleReader.WeightReceived -= OnScaleWeightReceived;
+            _scaleReader.ErrorOccurred -= OnScaleErrorOccurred;
+            await _scaleReader.DisposeAsync().ConfigureAwait(false);
+        }
         Task persistence;
         lock (_persistenceSync)
         {
