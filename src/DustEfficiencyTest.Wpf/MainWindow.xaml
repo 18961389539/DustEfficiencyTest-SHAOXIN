@@ -101,6 +101,39 @@
             </Style.Triggers>
         </Style>
 
+        <Style x:Key="ModeSegmentRadioButtonStyle" TargetType="RadioButton">
+            <Setter Property="Foreground" Value="#8B949E" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="FontSize" Value="11.5" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusVisualStyle" Value="{StaticResource KeyboardFocusVisualStyle}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="SegmentBorder"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="4"
+                                Padding="6,0"
+                                Height="27">
+                            <ContentPresenter HorizontalAlignment="Center"
+                                              VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="SegmentBorder" Property="Background" Value="#161B22" />
+                                <Setter Property="Foreground" Value="#E6EDF3" />
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="SegmentBorder" Property="Background" Value="#1F6FEB" />
+                                <Setter Property="Foreground" Value="#FFFFFF" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
         <Style x:Key="DarkTabItemStyle" TargetType="TabItem">
             <Setter Property="Foreground" Value="#8B949E" />
             <Setter Property="Background" Value="#0D1117" />
@@ -633,13 +666,36 @@
                                     <ColumnDefinition Width="10" />
                                     <ColumnDefinition Width="132" />
                                 </Grid.ColumnDefinitions>
-                                <mah:ToggleSwitch Grid.Row="0"
-                                                  Grid.Column="0"
-                                                  Header="测试模式"
-                                                  IsOn="{Binding IsFloorCreviceMode}"
-                                                  OnContent="地板缝模式"
-                                                  OffContent="地毯/地板模式"
-                                                  VerticalAlignment="Center" />
+                                <StackPanel Grid.Row="0" Grid.Column="0">
+                                    <TextBlock Text="测试模式"
+                                               Foreground="#8B949E"
+                                               FontSize="10.5"
+                                               Margin="0,0,0,4" />
+                                    <Border Background="#0D1117"
+                                            BorderBrush="#30363D"
+                                            BorderThickness="1"
+                                            CornerRadius="5"
+                                            Padding="2"
+                                            Height="31">
+                                        <UniformGrid Columns="3">
+                                            <RadioButton Content="地毯模式"
+                                                         GroupName="TestModeGroup"
+                                                         IsChecked="{Binding IsCarpetMode}"
+                                                         Style="{StaticResource ModeSegmentRadioButtonStyle}"
+                                                         ToolTip="地毯上的除尘（5.3）：125 g/m²，称重尘桶前后差值" />
+                                            <RadioButton Content="硬地板模式"
+                                                         GroupName="TestModeGroup"
+                                                         IsChecked="{Binding IsHardFloorMode}"
+                                                         Style="{StaticResource ModeSegmentRadioButtonStyle}"
+                                                         ToolTip="硬地板上的除尘（5.1）：50 g/m²，干布擦拭残留灰尘称重" />
+                                            <RadioButton Content="地板缝模式"
+                                                         GroupName="TestModeGroup"
+                                                         IsChecked="{Binding IsFloorCreviceMode}"
+                                                         Style="{StaticResource ModeSegmentRadioButtonStyle}"
+                                                         ToolTip="带缝隙的硬地板上的除尘（5.2）：称重镶条前后差值" />
+                                        </UniformGrid>
+                                    </Border>
+                                </StackPanel>
                                 <StackPanel Grid.Row="0" Grid.Column="2">
                                     <TextBlock Text="地刷宽度 (mm)"
                                                Foreground="#8B949E"
@@ -667,7 +723,7 @@
                                                Foreground="#8B949E"
                                                FontSize="10"
                                                HorizontalAlignment="Right"
-                                               Visibility="{Binding IsCarpetOrFloorMode, Converter={StaticResource BoolToVisibilityConverter}}">
+                                               Visibility="{Binding ShowRecommendedDustWeight, Converter={StaticResource BoolToVisibilityConverter}}">
                                         <Run Text="推荐撒灰量 " />
                                         <Run Text="{Binding CalculatedDustWeight, StringFormat=F2, Mode=OneWay}"
                                              Foreground="#58A6FF"
@@ -758,7 +814,7 @@
                                          TextAlignment="Right"
                                          FontWeight="SemiBold"
                                          VerticalAlignment="Center"
-                                         ToolTip="可直接手工输入撒灰重量" />
+                                         ToolTip="{Binding WeighStep1ToolTip, Mode=OneWay}" />
                                 <TextBlock Grid.Column="5"
                                            Text="g"
                                            Foreground="#8B949E"
@@ -832,7 +888,7 @@
                                          TextAlignment="Right"
                                          FontWeight="SemiBold"
                                          VerticalAlignment="Center"
-                                         ToolTip="可直接手工输入尘桶净重" />
+                                         ToolTip="{Binding WeighStep2ToolTip, Mode=OneWay}" />
                                 <TextBlock Grid.Column="5"
                                            Text="g"
                                            Foreground="#8B949E"
@@ -905,7 +961,7 @@
                                          TextAlignment="Right"
                                          FontWeight="SemiBold"
                                          VerticalAlignment="Center"
-                                         ToolTip="可直接手工输入尘桶吸尘后的重量" />
+                                         ToolTip="{Binding WeighStep3ToolTip, Mode=OneWay}" />
                                 <TextBlock Grid.Column="5"
                                            Text="g"
                                            Foreground="#8B949E"
@@ -923,103 +979,117 @@
                     </StackPanel>
 
                     <!-- Section 2: Calculated Dust Pickup Result -->
-                    <Border Grid.Row="1" Padding="12,9" Margin="0,10,0,10">
-                        <Border.Style>
-                            <Style TargetType="Border">
-                                <Setter Property="Background" Value="#0D1117" />
-                                <Setter Property="BorderBrush" Value="#30363D" />
-                                <Setter Property="BorderThickness" Value="1" />
-                                <Setter Property="CornerRadius" Value="7" />
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding IsWeighingComplete}" Value="True">
-                                        <Setter Property="Background" Value="#101F18" />
-                                        <Setter Property="BorderBrush" Value="#2EA043" />
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </Border.Style>
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="1.1*" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
-                            <StackPanel Grid.Column="0" VerticalAlignment="Center">
-                                <TextBlock Text="{Binding InitialDustLabel, Mode=OneWay}"
-                                           FontSize="10"
-                                           Foreground="#8B949E" />
-                                <StackPanel Orientation="Horizontal" Margin="0,3,0,0">
-                                    <TextBlock Text="{Binding DustWeightResultText, Mode=OneWay}"
-                                               FontSize="16"
-                                               FontWeight="Bold"
-                                               Foreground="#E6EDF3" />
-                                    <TextBlock Text=" g"
+                    <StackPanel Grid.Row="1" Margin="0,10,0,10">
+                        <Border Padding="12,9">
+                            <Border.Style>
+                                <Style TargetType="Border">
+                                    <Setter Property="Background" Value="#0D1117" />
+                                    <Setter Property="BorderBrush" Value="#30363D" />
+                                    <Setter Property="BorderThickness" Value="1" />
+                                    <Setter Property="CornerRadius" Value="7" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsWeighingComplete}" Value="True">
+                                            <Setter Property="Background" Value="#101F18" />
+                                            <Setter Property="BorderBrush" Value="#2EA043" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Border.Style>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="1.1*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding InitialDustLabel, Mode=OneWay}"
                                                FontSize="10"
-                                               Foreground="#8B949E"
-                                               VerticalAlignment="Bottom"
-                                               Margin="0,0,0,2" />
-                                </StackPanel>
-                            </StackPanel>
-                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                <TextBlock Text="有效灰尘"
-                                           FontSize="10"
-                                           Foreground="#8B949E" />
-                                <StackPanel Orientation="Horizontal" Margin="0,3,0,0">
-                                    <TextBlock Text="{Binding EffectiveDustWeightResultText, Mode=OneWay}"
-                                               FontSize="16"
-                                               FontWeight="Bold"
-                                               Foreground="#00D4AA" />
-                                    <TextBlock Text=" g"
-                                               FontSize="10"
-                                               Foreground="#8B949E"
-                                               VerticalAlignment="Bottom"
-                                               Margin="0,0,0,2" />
-                                </StackPanel>
-                            </StackPanel>
-                            <Border Grid.Column="2"
-                                    BorderBrush="#30363D"
-                                    BorderThickness="1,0,0,0"
-                                    Padding="12,0,0,0"
-                                    VerticalAlignment="Center">
-                                <StackPanel>
-                                    <TextBlock Text="除尘能力"
-                                               FontSize="10"
-                                               Foreground="#8B949E"
-                                               HorizontalAlignment="Right" />
-                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,2,0,0">
-                                        <TextBlock Text="{Binding DustAbilityPercentResultText, Mode=OneWay}"
-                                                   FontSize="25"
+                                               Foreground="#8B949E" />
+                                    <StackPanel Orientation="Horizontal" Margin="0,3,0,0">
+                                        <TextBlock Text="{Binding DustWeightResultText, Mode=OneWay}"
+                                                   FontSize="16"
                                                    FontWeight="Bold"
-                                                   Foreground="#58A6FF" />
-                                        <TextBlock Text="%"
-                                                   FontSize="12"
-                                                   Foreground="#79C0FF"
+                                                   Foreground="#E6EDF3" />
+                                        <TextBlock Text=" g"
+                                                   FontSize="10"
+                                                   Foreground="#8B949E"
                                                    VerticalAlignment="Bottom"
-                                                   Margin="3,0,0,4" />
+                                                   Margin="0,0,0,2" />
                                     </StackPanel>
                                 </StackPanel>
-                            </Border>
-                            <StackPanel Grid.Column="3"
-                                        VerticalAlignment="Center"
-                                        Margin="10,0,0,0">
-                                <TextBlock Text="单位能耗"
-                                           FontSize="10"
-                                           Foreground="#8B949E" />
-                                <StackPanel Orientation="Horizontal" Margin="0,3,0,0">
-                                    <TextBlock Text="{Binding UnitEnergyConsumptionResultText, Mode=OneWay}"
-                                               FontSize="16"
-                                               FontWeight="Bold"
-                                               Foreground="#FFA657" />
-                                    <TextBlock Text=" W·s/m²"
-                                               FontSize="9"
-                                               Foreground="#8B949E"
-                                               VerticalAlignment="Bottom"
-                                               Margin="0,0,0,2" />
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                    <TextBlock Text="有效灰尘"
+                                               FontSize="10"
+                                               Foreground="#8B949E" />
+                                    <StackPanel Orientation="Horizontal" Margin="0,3,0,0">
+                                        <TextBlock Text="{Binding EffectiveDustWeightResultText, Mode=OneWay}"
+                                                   FontSize="16"
+                                                   FontWeight="Bold"
+                                                   Foreground="#00D4AA" />
+                                        <TextBlock Text=" g"
+                                                   FontSize="10"
+                                                   Foreground="#8B949E"
+                                                   VerticalAlignment="Bottom"
+                                                   Margin="0,0,0,2" />
+                                    </StackPanel>
                                 </StackPanel>
-                            </StackPanel>
-                        </Grid>
-                    </Border>
+                                <Border Grid.Column="2"
+                                        BorderBrush="#30363D"
+                                        BorderThickness="1,0,0,0"
+                                        Padding="12,0,0,0"
+                                        VerticalAlignment="Center">
+                                    <StackPanel>
+                                        <TextBlock Text="除尘能力"
+                                                   FontSize="10"
+                                                   Foreground="#8B949E"
+                                                   HorizontalAlignment="Right" />
+                                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,2,0,0">
+                                            <TextBlock Text="{Binding DustAbilityPercentResultText, Mode=OneWay}"
+                                                       FontSize="25"
+                                                       FontWeight="Bold"
+                                                       Foreground="#58A6FF" />
+                                            <TextBlock Text="%"
+                                                       FontSize="12"
+                                                       Foreground="#79C0FF"
+                                                       VerticalAlignment="Bottom"
+                                                       Margin="3,0,0,4" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Border>
+                                <StackPanel Grid.Column="3"
+                                            VerticalAlignment="Center"
+                                            Margin="10,0,0,0">
+                                    <TextBlock Text="单位能耗"
+                                               FontSize="10"
+                                               Foreground="#8B949E" />
+                                    <StackPanel Orientation="Horizontal" Margin="0,3,0,0">
+                                        <TextBlock Text="{Binding UnitEnergyConsumptionResultText, Mode=OneWay}"
+                                                   FontSize="16"
+                                                   FontWeight="Bold"
+                                                   Foreground="#FFA657" />
+                                        <TextBlock Text=" Wh/m²"
+                                                   FontSize="9"
+                                                   Foreground="#8B949E"
+                                                   VerticalAlignment="Bottom"
+                                                   Margin="0,0,0,2" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+                        <Border Background="#2D210B"
+                                BorderBrush="#D29922"
+                                BorderThickness="1"
+                                CornerRadius="5"
+                                Padding="8,5"
+                                Margin="0,6,0,0"
+                                Visibility="{Binding HasStandardComplianceNotice, Converter={StaticResource BoolToVisibilityConverter}}">
+                            <TextBlock Text="{Binding StandardComplianceNotice, Mode=OneWay}"
+                                       Foreground="#F0DCA7"
+                                       FontSize="10.5"
+                                       TextWrapping="Wrap" />
+                        </Border>
+                    </StackPanel>
 
                     <!-- Section 3: Export Action Row (Matches old ExportReportBtn placement) -->
                     <Grid Grid.Row="2" Margin="0,0,0,10">
@@ -1331,6 +1401,11 @@
                                             Margin="0,0,6,4"
                                             AutomationProperties.AcceleratorKey="Ctrl+Shift+X"
                                             ToolTip="导出选中历史记录到 Excel (Ctrl+Shift+X)" />
+                                    <Button Content="计入标准评定"
+                                            Command="{Binding AddSelectedHistoryTrialCommand}"
+                                            Style="{StaticResource SecondaryButtonStyle}"
+                                            Margin="0,0,6,4"
+                                            ToolTip="将选中记录的除尘能力计入标准多轮试验汇总" />
                                     <Button Content="删除"
                                             Command="{Binding DeleteHistorySessionCommand}"
                                             Style="{StaticResource DangerButtonStyle}"
@@ -1483,6 +1558,96 @@
                                         </ListBox>
                                     </Grid>
                                 </Border>
+                            </Grid>
+                        </TabItem>
+
+                        <TabItem Header="标准评定" Style="{StaticResource DarkTabItemStyle}">
+                            <Grid Margin="4">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="*" />
+                                </Grid.RowDefinitions>
+
+                                <Border Grid.Row="0"
+                                        Background="#161B22"
+                                        BorderBrush="#30363D"
+                                        BorderThickness="1"
+                                        CornerRadius="6"
+                                        Padding="10,8"
+                                        Margin="0,0,0,8">
+                                    <StackPanel>
+                                        <DockPanel LastChildFill="False">
+                                            <TextBlock DockPanel.Dock="Left"
+                                                       Text="{Binding TestModeDisplayName, Mode=OneWay}"
+                                                       Foreground="#E6EDF3"
+                                                       FontWeight="Bold"
+                                                       FontSize="12" />
+                                            <Border DockPanel.Dock="Right"
+                                                    Background="#132A43"
+                                                    BorderBrush="#1F6FEB"
+                                                    BorderThickness="1"
+                                                    CornerRadius="9"
+                                                    Padding="8,1">
+                                                <TextBlock Text="{Binding MultiTrialStatusBadge, Mode=OneWay}"
+                                                           Foreground="#A8D1F7"
+                                                           FontSize="10"
+                                                           FontWeight="SemiBold" />
+                                            </Border>
+                                        </DockPanel>
+                                        <TextBlock Text="{Binding MultiTrialEvaluation.SummaryText, Mode=OneWay}"
+                                                   Foreground="#AAB4BF"
+                                                   FontSize="11"
+                                                   TextWrapping="Wrap"
+                                                   Margin="0,6,0,0" />
+                                    </StackPanel>
+                                </Border>
+
+                                <WrapPanel Grid.Row="1" Margin="0,0,0,8">
+                                    <Button Content="计入当前结果"
+                                            Command="{Binding AddCurrentTrialCommand}"
+                                            Style="{StaticResource PrimaryButtonStyle}"
+                                            Margin="0,0,6,4"
+                                            ToolTip="将当前已完成三步称重的除尘能力加入多轮试验汇总" />
+                                    <Button Content="计入选中历史"
+                                            Command="{Binding AddSelectedHistoryTrialCommand}"
+                                            Style="{StaticResource SecondaryButtonStyle}"
+                                            Margin="0,0,6,4"
+                                            ToolTip="将历史记录列表中选中批次加入多轮试验汇总" />
+                                    <Button Content="清空汇总"
+                                            Command="{Binding ClearEvaluationTrialsCommand}"
+                                            Style="{StaticResource SecondaryButtonStyle}"
+                                            Margin="0,0,0,4"
+                                            ToolTip="清空当前标准评定试验列表" />
+                                </WrapPanel>
+
+                                <ListBox Grid.Row="2"
+                                         ItemsSource="{Binding EvaluationTrials}"
+                                         Background="#161B22"
+                                         BorderBrush="#30363D"
+                                         BorderThickness="1">
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate DataType="{x:Type vm:EvaluationTrialItem}">
+                                            <DockPanel LastChildFill="False" Margin="4,3">
+                                                <TextBlock DockPanel.Dock="Left"
+                                                           Foreground="#E6EDF3"
+                                                           FontSize="11">
+                                                    <Run Text="第 " />
+                                                    <Run Text="{Binding Index, Mode=OneWay}" FontWeight="SemiBold" />
+                                                    <Run Text=" 次 · " />
+                                                    <Run Text="{Binding SourceName, Mode=OneWay}" Foreground="#8B949E" />
+                                                </TextBlock>
+                                                <TextBlock DockPanel.Dock="Right"
+                                                           Foreground="#58A6FF"
+                                                           FontWeight="Bold"
+                                                           FontSize="11.5">
+                                                    <Run Text="{Binding DustAbilityPercent, StringFormat=F2, Mode=OneWay}" />
+                                                    <Run Text="%" />
+                                                </TextBlock>
+                                            </DockPanel>
+                                        </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
                             </Grid>
                         </TabItem>
                     </TabControl>

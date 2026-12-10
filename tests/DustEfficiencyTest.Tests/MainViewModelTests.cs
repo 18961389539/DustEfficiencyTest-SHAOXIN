@@ -421,6 +421,70 @@ public sealed class MainViewModelTests : IDisposable
         Assert.Equal("85.00", vm.DustAbilityPercentResultText);
     }
 
+    [Fact]
+    public async Task ViewModel_SwitchesAcrossThreeTestModes_AndUpdatesLabelsAndRecommendedDust()
+    {
+        var factory = new TestDbContextFactory(_dbPath);
+        var repo = new TestDataRepository(factory);
+        var acq = new DataAcquisitionService(_ => new SimulatedPlcClient());
+        var export = new DataExportService();
+        var dialog = new FakeDialogService();
+        var dispatcher = new InlineDispatcherService();
+
+        await using var vm = new MainViewModel(acq, repo, export, dialog, dispatcher);
+        await vm.InitializeAsync();
+
+        // Default: Carpet mode (5.3)
+        Assert.True(vm.IsCarpetMode);
+        Assert.False(vm.IsHardFloorMode);
+        Assert.False(vm.IsFloorCreviceMode);
+        Assert.True(vm.ShowRecommendedDustWeight);
+        Assert.Equal("地毯模式", vm.TestModeDisplayName);
+        Assert.Equal("灰尘净重", vm.WeighStep1Label);
+        Assert.Equal("尘桶净重", vm.WeighStep2Label);
+        Assert.Equal("尘桶吸尘后", vm.WeighStep3Label);
+        Assert.Equal(24.50f, vm.CalculatedDustWeight, precision: 2);
+
+        // Switch to HardFloor mode (5.1)
+        vm.IsHardFloorMode = true;
+        Assert.Equal(TestMode.HardFloor, vm.TestMode);
+        Assert.True(vm.ShowRecommendedDustWeight);
+        Assert.Equal("硬地板模式", vm.TestModeDisplayName);
+        Assert.Equal("撒布灰尘重", vm.WeighStep1Label);
+        Assert.Equal("干布净重", vm.WeighStep2Label);
+        Assert.Equal("擦拭后干布重", vm.WeighStep3Label);
+        Assert.Equal(9.80f, vm.CalculatedDustWeight, precision: 2);
+
+        vm.BinEmptyWeight = 50.00f;
+        vm.BinAfterWeight = 50.98f;
+        Assert.Equal("—", vm.EffectiveDustWeightResultText);
+        vm.DustWeight = 9.80f;
+        Assert.Equal("8.82", vm.EffectiveDustWeightResultText);
+        Assert.Equal("90.00", vm.DustAbilityPercentResultText);
+        Assert.False(vm.HasStandardComplianceNotice);
+
+        vm.AddCurrentTrialCommand.Execute(null);
+        Assert.Single(vm.EvaluationTrials);
+        Assert.False(vm.MultiTrialEvaluation.IsComplete);
+        vm.ClearEvaluationTrialsCommand.Execute(null);
+        Assert.Empty(vm.EvaluationTrials);
+
+        // Switch to FloorCrevice mode (5.2)
+        vm.IsFloorCreviceMode = true;
+        Assert.Equal(TestMode.FloorCrevice, vm.TestMode);
+        Assert.False(vm.ShowRecommendedDustWeight);
+        Assert.Equal("地板缝模式", vm.TestModeDisplayName);
+        Assert.Equal("板条净重", vm.WeighStep1Label);
+        Assert.Equal("板条和灰总重", vm.WeighStep2Label);
+        Assert.Equal("吸尘后板条重量", vm.WeighStep3Label);
+
+        vm.DustWeight = 500f;
+        vm.BinEmptyWeight = 540f;
+        vm.BinAfterWeight = 505f;
+        Assert.True(vm.HasStandardComplianceNotice);
+        Assert.Contains("0.0290～0.0340", vm.StandardComplianceNotice);
+    }
+
     private sealed class FakeScaleReader : IScaleReader
     {
         private readonly Queue<float> _readings = new();

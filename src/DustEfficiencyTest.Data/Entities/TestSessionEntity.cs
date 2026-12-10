@@ -27,7 +27,7 @@ public sealed class TestSessionEntity
     public float DustWeight { get; set; }
     public float BinEmptyWeight { get; set; }
     public float BinAfterWeight { get; set; }
-    public TestMode TestMode { get; set; } = TestMode.CarpetOrFloor;
+    public TestMode TestMode { get; set; } = TestMode.Carpet;
     public float BrushWidthMillimeters { get; set; } = 280f;
     public float CreviceLengthMeters { get; set; } = 1f;
 

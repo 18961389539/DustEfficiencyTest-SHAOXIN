@@ -58,6 +58,7 @@ public enum AcquisitionState
 
 public enum TestMode
 {
-    CarpetOrFloor = 0,
-    FloorCrevice = 1
+    Carpet = 0,
+    FloorCrevice = 1,
+    HardFloor = 2
 }

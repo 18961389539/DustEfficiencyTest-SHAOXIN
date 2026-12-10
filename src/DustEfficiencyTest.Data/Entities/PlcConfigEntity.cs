@@ -53,7 +53,7 @@ public sealed class PlcConfigEntity
     public string BinAfterWeightAddress { get; set; } = string.Empty;
     public PlcDataType BinAfterWeightDataType { get; set; } = PlcDataType.Float32;
 
-    public TestMode TestMode { get; set; } = TestMode.CarpetOrFloor;
+    public TestMode TestMode { get; set; } = TestMode.Carpet;
     public float BrushWidthMillimeters { get; set; } = 280f;
     public float CreviceLengthMeters { get; set; } = 1f;
     public string ScalePortName { get; set; } = "COM2";

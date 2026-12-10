@@ -303,13 +303,26 @@ public sealed class DataExportService
         var cycleDurations = new List<double>();
         var cycleAvgPowers = new List<float>();
 
+        var cyclePowerAverages = new List<double>();
+        for (var i = 0; i < cycleGroups.Count; i++)
+        {
+            var avgPower = CarpetCleaningEnergyCalculator.CalculateTimeWeightedAveragePower(
+                cycleGroups[i].CurvePoints);
+            if (avgPower > 0d)
+            {
+                cyclePowerAverages.Add(avgPower);
+            }
+        }
+
         for (var i = 0; i < 5; i++)
         {
             if (i < cycleGroups.Count && cycleGroups[i].AllPoints.Count > 0)
             {
                 var allPts = cycleGroups[i].AllPoints;
                 var durationSec = Math.Max(0.0, allPts.Max(p => p.CycleElapsedMs) / 1000.0);
-                var avgPwr = AverageNonZero(cycleGroups[i].CurvePoints.Select(p => p.Power));
+                var avgPwr = (float)Math.Round(
+                    CarpetCleaningEnergyCalculator.CalculateTimeWeightedAveragePower(cycleGroups[i].CurvePoints),
+                    2);
                 cycleDurations.Add(durationSec);
                 cycleAvgPowers.Add(avgPwr);
                 SetCell(worksheetPart, durationCells[i], durationSec.ToString("F1", CultureInfo.InvariantCulture));
@@ -329,20 +342,9 @@ public sealed class DataExportService
 
         SetCell(worksheetPart, "D45", totalDuration.ToString("F1", CultureInfo.InvariantCulture));
         SetCell(worksheetPart, "H45", overallAvgPower.ToString("F2", CultureInfo.InvariantCulture));
-        var cyclePowerAverages = cycleGroups
-            .Select(group =>
-            {
-                var powers = group.CurvePoints
-                    .Select(point => (double)point.Power)
-                    .Where(power => Math.Abs(power) > 0.0001d)
-                    .ToList();
-                return powers.Count > 0 ? powers.Average() : 0d;
-            })
-            .Where(value => value > 0d)
-            .ToList();
         var unitEnergyConsumption = cyclePowerAverages.Count > 0 && session.BrushWidthMillimeters > 0f
             ? new CarpetCleaningEnergyCalculator()
-                .Calculate(session.BrushWidthMillimeters / 1000d, cyclePowerAverages)
+                .Calculate(session.BrushWidthMillimeters / 1000d, cyclePowerAverages, session.TestMode)
                 .EnergyConsumptionFor1SquareMeter
             : 0d;
         SetCell(
@@ -357,7 +359,7 @@ public sealed class DataExportService
 
         var dustWeight = hasManualOrCapturedWeights ? session.DustWeight : 0f;
         var useScaleSamplesFallback =
-            !hasManualOrCapturedWeights && session.TestMode == TestMode.CarpetOrFloor;
+            !hasManualOrCapturedWeights && session.TestMode == TestMode.Carpet;
         var binEmpty = hasManualOrCapturedWeights
             ? session.BinEmptyWeight
             : (useScaleSamplesFallback && samples.Count > 0 ? samples[0].ScaleWeight : 0f);
@@ -372,25 +374,38 @@ public sealed class DataExportService
             session.BrushWidthMillimeters,
             session.CreviceLengthMeters);
 
-        var isFloorCrevice = session.TestMode == TestMode.FloorCrevice;
-        SetCell(worksheetPart, "B46", isFloorCrevice
-            ? "地板缝吸尘能力："
-            : "地板/地毯吸尘能力：");
-        SetCell(worksheetPart, "B47", isFloorCrevice
-            ? "板条净重（g）"
-            : "施加灰尘重量（g）");
+        var (sectionTitle, step1Title, step2Title, step3Title, abilityTitle) = session.TestMode switch
+        {
+            TestMode.FloorCrevice => (
+                "地板缝吸尘能力：",
+                "板条净重（g）",
+                "板条和灰总重（g）",
+                "吸尘后板条重量（g）",
+                "除尘能力（%）"),
+            TestMode.HardFloor => (
+                "硬地板吸尘能力：",
+                "施加灰尘重量（g）",
+                "干布净重（g）",
+                "擦拭后干布重（g）",
+                "吸尘率（%）"),
+            _ => (
+                "地毯吸尘能力：",
+                "施加灰尘重量（g）",
+                "尘桶净重（g）",
+                "吸尘后尘桶重量（g）",
+                "吸尘率（%）")
+        };
+
+        SetCell(worksheetPart, "B46", sectionTitle);
+        SetCell(worksheetPart, "B47", step1Title);
         SetCell(worksheetPart, "D47", dustWeight.ToString("F2", CultureInfo.InvariantCulture));
-        SetCell(worksheetPart, "F47", isFloorCrevice
-            ? "板条和灰总重（g）"
-            : "尘桶净重（g）");
+        SetCell(worksheetPart, "F47", step2Title);
         SetCell(worksheetPart, "H47", binEmpty.ToString("F2", CultureInfo.InvariantCulture));
-        SetCell(worksheetPart, "J47", isFloorCrevice
-            ? "吸尘后板条重量（g）"
-            : "吸尘后尘桶重量（g）");
+        SetCell(worksheetPart, "J47", step3Title);
         SetCell(worksheetPart, "L47", binAfter.ToString("F2", CultureInfo.InvariantCulture));
         SetCell(worksheetPart, "N47", "有效灰尘重量（g）");
         SetCell(worksheetPart, "P47", calculation.EffectiveDustWeight.ToString("F2", CultureInfo.InvariantCulture));
-        SetCell(worksheetPart, "R47", isFloorCrevice ? "除尘能力（%）" : "吸尘率（%）");
+        SetCell(worksheetPart, "R47", abilityTitle);
         SetCell(worksheetPart, "T47", calculation.DustAbilityPercent.ToString("F2", CultureInfo.InvariantCulture));
     }
 
@@ -447,14 +462,12 @@ public sealed class DataExportService
         }
     }
 
-    private static float AverageNonZero(IEnumerable<float> values)
+    private static string GetTestModeDisplayName(TestMode mode) => mode switch
     {
-        var nonZero = values.Where(v => Math.Abs(v) > 0.0001f).ToArray();
-        return nonZero.Length == 0 ? 0f : (float)Math.Round(nonZero.Average(), 2);
-    }
-
-    private static string GetTestModeDisplayName(TestMode mode) =>
-        mode == TestMode.FloorCrevice ? "地板缝模式" : "地毯/地板模式";
+        TestMode.HardFloor => "硬地板模式",
+        TestMode.FloorCrevice => "地板缝模式",
+        _ => "地毯模式"
+    };
 
     private static void SetCell(WorksheetPart worksheetPart, string cellReference, string? value)
     {

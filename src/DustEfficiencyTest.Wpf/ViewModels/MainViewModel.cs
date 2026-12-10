@@ -102,6 +102,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     public ObservableCollection<TestSessionSummary> VisibleHistorySessions { get; } = new();
     public ObservableCollection<ActivityLogEntry> ActivityLogs { get; } = new();
     public ObservableCollection<ActivityLogEntry> VisibleActivityLogs { get; } = new();
+    public ObservableCollection<EvaluationTrialItem> EvaluationTrials { get; } = new();
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ConnectionTargetText))]
@@ -124,7 +125,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     private int _sampleIntervalMs = 100;
 
     [ObservableProperty]
-    private TestMode _testMode = TestMode.CarpetOrFloor;
+    private TestMode _testMode = TestMode.Carpet;
 
     [ObservableProperty]
     private float _brushWidthMillimeters = 280f;
@@ -250,19 +251,78 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     [ObservableProperty]
     private DateTime? _lastScaleDataReceivedAt;
 
+    public bool IsCarpetMode
+    {
+        get => TestMode == TestModeOption.Carpet;
+        set
+        {
+            if (value)
+            {
+                TestMode = TestModeOption.Carpet;
+            }
+        }
+    }
+
+    public bool IsHardFloorMode
+    {
+        get => TestMode == TestModeOption.HardFloor;
+        set
+        {
+            if (value)
+            {
+                TestMode = TestModeOption.HardFloor;
+            }
+        }
+    }
+
     public bool IsFloorCreviceMode
     {
         get => TestMode == TestModeOption.FloorCrevice;
-        set => TestMode = value ? TestModeOption.FloorCrevice : TestModeOption.CarpetOrFloor;
+        set
+        {
+            if (value)
+            {
+                TestMode = TestModeOption.FloorCrevice;
+            }
+        }
     }
 
-    public bool IsCarpetOrFloorMode => !IsFloorCreviceMode;
-    public string TestModeDisplayName => IsFloorCreviceMode ? "地板缝模式" : "地毯/地板模式";
-    public string WeighStep1Label => IsFloorCreviceMode ? "板条净重" : "灰尘净重";
-    public string WeighStep2Label => IsFloorCreviceMode ? "板条和灰总重" : "尘桶净重";
-    public string WeighStep3Label => IsFloorCreviceMode ? "吸尘后板条重量" : "尘桶吸尘后";
-    public string InitialDustLabel => IsFloorCreviceMode ? "初始灰尘" : "撒灰重量";
-    public float CalculatedDustWeight => DustCleaningCalculator.CalculateRecommendedDustWeight(BrushWidthMillimeters);
+    public bool ShowRecommendedDustWeight => TestMode is TestModeOption.Carpet or TestModeOption.HardFloor;
+
+    public string TestModeDisplayName => TestMode switch
+    {
+        TestModeOption.HardFloor => "硬地板模式",
+        TestModeOption.FloorCrevice => "地板缝模式",
+        _ => "地毯模式"
+    };
+
+    public string WeighStep1Label => TestMode switch
+    {
+        TestModeOption.FloorCrevice => "板条净重",
+        TestModeOption.HardFloor => "撒布灰尘重",
+        _ => "灰尘净重"
+    };
+
+    public string WeighStep2Label => TestMode switch
+    {
+        TestModeOption.FloorCrevice => "板条和灰总重",
+        TestModeOption.HardFloor => "干布净重",
+        _ => "尘桶净重"
+    };
+
+    public string WeighStep3Label => TestMode switch
+    {
+        TestModeOption.FloorCrevice => "吸尘后板条重量",
+        TestModeOption.HardFloor => "擦拭后干布重",
+        _ => "尘桶吸尘后"
+    };
+
+    public string WeighStep1ToolTip => $"可直接手工输入{WeighStep1Label}";
+    public string WeighStep2ToolTip => $"可直接手工输入{WeighStep2Label}";
+    public string WeighStep3ToolTip => $"可直接手工输入{WeighStep3Label}";
+    public string InitialDustLabel => TestMode == TestModeOption.FloorCrevice ? "初始灰尘" : "撒灰重量";
+    public float CalculatedDustWeight =>
+        DustCleaningCalculator.CalculateRecommendedDustWeight(TestMode, BrushWidthMillimeters, CreviceLengthMeters);
 
     private DustCleaningResult DustCalculation => DustCleaningCalculator.Calculate(
         TestMode,
@@ -276,6 +336,60 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     public float FinalDustWeight => DustCalculation.FinalDustWeight;
     public float EffectiveDustWeight => DustCalculation.EffectiveDustWeight;
     public float DustAbilityPercent => DustCalculation.DustAbilityPercent;
+
+    public string StandardComplianceNotice
+    {
+        get
+        {
+            var notices = new List<string>();
+            if (!string.IsNullOrWhiteSpace(DustCalculation.ValidationWarning))
+            {
+                notices.Add(DustCalculation.ValidationWarning!);
+            }
+
+            if (TestMode == TestModeOption.FloorCrevice &&
+                IsDustWeightStepComplete &&
+                IsBinEmptyWeightStepComplete &&
+                InitialDustWeight > 0f)
+            {
+                var (density, valid) = DustCleaningCalculator.EvaluateFloorCreviceDustDensity(
+                    InitialDustWeight,
+                    CreviceLengthMeters);
+                if (!valid)
+                {
+                    var (minG, maxG) = DustCleaningCalculator.GetFloorCreviceDustRange(CreviceLengthMeters);
+                    notices.Add($"缝隙线密度 {density:F4} g/mm 超出标准 0.0290～0.0340（建议 {minG:F2}～{maxG:F2} g）");
+                }
+            }
+
+            if (MeasuredSpeedMetersPerSecond is double speed &&
+                !CarpetCleaningEnergyCalculator.IsWithinStandardSpeedTolerance(speed))
+            {
+                notices.Add($"实测运行速度 {speed:F2} m/s 偏离标准 0.50±0.02 m/s");
+            }
+
+            return string.Join("；", notices);
+        }
+    }
+
+    public bool HasStandardComplianceNotice => StandardComplianceNotice.Length > 0;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(StandardComplianceNotice))]
+    [NotifyPropertyChangedFor(nameof(HasStandardComplianceNotice))]
+    private double? _measuredSpeedMetersPerSecond;
+
+    public MultiTrialEvaluationResult MultiTrialEvaluation =>
+        StandardMultiTrialEvaluator.Evaluate(
+            TestMode,
+            EvaluationTrials.Select(t => (double)t.DustAbilityPercent).ToList());
+
+    public bool HasEvaluationTrials => EvaluationTrials.Count > 0;
+    public string MultiTrialStatusBadge => MultiTrialEvaluation.IsComplete
+        ? "评定完成"
+        : MultiTrialEvaluation.RequiresAdditionalTrials
+            ? "需加测"
+            : "进行中";
     public bool IsDustWeightStepComplete => DustWeight > 0f;
     public bool IsBinEmptyWeightStepComplete => BinEmptyWeight > 0f;
     public bool IsBinAfterWeightStepComplete => BinAfterWeight > 0f;
@@ -302,9 +416,11 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         ? InitialDustWeight.ToString("F2")
         : "—";
     public string EffectiveDustWeightResultText =>
-        IsBinEmptyWeightStepComplete && IsBinAfterWeightStepComplete
-            ? EffectiveDustWeight.ToString("F2")
-            : "—";
+        TestMode == TestModeOption.HardFloor
+            ? (IsWeighingComplete ? EffectiveDustWeight.ToString("F2") : "—")
+            : (IsBinEmptyWeightStepComplete && IsBinAfterWeightStepComplete
+                ? EffectiveDustWeight.ToString("F2")
+                : "—");
     public string DustAbilityPercentResultText => IsWeighingComplete
         ? DustAbilityPercent.ToString("F2")
         : "—";
@@ -498,11 +614,12 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     private string _binAfterWeightSourceText = "待录入";
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasSelectedHistorySelection))]
     [NotifyCanExecuteChangedFor(nameof(LoadHistorySessionCommand))]
     [NotifyCanExecuteChangedFor(nameof(ExportHistoryCsvCommand))]
     [NotifyCanExecuteChangedFor(nameof(ExportHistoryExcelCommand))]
     [NotifyCanExecuteChangedFor(nameof(DeleteHistorySessionCommand))]
-    [NotifyPropertyChangedFor(nameof(HasSelectedHistorySelection))]
+    [NotifyCanExecuteChangedFor(nameof(AddSelectedHistoryTrialCommand))]
     private TestSessionSummary? _selectedHistorySession;
 
     [ObservableProperty]
@@ -607,14 +724,29 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     partial void OnSampleIntervalMsChanged(int value) => RefreshSettingsEditorState();
     partial void OnTestModeChanged(TestMode value)
     {
+        OnPropertyChanged(nameof(IsCarpetMode));
+        OnPropertyChanged(nameof(IsHardFloorMode));
         OnPropertyChanged(nameof(IsFloorCreviceMode));
-        OnPropertyChanged(nameof(IsCarpetOrFloorMode));
+        OnPropertyChanged(nameof(ShowRecommendedDustWeight));
+        OnPropertyChanged(nameof(CalculatedDustWeight));
         NotifyWeighingStateChanged();
         OnPropertyChanged(nameof(TestModeDisplayName));
         OnPropertyChanged(nameof(WeighStep1Label));
         OnPropertyChanged(nameof(WeighStep2Label));
         OnPropertyChanged(nameof(WeighStep3Label));
+        OnPropertyChanged(nameof(WeighStep1ToolTip));
+        OnPropertyChanged(nameof(WeighStep2ToolTip));
+        OnPropertyChanged(nameof(WeighStep3ToolTip));
         OnPropertyChanged(nameof(InitialDustLabel));
+        if (EvaluationTrials.Any(t => t.Mode != value))
+        {
+            EvaluationTrials.Clear();
+            OnPropertyChanged(nameof(HasEvaluationTrials));
+            ClearEvaluationTrialsCommand.NotifyCanExecuteChanged();
+        }
+        OnPropertyChanged(nameof(MultiTrialEvaluation));
+        OnPropertyChanged(nameof(MultiTrialStatusBadge));
+        RecalculateUnitEnergyConsumption();
         SyncAcquisitionTestProfile();
         RefreshSettingsEditorState();
     }
@@ -630,6 +762,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     partial void OnCreviceLengthMetersChanged(float value)
     {
+        OnPropertyChanged(nameof(CalculatedDustWeight));
         NotifyWeighingStateChanged();
         SyncAcquisitionTestProfile();
         RefreshSettingsEditorState();
@@ -993,6 +1126,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     private void RecalculateUnitEnergyConsumption()
     {
         UnitEnergyConsumption = CalculateUnitEnergyConsumption(_activeSamples);
+        MeasuredSpeedMetersPerSecond = CalculateMeasuredSpeed(_activeSamples);
     }
 
     private float CalculateUnitEnergyConsumption(IReadOnlyList<MeasurementSample> samples)
@@ -1006,12 +1140,8 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             .GroupBy(sample => Math.Max(1, sample.CycleNumber))
             .Select(group =>
             {
-                var validPowers = group
-                    .Where(sample => sample.IsInPositionRange)
-                    .Select(sample => (double)sample.Power)
-                    .Where(power => Math.Abs(power) > 0.0001d)
-                    .ToList();
-                return validPowers.Count > 0 ? validPowers.Average() : 0d;
+                var inRange = group.Where(sample => sample.IsInPositionRange).ToList();
+                return CarpetCleaningEnergyCalculator.CalculateTimeWeightedAveragePower(inRange);
             })
             .Where(power => power > 0d)
             .ToList();
@@ -1022,8 +1152,28 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
         var result = new CarpetCleaningEnergyCalculator().Calculate(
             BrushWidthMillimeters / 1000d,
-            powers);
+            powers,
+            TestMode);
         return (float)result.EnergyConsumptionFor1SquareMeter;
+    }
+
+    private static double? CalculateMeasuredSpeed(IReadOnlyList<MeasurementSample> samples)
+    {
+        if (samples.Count < 2)
+        {
+            return null;
+        }
+
+        var cycleSpeeds = samples
+            .GroupBy(sample => Math.Max(1, sample.CycleNumber))
+            .Select(group => CarpetCleaningEnergyCalculator.CalculateMeasuredSpeedMetersPerSecond(group.ToList()))
+            .Where(speed => speed.HasValue)
+            .Select(speed => speed!.Value)
+            .ToList();
+
+        return cycleSpeeds.Count > 0
+            ? Math.Round(cycleSpeeds.Average(), 3)
+            : null;
     }
 
     public void RestoreSavedSettings()
@@ -1447,6 +1597,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         RecentSamples.Clear();
         CollectedSampleCount = 0;
         UnitEnergyConsumption = 0f;
+        MeasuredSpeedMetersPerSecond = null;
         CurrentCycleNumber = 0;
         ActiveCurveCount = 0;
         TargetCycleCount = 0;
@@ -1572,6 +1723,62 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         await _repository.DeleteSessionAsync(id);
         await RefreshHistoryCoreAsync();
         AppendLog($"已删除历史测试记录 (ID={id})。");
+    }
+
+    [RelayCommand(CanExecute = nameof(CanAddCurrentTrial))]
+    private void AddCurrentTrial()
+    {
+        if (!IsWeighingComplete)
+        {
+            return;
+        }
+
+        EvaluationTrials.Add(new EvaluationTrialItem(
+            Index: EvaluationTrials.Count + 1,
+            SourceName: string.IsNullOrWhiteSpace(CurrentSessionTitle) || CurrentSessionTitle == "暂无测试数据"
+                ? $"当前称重 ({TestModeDisplayName})"
+                : CurrentSessionTitle,
+            Mode: TestMode,
+            DustAbilityPercent: DustAbilityPercent));
+        NotifyMultiTrialChanged();
+    }
+
+    private bool CanAddCurrentTrial() => IsWeighingComplete;
+
+    [RelayCommand(CanExecute = nameof(HasSelectedHistory))]
+    private void AddSelectedHistoryTrial()
+    {
+        if (SelectedHistorySession is null)
+        {
+            return;
+        }
+
+        if (SelectedHistorySession.TestMode != TestMode)
+        {
+            TestMode = SelectedHistorySession.TestMode;
+        }
+
+        EvaluationTrials.Add(new EvaluationTrialItem(
+            Index: EvaluationTrials.Count + 1,
+            SourceName: SelectedHistorySession.SessionName,
+            Mode: SelectedHistorySession.TestMode,
+            DustAbilityPercent: SelectedHistorySession.DustAbilityPercent));
+        NotifyMultiTrialChanged();
+    }
+
+    [RelayCommand(CanExecute = nameof(HasEvaluationTrials))]
+    private void ClearEvaluationTrials()
+    {
+        EvaluationTrials.Clear();
+        NotifyMultiTrialChanged();
+    }
+
+    private void NotifyMultiTrialChanged()
+    {
+        OnPropertyChanged(nameof(HasEvaluationTrials));
+        OnPropertyChanged(nameof(MultiTrialEvaluation));
+        OnPropertyChanged(nameof(MultiTrialStatusBadge));
+        ClearEvaluationTrialsCommand.NotifyCanExecuteChanged();
     }
 
     private bool HasSelectedHistory() => SelectedHistorySession is not null;
@@ -2177,6 +2384,9 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         OnPropertyChanged(nameof(EffectiveDustWeightResultText));
         OnPropertyChanged(nameof(DustAbilityPercentResultText));
         OnPropertyChanged(nameof(UnitEnergyConsumptionResultText));
+        OnPropertyChanged(nameof(StandardComplianceNotice));
+        OnPropertyChanged(nameof(HasStandardComplianceNotice));
+        AddCurrentTrialCommand.NotifyCanExecuteChanged();
     }
 
     private void ClearPlotData()

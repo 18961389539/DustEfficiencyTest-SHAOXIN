@@ -45,7 +45,7 @@ public sealed record TestSessionSummary(
     float DustWeight = 0,
     float BinEmptyWeight = 0,
     float BinAfterWeight = 0,
-    TestMode TestMode = TestMode.CarpetOrFloor,
+    TestMode TestMode = TestMode.Carpet,
     float BrushWidthMillimeters = 280f,
     float CreviceLengthMeters = 1f)
 {

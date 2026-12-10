@@ -45,7 +45,7 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         Assert.Equal("D3014", defaultSettings.ScaleAddress);
         Assert.Equal("D3016", defaultSettings.StartPositionAddress);
         Assert.Equal("D3018", defaultSettings.EndPositionAddress);
-        Assert.Equal(TestMode.CarpetOrFloor, defaultSettings.TestMode);
+        Assert.Equal(TestMode.Carpet, defaultSettings.TestMode);
         Assert.Equal(280f, defaultSettings.BrushWidthMillimeters);
         Assert.Equal(1f, defaultSettings.CreviceLengthMeters);
         Assert.Equal("COM2", defaultSettings.ScalePortName);
@@ -394,7 +394,7 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         Assert.Equal("D3014", upgradedSettings.ScaleAddress);
         Assert.Equal("D3016", upgradedSettings.StartPositionAddress);
         Assert.Equal("D3018", upgradedSettings.EndPositionAddress);
-        Assert.Equal(TestMode.CarpetOrFloor, upgradedSettings.TestMode);
+        Assert.Equal(TestMode.Carpet, upgradedSettings.TestMode);
         Assert.Equal(280f, upgradedSettings.BrushWidthMillimeters);
         Assert.Equal("COM2", upgradedSettings.ScalePortName);
         Assert.Equal("Reports", upgradedSettings.ReportOutputDirectory);

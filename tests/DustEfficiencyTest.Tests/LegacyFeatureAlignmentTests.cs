@@ -16,22 +16,42 @@ public sealed class LegacyFeatureAlignmentTests : IDisposable
     }
 
     [Fact]
-    public void DustCleaningCalculator_MatchesLegacyBrushAndNormalModeFormulas()
+    public void DustCleaningCalculator_MatchesStandardCarpetModeFormula()
     {
         var recommended = DustCleaningCalculator.CalculateRecommendedDustWeight(280f);
         var result = DustCleaningCalculator.Calculate(
-            TestMode.CarpetOrFloor,
+            TestMode.Carpet,
             10f,
             400f,
             408.5f,
             280f,
             1f);
 
-        Assert.Equal(22.75f, recommended, precision: 2);
+        Assert.Equal(24.50f, recommended, precision: 2);
         Assert.Equal(10f, result.InitialDustWeight, precision: 2);
         Assert.Equal(1.5f, result.FinalDustWeight, precision: 2);
         Assert.Equal(8.5f, result.EffectiveDustWeight, precision: 2);
         Assert.Equal(85f, result.DustAbilityPercent, precision: 2);
+        Assert.False(result.HasInvalidWeightOrder);
+    }
+
+    [Fact]
+    public void DustCleaningCalculator_MatchesStandardHardFloorFormula()
+    {
+        var recommended = DustCleaningCalculator.CalculateRecommendedDustWeight(TestMode.HardFloor, 280f);
+        var result = DustCleaningCalculator.Calculate(
+            TestMode.HardFloor,
+            9.80f,
+            50.00f,
+            50.98f,
+            280f,
+            1f);
+
+        Assert.Equal(9.80f, recommended, precision: 2);
+        Assert.Equal(9.80f, result.InitialDustWeight, precision: 2);
+        Assert.Equal(0.98f, result.FinalDustWeight, precision: 2);
+        Assert.Equal(8.82f, result.EffectiveDustWeight, precision: 2);
+        Assert.Equal(90.00f, result.DustAbilityPercent, precision: 2);
     }
 
     [Fact]
@@ -52,16 +72,66 @@ public sealed class LegacyFeatureAlignmentTests : IDisposable
     }
 
     [Fact]
-    public void EnergyCalculator_MatchesLegacyUnitAreaFormula()
+    public void EnergyCalculator_MatchesStandardWhPerSquareMeterFormula()
     {
-        var result = new CarpetCleaningEnergyCalculator().Calculate(
-            0.28d,
-            [100d, 200d]);
+        var calculator = new CarpetCleaningEnergyCalculator();
+        var carpetResult = calculator.Calculate(0.28d, [100d, 200d], TestMode.Carpet);
 
-        Assert.Equal(150d, result.AverageEffectivePower, precision: 2);
-        Assert.Equal(714.29d, result.TotalCleaningTimeFor10SquareMeters, precision: 2);
-        Assert.Equal(107142.86d, result.EnergyConsumptionFor10SquareMeters, precision: 2);
-        Assert.Equal(10714.29d, result.EnergyConsumptionFor1SquareMeter, precision: 2);
+        Assert.Equal(150d, carpetResult.AverageEffectivePower, precision: 2);
+        Assert.Equal(714.29d, carpetResult.TotalCleaningTimeFor10SquareMeters, precision: 2);
+        Assert.Equal(29.76d, carpetResult.EnergyConsumptionFor10SquareMeters, precision: 2);
+        Assert.Equal(2.98d, carpetResult.EnergyConsumptionFor1SquareMeter, precision: 2);
+        Assert.Equal(107142.86d, carpetResult.EnergyConsumptionFor10SquareMetersWs, precision: 2);
+        Assert.Equal(10714.29d, carpetResult.EnergyConsumptionFor1SquareMeterWs, precision: 2);
+
+        var hardFloorResult = calculator.Calculate(0.28d, [100d, 200d], TestMode.HardFloor);
+        Assert.Equal(142.86d, hardFloorResult.TotalCleaningTimeFor10SquareMeters, precision: 2);
+        Assert.Equal(5.95d, hardFloorResult.EnergyConsumptionFor10SquareMeters, precision: 2);
+        Assert.Equal(0.60d, hardFloorResult.EnergyConsumptionFor1SquareMeter, precision: 2);
+    }
+
+    [Fact]
+    public void FloorCreviceDensityAndSpeedAndMultiTrial_FollowIndustryStandardRules()
+    {
+        var (validDensity, isValid) = DustCleaningCalculator.EvaluateFloorCreviceDustDensity(31.5f, 1f);
+        Assert.Equal(0.0315d, validDensity, precision: 4);
+        Assert.True(isValid);
+
+        var (_, tooHigh) = DustCleaningCalculator.EvaluateFloorCreviceDustDensity(40f, 1f);
+        Assert.False(tooHigh);
+
+        // 5.1.6 Hard floor: 3 trials within spread threshold -> complete at 3
+        var hardFloorOk = StandardMultiTrialEvaluator.Evaluate(TestMode.HardFloor, [91.0, 92.0, 91.5]);
+        Assert.True(hardFloorOk.IsComplete);
+        Assert.False(hardFloorOk.RequiresAdditionalTrials);
+        Assert.Equal(91.50d, hardFloorOk.AverageAbilityPercent, precision: 2);
+
+        // 5.1.6 Hard floor: spread > 0.3*(100 - mean3) -> requires 2 more trials (5 total)
+        var hardFloorNeedsMore = StandardMultiTrialEvaluator.Evaluate(TestMode.HardFloor, [88.0, 92.0, 94.0]);
+        Assert.False(hardFloorNeedsMore.IsComplete);
+        Assert.True(hardFloorNeedsMore.RequiresAdditionalTrials);
+        Assert.Equal(5, hardFloorNeedsMore.RequiredTrialCount);
+
+        var hardFloorFive = StandardMultiTrialEvaluator.Evaluate(TestMode.HardFloor, [88.0, 92.0, 94.0, 91.0, 90.0]);
+        Assert.True(hardFloorFive.IsComplete);
+        Assert.Equal(91.00d, hardFloorFive.AverageAbilityPercent, precision: 2);
+
+        // 5.2.3 Floor crevice: 2 trials average
+        var creviceEval = StandardMultiTrialEvaluator.Evaluate(TestMode.FloorCrevice, [120.0, 124.0]);
+        Assert.True(creviceEval.IsComplete);
+        Assert.Equal(122.00d, creviceEval.AverageAbilityPercent, precision: 2);
+
+        // 0.50 +- 0.02 m/s travel speed check (100 mm -> 350 mm in 500 ms = 0.50 m/s)
+        var t0 = DateTime.Now;
+        var speedSamples = new List<MeasurementSample>
+        {
+            new(1, t0, 0, 1, 100, 10f, 220f, 5f, 100f, 1, 0, 0f, 20, 500),
+            new(2, t0.AddMilliseconds(500), 500, 1, 350, 10f, 220f, 5f, 200f, 1, 500, 0f, 20, 500)
+        };
+        var speed = CarpetCleaningEnergyCalculator.CalculateMeasuredSpeedMetersPerSecond(speedSamples);
+        Assert.NotNull(speed);
+        Assert.Equal(0.500d, speed!.Value, precision: 3);
+        Assert.True(CarpetCleaningEnergyCalculator.IsWithinStandardSpeedTolerance(speed.Value));
     }
 
     [Theory]
@@ -73,6 +143,51 @@ public sealed class LegacyFeatureAlignmentTests : IDisposable
         var parsed = SerialScaleReader.ParseWeight(raw);
         Assert.NotNull(parsed);
         Assert.Equal(expected, parsed.Value, precision: 2);
+    }
+
+    [Fact]
+    public async Task ExcelExport_WritesHardFloorResultsAndLabels()
+    {
+        var summary = new TestSessionSummary(
+            Id: 2,
+            SessionName: "硬地板验证",
+            StartTime: new DateTime(2026, 12, 10, 10, 0, 0),
+            EndTime: new DateTime(2026, 12, 10, 10, 0, 2),
+            SampleIntervalMs: 100,
+            PlcIp: "192.168.6.6",
+            PlcPort: 502,
+            TriggerAddress: "D3002",
+            DistanceAddress: "D3004",
+            PressureAddress: "D3006",
+            VoltageAddress: "D3008",
+            CurrentAddress: "D3010",
+            PowerAddress: "D3012",
+            SampleCount: 2,
+            CompletedCycleCount: 1,
+            TargetCycleCount: 1,
+            DustWeight: 9.80f,
+            BinEmptyWeight: 50.00f,
+            BinAfterWeight: 50.98f,
+            TestMode: TestMode.HardFloor,
+            BrushWidthMillimeters: 280f,
+            CreviceLengthMeters: 1f);
+        var samples = new List<MeasurementSample>
+        {
+            new(1, summary.StartTime, 0, 1, 50, 120f, 220f, 8f, 100f, StartPosition: 20, EndPosition: 500),
+            new(2, summary.StartTime.AddMilliseconds(100), 100, 1, 100, 121f, 220f, 8f, 200f, StartPosition: 20, EndPosition: 500)
+        };
+        var outputPath = Path.Combine(_tempDir, "hard-floor.xlsx");
+
+        await new DataExportService().ExportToExcelAsync(outputPath, summary, samples);
+
+        using var workbook = new XLWorkbook(outputPath);
+        var worksheet = workbook.Worksheet("60312测试记录");
+        Assert.Equal("硬地板模式", worksheet.Cell("R5").GetString());
+        Assert.Equal("硬地板吸尘能力：", worksheet.Cell("B46").GetString());
+        Assert.Equal("干布净重（g）", worksheet.Cell("F47").GetString());
+        Assert.Equal("擦拭后干布重（g）", worksheet.Cell("J47").GetString());
+        Assert.Equal(8.82d, worksheet.Cell("P47").GetValue<double>(), precision: 2);
+        Assert.Equal(90.00d, worksheet.Cell("T47").GetValue<double>(), precision: 2);
     }
 
     [Fact]
@@ -117,7 +232,7 @@ public sealed class LegacyFeatureAlignmentTests : IDisposable
         Assert.Equal("板条净重（g）", worksheet.Cell("B47").GetString());
         Assert.Equal(25d, worksheet.Cell("P47").GetValue<double>(), precision: 2);
         Assert.Equal(210.45d, worksheet.Cell("T47").GetValue<double>(), precision: 2);
-        Assert.Equal(10714.29d, worksheet.Cell("L45").GetValue<double>(), precision: 2);
+        Assert.Equal(2.98d, worksheet.Cell("L45").GetValue<double>(), precision: 2);
     }
 
     [Fact]
