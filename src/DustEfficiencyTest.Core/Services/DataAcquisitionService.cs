@@ -35,6 +35,24 @@ public sealed class AcquisitionSessionCompletedEventArgs : EventArgs
     public bool TargetReached { get; init; }
 }
 
+public static class PlcReadbackChannelKeys
+{
+    public const string Trigger = "Trigger";
+    public const string CycleCount = "CycleCount";
+    public const string Distance = "Distance";
+    public const string Pressure = "Pressure";
+    public const string Voltage = "Voltage";
+    public const string Current = "Current";
+    public const string Power = "Power";
+    public const string StartPosition = "StartPosition";
+    public const string EndPosition = "EndPosition";
+}
+
+public sealed record PlcChannelReadback(
+    double Value,
+    string RawRegisters,
+    bool IsCoil = false);
+
 public sealed record PlcReadbackResult(
     int TriggerValue,
     int CycleCount,
@@ -42,7 +60,10 @@ public sealed record PlcReadbackResult(
     float Pressure,
     float Voltage,
     float Current,
-    float Power);
+    float Power,
+    int StartPosition,
+    int EndPosition,
+    IReadOnlyDictionary<string, PlcChannelReadback> ChannelReadbacks);
 
 public sealed class DataAcquisitionService : IAsyncDisposable
 {
@@ -126,19 +147,25 @@ public sealed class DataAcquisitionService : IAsyncDisposable
             throw new ArgumentException("采集时间间隔必须在 20ms ~ 60000ms 之间。");
         }
 
-        _ = XinjeAddressConverter.Convert(settings.TriggerAddress, settings.PlcSeries);
-        ValidateHoldingRegisterChannel("采集次数", settings.CycleCountAddress, settings.PlcSeries);
-        if (settings.CycleCountDataType == PlcDataType.Float32)
+        var triggerMap = XinjeAddressConverter.Convert(settings.TriggerAddress, settings.PlcSeries);
+        if (triggerMap.Area != ModbusRegisterArea.Coil)
         {
-            throw new ArgumentException("采集次数的数据类型必须为整数类型。");
+            EnsureIntegerDataType("触发值", settings.TriggerDataType);
+            _ = XinjeAddressConverter.Convert(settings.TriggerAddress, settings.PlcSeries, settings.TriggerDataType);
         }
-        ValidateHoldingRegisterChannel("距离", settings.DistanceAddress, settings.PlcSeries);
-        ValidateHoldingRegisterChannel("压力", settings.PressureAddress, settings.PlcSeries);
-        ValidateHoldingRegisterChannel("电压", settings.VoltageAddress, settings.PlcSeries);
-        ValidateHoldingRegisterChannel("电流", settings.CurrentAddress, settings.PlcSeries);
-        ValidateHoldingRegisterChannel("功率", settings.PowerAddress, settings.PlcSeries);
-        ValidateHoldingRegisterChannel("采集起始位置", settings.StartPositionAddress, settings.PlcSeries);
-        ValidateHoldingRegisterChannel("采集结束位置", settings.EndPositionAddress, settings.PlcSeries);
+
+        EnsureIntegerDataType("采集次数", settings.CycleCountDataType);
+        ValidateHoldingRegisterChannel("采集次数", settings.CycleCountAddress, settings.CycleCountDataType, settings.PlcSeries);
+        EnsureIntegerDataType("距离", settings.DistanceDataType);
+        ValidateHoldingRegisterChannel("距离", settings.DistanceAddress, settings.DistanceDataType, settings.PlcSeries);
+        ValidateHoldingRegisterChannel("压力", settings.PressureAddress, settings.PressureDataType, settings.PlcSeries);
+        ValidateHoldingRegisterChannel("电压", settings.VoltageAddress, settings.VoltageDataType, settings.PlcSeries);
+        ValidateHoldingRegisterChannel("电流", settings.CurrentAddress, settings.CurrentDataType, settings.PlcSeries);
+        ValidateHoldingRegisterChannel("功率", settings.PowerAddress, settings.PowerDataType, settings.PlcSeries);
+        EnsureIntegerDataType("采集起始位置", settings.StartPositionDataType);
+        ValidateHoldingRegisterChannel("采集起始位置", settings.StartPositionAddress, settings.StartPositionDataType, settings.PlcSeries);
+        EnsureIntegerDataType("采集结束位置", settings.EndPositionDataType);
+        ValidateHoldingRegisterChannel("采集结束位置", settings.EndPositionAddress, settings.EndPositionDataType, settings.PlcSeries);
         if (settings.BrushWidthMillimeters <= 20f)
         {
             throw new ArgumentException("地刷宽度必须大于 20 mm。");
@@ -165,14 +192,26 @@ public sealed class DataAcquisitionService : IAsyncDisposable
         }
     }
 
-    private static void ValidateHoldingRegisterChannel(string name, string address, XinjePlcSeries series)
+    private static void ValidateHoldingRegisterChannel(string name, string address, PlcDataType dataType, XinjePlcSeries series)
     {
-        var map = XinjeAddressConverter.Convert(address, series);
+        var map = XinjeAddressConverter.Convert(address, series, dataType);
         if (map.Area != ModbusRegisterArea.HoldingRegister)
         {
             throw new ArgumentException($"{name}地址({address})必须是寄存器地址(如 D500、HD0)。");
         }
     }
+
+    private static void EnsureIntegerDataType(string channelName, PlcDataType dataType)
+    {
+        if (!IsIntegerDataType(dataType))
+        {
+            throw new ArgumentException(
+                $"{channelName}的数据类型必须为整数类型（Int16/UInt16/Int32/UInt32），当前为 {dataType}。");
+        }
+    }
+
+    private static bool IsIntegerDataType(PlcDataType dataType) =>
+        dataType is PlcDataType.Int16 or PlcDataType.UInt16 or PlcDataType.Int32 or PlcDataType.UInt32;
 
     public async Task ConnectAsync(AcquisitionSettings settings, CancellationToken cancellationToken = default)
     {
@@ -298,8 +337,9 @@ public sealed class DataAcquisitionService : IAsyncDisposable
         await using var client = CreateClient(settings);
         await client.ConnectAsync(settings.IpAddress, settings.Port, cancellationToken).ConfigureAwait(false);
 
-        var trigger = await ReadTriggerAsync(client, settings, cancellationToken).ConfigureAwait(false);
-        var reading = await ReadMeasurementReadingAsync(client, settings, cancellationToken).ConfigureAwait(false);
+        var channelReadbacks = new Dictionary<string, PlcChannelReadback>(StringComparer.Ordinal);
+        var trigger = await ReadTriggerAsync(client, settings, cancellationToken, channelReadbacks).ConfigureAwait(false);
+        var reading = await ReadMeasurementReadingAsync(client, settings, cancellationToken, channelReadbacks).ConfigureAwait(false);
         return new PlcReadbackResult(
             trigger,
             Math.Max(1, reading.RawCycleCount),
@@ -307,7 +347,55 @@ public sealed class DataAcquisitionService : IAsyncDisposable
             reading.Pressure,
             reading.Voltage,
             reading.Current,
-            reading.Power);
+            reading.Power,
+            reading.StartPosition,
+            reading.EndPosition,
+            channelReadbacks);
+    }
+
+    public async Task<PlcChannelReadback> TestReadChannelAsync(
+        AcquisitionSettings settings,
+        string channelKey,
+        CancellationToken cancellationToken = default)
+    {
+        (string Address, PlcDataType DataType)? holdingSpec = null;
+        if (channelKey != PlcReadbackChannelKeys.Trigger)
+        {
+            holdingSpec = channelKey switch
+            {
+                PlcReadbackChannelKeys.CycleCount => (settings.CycleCountAddress, settings.CycleCountDataType),
+                PlcReadbackChannelKeys.Distance => (settings.DistanceAddress, settings.DistanceDataType),
+                PlcReadbackChannelKeys.Pressure => (settings.PressureAddress, settings.PressureDataType),
+                PlcReadbackChannelKeys.Voltage => (settings.VoltageAddress, settings.VoltageDataType),
+                PlcReadbackChannelKeys.Current => (settings.CurrentAddress, settings.CurrentDataType),
+                PlcReadbackChannelKeys.Power => (settings.PowerAddress, settings.PowerDataType),
+                PlcReadbackChannelKeys.StartPosition => (settings.StartPositionAddress, settings.StartPositionDataType),
+                PlcReadbackChannelKeys.EndPosition => (settings.EndPositionAddress, settings.EndPositionDataType),
+                _ => throw new ArgumentOutOfRangeException(nameof(channelKey), channelKey, "未知的采集通道键。")
+            };
+        }
+
+        ValidateSettings(settings);
+        await using var client = CreateClient(settings);
+        await client.ConnectAsync(settings.IpAddress, settings.Port, cancellationToken).ConfigureAwait(false);
+
+        if (channelKey == PlcReadbackChannelKeys.Trigger)
+        {
+            var triggerCaptured = new Dictionary<string, PlcChannelReadback>(StringComparer.Ordinal);
+            _ = await ReadTriggerAsync(client, settings, cancellationToken, triggerCaptured).ConfigureAwait(false);
+            return triggerCaptured[PlcReadbackChannelKeys.Trigger];
+        }
+
+        var spec = holdingSpec!.Value;
+        var map = XinjeAddressConverter.Convert(spec.Address, settings.PlcSeries, spec.DataType);
+        var count = XinjeAddressConverter.GetRegisterCount(spec.DataType);
+        var regs = await client.ReadHoldingRegistersAsync(
+            settings.SlaveId,
+            map.ModbusAddress,
+            count,
+            cancellationToken).ConfigureAwait(false);
+        var value = RegisterValueDecoder.DecodeAsDouble(regs, spec.DataType, settings.ByteOrder);
+        return new PlcChannelReadback(value, FormatRegisterWords(regs));
     }
 
     public void ResetSessionTracking()
@@ -562,18 +650,53 @@ public sealed class DataAcquisitionService : IAsyncDisposable
         }
     }
 
-    private static async Task<int> ReadTriggerAsync(IPlcClient client, AcquisitionSettings cfg, CancellationToken ct)
+    private static async Task<int> ReadTriggerAsync(
+        IPlcClient client,
+        AcquisitionSettings cfg,
+        CancellationToken ct,
+        IDictionary<string, PlcChannelReadback>? captured = null)
     {
         var map = XinjeAddressConverter.Convert(cfg.TriggerAddress, cfg.PlcSeries);
         if (map.Area == ModbusRegisterArea.Coil)
         {
             var coils = await client.ReadCoilsAsync(cfg.SlaveId, map.ModbusAddress, 1, ct).ConfigureAwait(false);
-            return coils[0] ? 1 : 0;
+            var coilValue = coils[0] ? 1 : 0;
+            if (captured is not null)
+            {
+                captured[PlcReadbackChannelKeys.Trigger] = new PlcChannelReadback(
+                    coilValue,
+                    coils[0] ? "线圈 ON" : "线圈 OFF",
+                    IsCoil: true);
+            }
+
+            return coilValue;
         }
 
         var count = XinjeAddressConverter.GetRegisterCount(cfg.TriggerDataType);
         var regs = await client.ReadHoldingRegistersAsync(cfg.SlaveId, map.ModbusAddress, count, ct).ConfigureAwait(false);
-        return (int)Math.Round(RegisterValueDecoder.DecodeAsDouble(regs, cfg.TriggerDataType, cfg.ByteOrder));
+        var decoded = RegisterValueDecoder.DecodeAsDouble(regs, cfg.TriggerDataType, cfg.ByteOrder);
+        if (captured is not null)
+        {
+            captured[PlcReadbackChannelKeys.Trigger] = new PlcChannelReadback(decoded, FormatRegisterWords(regs));
+        }
+
+        return (int)Math.Round(decoded);
+    }
+
+    private static string FormatRegisterWords(ReadOnlySpan<ushort> registers)
+    {
+        if (registers.Length == 0)
+        {
+            return string.Empty;
+        }
+
+        var parts = new string[registers.Length];
+        for (var i = 0; i < registers.Length; i++)
+        {
+            parts[i] = $"0x{registers[i]:X4}";
+        }
+
+        return string.Join(' ', parts);
     }
 
     private IPlcClient CreateClient(AcquisitionSettings settings)
@@ -630,18 +753,19 @@ public sealed class DataAcquisitionService : IAsyncDisposable
     private static async Task<MeasurementReading> ReadMeasurementReadingAsync(
         IPlcClient client,
         AcquisitionSettings cfg,
-        CancellationToken ct)
+        CancellationToken ct,
+        IDictionary<string, PlcChannelReadback>? captured = null)
     {
         var channels = new[]
         {
-            (Key: "CycleCount", Map: XinjeAddressConverter.Convert(cfg.CycleCountAddress, cfg.PlcSeries), Type: cfg.CycleCountDataType),
-            (Key: "Distance", Map: XinjeAddressConverter.Convert(cfg.DistanceAddress, cfg.PlcSeries), Type: cfg.DistanceDataType),
-            (Key: "Pressure", Map: XinjeAddressConverter.Convert(cfg.PressureAddress, cfg.PlcSeries), Type: cfg.PressureDataType),
-            (Key: "Voltage", Map: XinjeAddressConverter.Convert(cfg.VoltageAddress, cfg.PlcSeries), Type: cfg.VoltageDataType),
-            (Key: "Current", Map: XinjeAddressConverter.Convert(cfg.CurrentAddress, cfg.PlcSeries), Type: cfg.CurrentDataType),
-            (Key: "Power", Map: XinjeAddressConverter.Convert(cfg.PowerAddress, cfg.PlcSeries), Type: cfg.PowerDataType),
-            (Key: "StartPosition", Map: XinjeAddressConverter.Convert(cfg.StartPositionAddress, cfg.PlcSeries), Type: cfg.StartPositionDataType),
-            (Key: "EndPosition", Map: XinjeAddressConverter.Convert(cfg.EndPositionAddress, cfg.PlcSeries), Type: cfg.EndPositionDataType)
+            (Key: PlcReadbackChannelKeys.CycleCount, Map: XinjeAddressConverter.Convert(cfg.CycleCountAddress, cfg.PlcSeries), Type: cfg.CycleCountDataType),
+            (Key: PlcReadbackChannelKeys.Distance, Map: XinjeAddressConverter.Convert(cfg.DistanceAddress, cfg.PlcSeries), Type: cfg.DistanceDataType),
+            (Key: PlcReadbackChannelKeys.Pressure, Map: XinjeAddressConverter.Convert(cfg.PressureAddress, cfg.PlcSeries), Type: cfg.PressureDataType),
+            (Key: PlcReadbackChannelKeys.Voltage, Map: XinjeAddressConverter.Convert(cfg.VoltageAddress, cfg.PlcSeries), Type: cfg.VoltageDataType),
+            (Key: PlcReadbackChannelKeys.Current, Map: XinjeAddressConverter.Convert(cfg.CurrentAddress, cfg.PlcSeries), Type: cfg.CurrentDataType),
+            (Key: PlcReadbackChannelKeys.Power, Map: XinjeAddressConverter.Convert(cfg.PowerAddress, cfg.PlcSeries), Type: cfg.PowerDataType),
+            (Key: PlcReadbackChannelKeys.StartPosition, Map: XinjeAddressConverter.Convert(cfg.StartPositionAddress, cfg.PlcSeries), Type: cfg.StartPositionDataType),
+            (Key: PlcReadbackChannelKeys.EndPosition, Map: XinjeAddressConverter.Convert(cfg.EndPositionAddress, cfg.PlcSeries), Type: cfg.EndPositionDataType)
         };
 
         // Group nearby holding registers into minimal Modbus FC03 reads (max 100 registers per batch)
@@ -689,7 +813,14 @@ public sealed class DataAcquisitionService : IAsyncDisposable
             {
                 buf[k] = registerCache[(ushort)(item.Start + k)];
             }
-            return RegisterValueDecoder.DecodeAsDouble(buf, item.Type, cfg.ByteOrder);
+
+            var value = RegisterValueDecoder.DecodeAsDouble(buf, item.Type, cfg.ByteOrder);
+            if (captured is not null)
+            {
+                captured[key] = new PlcChannelReadback(value, FormatRegisterWords(buf));
+            }
+
+            return value;
         }
 
         var rawCycleDouble = DecodeChannel("CycleCount");

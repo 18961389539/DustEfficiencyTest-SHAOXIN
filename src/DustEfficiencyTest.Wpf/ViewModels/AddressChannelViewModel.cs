@@ -1,6 +1,8 @@
+using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using DustEfficiencyTest.Core.Modbus;
 using DustEfficiencyTest.Core.Models;
+using DustEfficiencyTest.Core.Services;
 
 namespace DustEfficiencyTest.Wpf.ViewModels;
 
@@ -11,6 +13,20 @@ public sealed partial class AddressChannelViewModel : ObservableObject
     private XinjePlcSeries _plcSeries = XinjePlcSeries.XD_XL;
 
     public string Label { get; }
+    public string Unit { get; }
+    public string RoleText { get; }
+    public string MetaText
+    {
+        get
+        {
+            if (string.IsNullOrEmpty(RoleText))
+            {
+                return Unit;
+            }
+
+            return string.IsNullOrEmpty(Unit) ? RoleText : $"{RoleText} · {Unit}";
+        }
+    }
     public IReadOnlyList<PlcDataType> AvailableDataTypes { get; }
 
     [ObservableProperty]
@@ -28,21 +44,98 @@ public sealed partial class AddressChannelViewModel : ObservableObject
     [ObservableProperty]
     private string _validationError = string.Empty;
 
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsDataTypeSelectable))]
+    private bool _isCoilChannel;
+
+    [ObservableProperty]
+    private bool _hasProbeResult;
+
+    [ObservableProperty]
+    private bool _isProbeError;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ProbeButtonText))]
+    private bool _isProbing;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DetailToggleText))]
+    private bool _isDetailExpanded;
+
+    [ObservableProperty]
+    private string _probeValueText = string.Empty;
+
+    [ObservableProperty]
+    private string _probeRawText = string.Empty;
+
+    public bool IsDataTypeSelectable => !IsCoilChannel;
+
+    public string ProbeButtonText => IsProbing ? "读取中…" : "试读";
+
+    public string DetailToggleText => IsDetailExpanded ? "收起" : "详情";
+
     public AddressChannelViewModel(
         string label,
         string initialAddress,
         PlcDataType initialDataType,
         bool requireHoldingRegister = true,
         IReadOnlyList<PlcDataType>? availableDataTypes = null,
-        bool allowEmpty = false)
+        bool allowEmpty = false,
+        string unit = "",
+        string role = "")
     {
         Label = label;
+        Unit = unit;
+        RoleText = role;
         _requireHoldingRegister = requireHoldingRegister;
         _allowEmpty = allowEmpty;
         AvailableDataTypes = availableDataTypes ?? Enum.GetValues<PlcDataType>();
         _addressText = initialAddress;
         _dataType = initialDataType;
         RefreshConversion();
+    }
+
+    public void SetProbeResult(PlcChannelReadback readback)
+    {
+        ArgumentNullException.ThrowIfNull(readback);
+        IsProbeError = false;
+        ProbeValueText = FormatProbeValue(readback);
+        ProbeRawText = readback.RawRegisters;
+        HasProbeResult = true;
+    }
+
+    public void SetProbeError(string message)
+    {
+        IsProbeError = true;
+        ProbeValueText = $"失败 - {message}";
+        ProbeRawText = string.Empty;
+        HasProbeResult = true;
+    }
+
+    public void ClearProbeResult()
+    {
+        IsProbeError = false;
+        HasProbeResult = false;
+        ProbeValueText = string.Empty;
+        ProbeRawText = string.Empty;
+    }
+
+    private string FormatProbeValue(PlcChannelReadback readback)
+    {
+        if (readback.IsCoil)
+        {
+            return readback.Value != 0 ? "ON（1）" : "OFF（0）";
+        }
+
+        var valueText = DataType switch
+        {
+            PlcDataType.Int16 or PlcDataType.UInt16 or PlcDataType.Int32 or PlcDataType.UInt32 =>
+                Math.Round(readback.Value).ToString("F0", CultureInfo.InvariantCulture),
+            PlcDataType.Float32 => readback.Value.ToString("F2", CultureInfo.InvariantCulture),
+            _ => readback.Value.ToString("G", CultureInfo.InvariantCulture)
+        };
+
+        return string.IsNullOrEmpty(Unit) ? valueText : $"{valueText} {Unit}";
     }
 
     public void SetPlcSeries(XinjePlcSeries series)
@@ -59,6 +152,7 @@ public sealed partial class AddressChannelViewModel : ObservableObject
     {
         if (_allowEmpty && string.IsNullOrWhiteSpace(AddressText))
         {
+            IsCoilChannel = false;
             IsValid = true;
             ValidationError = string.Empty;
             ModbusMappingText = "未单独配置 PLC 地址；读取时使用电子秤串口的当前读数。";
@@ -67,11 +161,14 @@ public sealed partial class AddressChannelViewModel : ObservableObject
 
         if (!XinjeAddressConverter.TryConvert(AddressText, _plcSeries, out var mapping, out var error) || mapping is null)
         {
+            IsCoilChannel = false;
             IsValid = false;
             ValidationError = error ?? "地址无效";
             ModbusMappingText = ValidationError;
             return;
         }
+
+        IsCoilChannel = mapping.Area == ModbusRegisterArea.Coil;
 
         if (_requireHoldingRegister && mapping.Area != ModbusRegisterArea.HoldingRegister)
         {
@@ -81,11 +178,35 @@ public sealed partial class AddressChannelViewModel : ObservableObject
             return;
         }
 
-        var regCount = XinjeAddressConverter.GetRegisterCount(DataType);
+        if (!IsCoilChannel && !AvailableDataTypes.Contains(DataType))
+        {
+            IsValid = false;
+            ValidationError = $"该通道不支持 {DataType} 数据类型，仅支持：{string.Join(" / ", AvailableDataTypes)}。";
+            ModbusMappingText = ValidationError;
+            return;
+        }
+
+        if (!IsCoilChannel)
+        {
+            if (!XinjeAddressConverter.TryConvert(AddressText, _plcSeries, DataType, out mapping, out error) || mapping is null)
+            {
+                IsValid = false;
+                ValidationError = error ?? "地址无效";
+                ModbusMappingText = ValidationError;
+                return;
+            }
+        }
+
+        var regCount = IsCoilChannel ? 1 : XinjeAddressConverter.GetRegisterCount(DataType);
         IsValid = true;
         ValidationError = string.Empty;
-        ModbusMappingText = mapping.Area == ModbusRegisterArea.HoldingRegister && regCount > 1
-            ? $"对应 Modbus：FC{mapping.FunctionCode:D2} · {mapping.HexAddress}～0x{mapping.ModbusAddress + regCount - 1:X4} · 连续 {regCount} 个寄存器"
-            : $"对应 Modbus：{mapping.DisplaySummary}";
+        ModbusMappingText = mapping.Area switch
+        {
+            ModbusRegisterArea.HoldingRegister when regCount > 1 =>
+                $"对应 Modbus：FC{mapping.FunctionCode:D2} · {mapping.HexAddress}～0x{mapping.ModbusAddress + regCount - 1:X4} · 连续 {regCount} 个寄存器",
+            ModbusRegisterArea.Coil =>
+                $"对应 Modbus：{mapping.DisplaySummary} · 线圈按位读取（固定 BOOL，不使用数据类型）",
+            _ => $"对应 Modbus：{mapping.DisplaySummary}"
+        };
     }
 }

@@ -14,6 +14,19 @@ public sealed record ActivityLogEntry(
     UiMessageSeverity Severity,
     string Message);
 
+public enum SettingsErrorSection
+{
+    Communication,
+    PlcAddress,
+    ScaleAndReport
+}
+
+public sealed record SettingsValidationErrorInfo(
+    string Message,
+    SettingsErrorSection Section,
+    string TargetKey,
+    AddressChannelViewModel? Channel = null);
+
 public sealed record EvaluationTrialItem(
     int Index,
     string SourceName,

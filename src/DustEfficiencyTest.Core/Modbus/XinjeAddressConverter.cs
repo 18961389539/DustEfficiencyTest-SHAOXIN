@@ -39,9 +39,36 @@ public static partial class XinjeAddressConverter
         return mapping;
     }
 
+    public static ModbusAddressMapping Convert(string address, XinjePlcSeries series, PlcDataType dataType)
+    {
+        if (!TryConvert(address, series, dataType, out var mapping, out var error) || mapping is null)
+        {
+            throw new ArgumentException(error ?? $"无效的信捷PLC地址: {address}", nameof(address));
+        }
+
+        return mapping;
+    }
+
     public static bool TryConvert(
         string? address,
         XinjePlcSeries series,
+        out ModbusAddressMapping? mapping,
+        out string? error) =>
+        TryConvertCore(address, series, registerCount: 1, dataType: null, out mapping, out error);
+
+    public static bool TryConvert(
+        string? address,
+        XinjePlcSeries series,
+        PlcDataType dataType,
+        out ModbusAddressMapping? mapping,
+        out string? error) =>
+        TryConvertCore(address, series, GetRegisterCount(dataType), dataType, out mapping, out error);
+
+    private static bool TryConvertCore(
+        string? address,
+        XinjePlcSeries series,
+        int registerCount,
+        PlcDataType? dataType,
         out ModbusAddressMapping? mapping,
         out string? error)
     {
@@ -63,6 +90,14 @@ public static partial class XinjeAddressConverter
             if (!ushort.TryParse(hexMatch.Groups["hex"].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var hexAddr))
             {
                 error = $"十六进制Modbus地址超出范围 (0x0000~0xFFFF): {trimmed}";
+                return false;
+            }
+
+            if (hexAddr + registerCount - 1 > ushort.MaxValue)
+            {
+                var maxStart = ushort.MaxValue - registerCount + 1;
+                var typeLabel = dataType is null ? $"{registerCount} 个寄存器" : $"{dataType} 类型（连续 {registerCount} 个寄存器）";
+                error = $"{trimmed} 使用 {typeLabel} 超出 Modbus 保持寄存器范围 (0x0000~0xFFFF)，最大可用起始地址为 0x{maxStart:X4}。";
                 return false;
             }
 
@@ -91,6 +126,14 @@ public static partial class XinjeAddressConverter
             }
 
             var zeroBased = (ushort)(oneBased - 1);
+            if (zeroBased + registerCount - 1 > ushort.MaxValue)
+            {
+                var maxStart = 65536 - registerCount + 1;
+                var typeLabel = dataType is null ? $"{registerCount} 个寄存器" : $"{dataType} 类型（连续 {registerCount} 个寄存器）";
+                error = $"{trimmed} 使用 {typeLabel} 超出 Modbus 保持寄存器范围 (4x00001~4x65536)，最大可用起始地址为 4x{maxStart:D5}。";
+                return false;
+            }
+
             mapping = new ModbusAddressMapping(
                 OriginalAddress: trimmed,
                 ElementPrefix: "4x",
@@ -115,14 +158,16 @@ public static partial class XinjeAddressConverter
         var indexText = match.Groups["index"].Value;
 
         return series == XinjePlcSeries.XD_XL
-            ? TryMapXdXl(trimmed.ToUpperInvariant(), prefix, indexText, out mapping, out error)
-            : TryMapXc(trimmed.ToUpperInvariant(), prefix, indexText, out mapping, out error);
+            ? TryMapXdXl(trimmed.ToUpperInvariant(), prefix, indexText, registerCount, dataType, out mapping, out error)
+            : TryMapXc(trimmed.ToUpperInvariant(), prefix, indexText, registerCount, dataType, out mapping, out error);
     }
 
     private static bool TryMapXdXl(
         string original,
         string prefix,
         string indexText,
+        int registerCount,
+        PlcDataType? dataType,
         out ModbusAddressMapping? mapping,
         out string? error)
     {
@@ -132,15 +177,15 @@ public static partial class XinjeAddressConverter
         switch (prefix)
         {
             case "D":
-                return TryBuildRegister(original, prefix, indexText, 0, 19999, 0x0000, XinjePlcSeries.XD_XL, out mapping, out error);
+                return TryBuildRegister(original, prefix, indexText, 0, 19999, 0x0000, XinjePlcSeries.XD_XL, registerCount, dataType, out mapping, out error);
             case "SD":
-                return TryBuildRegister(original, prefix, indexText, 0, 4095, 0x5000, XinjePlcSeries.XD_XL, out mapping, out error);
+                return TryBuildRegister(original, prefix, indexText, 0, 4095, 0x5000, XinjePlcSeries.XD_XL, registerCount, dataType, out mapping, out error);
             case "TD":
-                return TryBuildRegister(original, prefix, indexText, 0, 4095, 0x6000, XinjePlcSeries.XD_XL, out mapping, out error);
+                return TryBuildRegister(original, prefix, indexText, 0, 4095, 0x6000, XinjePlcSeries.XD_XL, registerCount, dataType, out mapping, out error);
             case "CD":
-                return TryBuildRegister(original, prefix, indexText, 0, 4095, 0x7000, XinjePlcSeries.XD_XL, out mapping, out error);
+                return TryBuildRegister(original, prefix, indexText, 0, 4095, 0x7000, XinjePlcSeries.XD_XL, registerCount, dataType, out mapping, out error);
             case "HD":
-                return TryBuildRegister(original, prefix, indexText, 0, 6143, 0xA080, XinjePlcSeries.XD_XL, out mapping, out error);
+                return TryBuildRegister(original, prefix, indexText, 0, 6143, 0xA080, XinjePlcSeries.XD_XL, registerCount, dataType, out mapping, out error);
             case "M":
                 return TryBuildCoil(original, prefix, indexText, 0, 19999, 0x0000, false, XinjePlcSeries.XD_XL, out mapping, out error);
             case "X":
@@ -167,6 +212,8 @@ public static partial class XinjeAddressConverter
         string original,
         string prefix,
         string indexText,
+        int registerCount,
+        PlcDataType? dataType,
         out ModbusAddressMapping? mapping,
         out string? error)
     {
@@ -176,15 +223,15 @@ public static partial class XinjeAddressConverter
         switch (prefix)
         {
             case "D":
-                return TryBuildRegister(original, prefix, indexText, 0, 7999, 0x0000, XinjePlcSeries.XC, out mapping, out error);
+                return TryBuildRegister(original, prefix, indexText, 0, 7999, 0x0000, XinjePlcSeries.XC, registerCount, dataType, out mapping, out error);
             case "TD":
-                return TryBuildRegister(original, prefix, indexText, 0, 1023, 0x2000, XinjePlcSeries.XC, out mapping, out error);
+                return TryBuildRegister(original, prefix, indexText, 0, 1023, 0x2000, XinjePlcSeries.XC, registerCount, dataType, out mapping, out error);
             case "CD":
-                return TryBuildRegister(original, prefix, indexText, 0, 1023, 0x2800, XinjePlcSeries.XC, out mapping, out error);
+                return TryBuildRegister(original, prefix, indexText, 0, 1023, 0x2800, XinjePlcSeries.XC, registerCount, dataType, out mapping, out error);
             case "SD":
-                return TryBuildRegister(original, prefix, indexText, 0, 2047, 0x3000, XinjePlcSeries.XC, out mapping, out error);
+                return TryBuildRegister(original, prefix, indexText, 0, 2047, 0x3000, XinjePlcSeries.XC, registerCount, dataType, out mapping, out error);
             case "HD":
-                return TryBuildRegister(original, prefix, indexText, 0, 1023, 0xC800, XinjePlcSeries.XC, out mapping, out error);
+                return TryBuildRegister(original, prefix, indexText, 0, 1023, 0xC800, XinjePlcSeries.XC, registerCount, dataType, out mapping, out error);
             case "M":
                 return TryBuildCoil(original, prefix, indexText, 0, 7999, 0x0000, false, XinjePlcSeries.XC, out mapping, out error);
             case "X":
@@ -215,6 +262,8 @@ public static partial class XinjeAddressConverter
         int max,
         int baseOffset,
         XinjePlcSeries series,
+        int registerCount,
+        PlcDataType? dataType,
         out ModbusAddressMapping? mapping,
         out string? error)
     {
@@ -225,6 +274,14 @@ public static partial class XinjeAddressConverter
             index < min || index > max)
         {
             error = $"{prefix}寄存器编号超出范围 ({min}~{max}): {original}";
+            return false;
+        }
+
+        if (index + registerCount - 1 > max)
+        {
+            var maxStart = max - registerCount + 1;
+            var typeLabel = dataType is null ? $"{registerCount} 个寄存器" : $"{dataType} 类型（连续 {registerCount} 个寄存器）";
+            error = $"{original} 使用 {typeLabel} 超出 {prefix} 寄存器范围 ({min}~{max})，最大可用起始地址为 {prefix}{maxStart}。";
             return false;
         }
 

@@ -74,6 +74,61 @@ public sealed class MainViewModelTests : IDisposable
         Assert.Equal("D3012", vm.PowerChannel.AddressText);
         Assert.Equal("D3016", vm.StartPositionChannel.AddressText);
         Assert.Equal("D3018", vm.EndPositionChannel.AddressText);
+        Assert.Equal("触发开关 · 1/0", vm.TriggerChannel.MetaText);
+        Assert.Equal("曲线编号 · 次", vm.CycleCountChannel.MetaText);
+        Assert.Equal("曲线 X 轴 · mm", vm.DistanceChannel.MetaText);
+        Assert.Equal("压力曲线 · N", vm.PressureChannel.MetaText);
+        Assert.Equal("电压曲线 · V", vm.VoltageChannel.MetaText);
+        Assert.Equal("电流曲线 · A", vm.CurrentChannel.MetaText);
+        Assert.Equal("功率曲线 · W", vm.PowerChannel.MetaText);
+        Assert.Equal("位置过滤下界 · mm", vm.StartPositionChannel.MetaText);
+        Assert.Equal("位置过滤上界 · mm", vm.EndPositionChannel.MetaText);
+
+        // 紧凑表格：同一时间只展开一个通道的映射详情
+        vm.ToggleChannelDetailsCommand.Execute(vm.DistanceChannel);
+        Assert.True(vm.DistanceChannel.IsDetailExpanded);
+        Assert.Equal("收起", vm.DistanceChannel.DetailToggleText);
+        vm.ToggleChannelDetailsCommand.Execute(vm.PressureChannel);
+        Assert.False(vm.DistanceChannel.IsDetailExpanded);
+        Assert.Equal("详情", vm.DistanceChannel.DetailToggleText);
+        Assert.True(vm.PressureChannel.IsDetailExpanded);
+        vm.ToggleChannelDetailsCommand.Execute(vm.PressureChannel);
+        Assert.False(vm.PressureChannel.IsDetailExpanded);
+
+        // 恢复默认 PLC 地址与数据类型
+        vm.DistanceChannel.AddressText = "D3020";
+        vm.DistanceChannel.DataType = PlcDataType.UInt16;
+        Assert.True(vm.IsSettingsDirty);
+        vm.RestoreDefaultAddressesCommand.Execute(null);
+        Assert.Equal("D3004", vm.DistanceChannel.AddressText);
+        Assert.Equal(PlcDataType.Int32, vm.DistanceChannel.DataType);
+        Assert.False(vm.IsSettingsDirty);
+        Assert.Null(vm.GetFirstSettingsError());
+
+        // 导出 / 导入完整 JSON 配置
+        var profilePath = Path.Combine(_tempDir, "settings_profile.json");
+        dialog.SavePathToReturn = profilePath;
+        vm.ExportSettingsProfileCommand.Execute(null);
+        Assert.True(File.Exists(profilePath));
+        var exportedJson = File.ReadAllText(profilePath);
+        Assert.Contains("\"PressureAddress\": \"D3006\"", exportedJson);
+        Assert.Contains("Float32", exportedJson);
+
+        vm.IpAddress = "10.0.0.5";
+        vm.DistanceChannel.AddressText = "D3020";
+        Assert.True(vm.IsSettingsDirty);
+        dialog.OpenPathToReturn = profilePath;
+        vm.ImportSettingsProfileCommand.Execute(null);
+        Assert.Equal("192.168.6.6", vm.IpAddress);
+        Assert.Equal("D3004", vm.DistanceChannel.AddressText);
+        Assert.False(vm.IsSettingsDirty);
+        Assert.Contains("导入配置", vm.SettingsFeedbackMessage);
+        Assert.DoesNotContain(PlcDataType.Float32, vm.TriggerChannel.AvailableDataTypes);
+        Assert.DoesNotContain(PlcDataType.Float32, vm.CycleCountChannel.AvailableDataTypes);
+        Assert.DoesNotContain(PlcDataType.Float32, vm.DistanceChannel.AvailableDataTypes);
+        Assert.DoesNotContain(PlcDataType.Float32, vm.StartPositionChannel.AvailableDataTypes);
+        Assert.DoesNotContain(PlcDataType.Float32, vm.EndPositionChannel.AvailableDataTypes);
+        Assert.Contains(PlcDataType.Float32, vm.PressureChannel.AvailableDataTypes);
         Assert.Contains("mm", vm.PressurePlotModel.Axes[0].Title);
         Assert.Contains("N", vm.PressurePlotModel.Axes[1].Title);
         Assert.Contains("V", vm.VoltagePlotModel.Axes[1].Title);
@@ -94,13 +149,20 @@ public sealed class MainViewModelTests : IDisposable
         Assert.False(vm.IsSettingsConfigurationValid);
         Assert.Equal(4, vm.SettingsValidationErrorCount);
         Assert.Contains("4 项配置错误", vm.SettingsValidationSummary);
+        Assert.True(vm.HasSettingsValidationErrors);
         Assert.False(vm.SaveAndApplyConfigCommand.CanExecute(null));
         Assert.False(vm.TestSettingsConnectionCommand.CanExecute(null));
         Assert.False(vm.TestSettingsReadOnceCommand.CanExecute(null));
+        var firstCommunicationError = vm.GetFirstSettingsError();
+        Assert.NotNull(firstCommunicationError);
+        Assert.Equal(SettingsErrorSection.Communication, firstCommunicationError!.Section);
+        Assert.Equal(nameof(MainViewModel.IpAddress), firstCommunicationError.TargetKey);
         vm.RestoreSavedSettings();
         Assert.Equal("192.168.6.6", vm.IpAddress);
         Assert.Equal(502, vm.Port);
         Assert.True(vm.IsSettingsConfigurationValid);
+        Assert.False(vm.HasSettingsValidationErrors);
+        Assert.Null(vm.GetFirstSettingsError());
         Assert.False(vm.IsSettingsDirty);
 
         // Modify address on UI ViewModel and verify converter updates live
@@ -108,9 +170,15 @@ public sealed class MainViewModelTests : IDisposable
         Assert.False(vm.DistanceChannel.IsValid);
         Assert.Equal(1, vm.SettingsValidationErrorCount);
         Assert.False(vm.SaveAndApplyConfigCommand.CanExecute(null));
+        var firstAddressError = vm.GetFirstSettingsError();
+        Assert.NotNull(firstAddressError);
+        Assert.Equal(SettingsErrorSection.PlcAddress, firstAddressError!.Section);
+        Assert.Same(vm.DistanceChannel, firstAddressError.Channel);
+        Assert.Contains("吸尘器距离", firstAddressError.Message);
 
         vm.DistanceChannel.AddressText = "D3020";
         Assert.True(vm.DistanceChannel.IsValid);
+        Assert.Null(vm.GetFirstSettingsError());
         Assert.Contains("0x0BCC", vm.DistanceChannel.ModbusMappingText);
 
         // Restore D3004 and enable simulator mode -> should auto-connect and auto-monitor without manual buttons!
@@ -134,6 +202,37 @@ public sealed class MainViewModelTests : IDisposable
         Assert.True(vm.SettingsProbeSucceeded);
         Assert.Contains("读取成功", vm.SettingsProbeMessage);
         Assert.Equal(AcquisitionState.MonitoringTrigger, vm.AcquisitionState);
+        Assert.True(vm.TriggerChannel.HasProbeResult);
+        Assert.Equal("0", vm.TriggerChannel.ProbeValueText);
+        Assert.StartsWith("0x", vm.TriggerChannel.ProbeRawText);
+        Assert.True(vm.CycleCountChannel.HasProbeResult);
+        Assert.Equal("1 次", vm.CycleCountChannel.ProbeValueText);
+        Assert.True(vm.PressureChannel.HasProbeResult);
+        Assert.Contains("N", vm.PressureChannel.ProbeValueText);
+        Assert.Contains("0x", vm.PressureChannel.ProbeRawText);
+        Assert.True(vm.EndPositionChannel.HasProbeResult);
+        Assert.Equal("440 mm", vm.EndPositionChannel.ProbeValueText);
+
+        // 修改配置后旧的通道试读结果立即失效
+        vm.DistanceChannel.AddressText = "D3020";
+        Assert.False(vm.DistanceChannel.HasProbeResult);
+        Assert.False(vm.PressureChannel.HasProbeResult);
+        vm.DistanceChannel.AddressText = "D3004";
+        Assert.True(vm.IsSettingsConfigurationValid);
+        Assert.Equal(0, vm.SettingsValidationErrorCount);
+
+        // 按通道独立试读：只更新指定通道卡片
+        Assert.True(vm.TestChannelReadCommand.CanExecute(vm.PressureChannel));
+        await vm.TestChannelReadCommand.ExecuteAsync(vm.PressureChannel);
+        Assert.True(vm.PressureChannel.HasProbeResult);
+        Assert.False(vm.PressureChannel.IsProbeError);
+        Assert.Contains("N", vm.PressureChannel.ProbeValueText);
+        Assert.Contains("0x", vm.PressureChannel.ProbeRawText);
+        Assert.False(vm.DistanceChannel.HasProbeResult);
+        Assert.False(vm.EndPositionChannel.HasProbeResult);
+        Assert.False(vm.IsChannelProbeRunning);
+        Assert.False(vm.PressureChannel.IsProbing);
+        Assert.True(vm.SaveAndApplyConfigCommand.CanExecute(null));
 
         Assert.True(vm.IsChartEmpty);
         Assert.Equal("等待 PLC 触发", vm.ChartEmptyStateTitle);
@@ -800,10 +899,12 @@ public sealed class MainViewModelTests : IDisposable
     private sealed class FakeDialogService : IDialogService
     {
         public string? SavePathToReturn { get; set; }
+        public string? OpenPathToReturn { get; set; }
         public string? OpenedFilePath { get; private set; }
         public object? SettingsDataContext { get; private set; }
         public void ShowSettings(object dataContext) => SettingsDataContext = dataContext;
         public string? ShowSaveFileDialog(string title, string filter, string defaultFileName) => SavePathToReturn;
+        public string? ShowOpenFileDialog(string title, string filter) => OpenPathToReturn;
         public void OpenFile(string filePath) => OpenedFilePath = filePath;
         public void ShowInfo(string title, string message) { }
         public void ShowError(string title, string message) => throw new InvalidOperationException($"Unexpected dialog error: {title} - {message}");

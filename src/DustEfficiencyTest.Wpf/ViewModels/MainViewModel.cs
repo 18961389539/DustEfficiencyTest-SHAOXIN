@@ -2,6 +2,8 @@ using System.ComponentModel;
 using System.Collections.ObjectModel;
 using System.IO;
 using System.Net;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using DustEfficiencyTest.Core.Models;
@@ -39,6 +41,21 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         OxyColor.Parse("#A5D6FF"),
         OxyColor.Parse("#FFA657"),
         OxyColor.Parse("#C9D1D9")
+    };
+
+    private static readonly PlcDataType[] IntegerDataTypes =
+    [
+        PlcDataType.Int16,
+        PlcDataType.UInt16,
+        PlcDataType.Int32,
+        PlcDataType.UInt32
+    ];
+
+    private static readonly JsonSerializerOptions SettingsProfileJsonOptions = new()
+    {
+        WriteIndented = true,
+        PropertyNameCaseInsensitive = true,
+        Converters = { new JsonStringEnumConverter() }
     };
 
     private readonly DataAcquisitionService _acquisitionService;
@@ -470,6 +487,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     public bool HasReportOutputValidationError => ReportOutputValidationMessage.Length > 0;
     public bool HasReportTemplateValidationError => ReportTemplateValidationMessage.Length > 0;
     public bool IsSettingsConfigurationValid => SettingsValidationErrorCount == 0;
+    public bool HasSettingsValidationErrors => SettingsValidationErrorCount > 0;
     public string SettingsValidationSummary => IsSettingsConfigurationValid
         ? "配置有效，可以保存"
         : $"{SettingsValidationErrorCount} 项配置错误，请先修正";
@@ -559,6 +577,8 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(SettingsValidationSummary))]
     [NotifyPropertyChangedFor(nameof(IsSettingsConfigurationValid))]
+    [NotifyPropertyChangedFor(nameof(HasSettingsValidationErrors))]
+    [NotifyCanExecuteChangedFor(nameof(ExportSettingsProfileCommand))]
     private int _settingsValidationErrorCount;
 
     [ObservableProperty]
@@ -568,13 +588,30 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(SaveAndApplyConfigCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RestoreDefaultAddressesCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ExportSettingsProfileCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ImportSettingsProfileCommand))]
     [NotifyPropertyChangedFor(nameof(SaveAndApplyButtonText))]
     private bool _isSavingSettings;
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(TestSettingsConnectionCommand))]
     [NotifyCanExecuteChangedFor(nameof(TestSettingsReadOnceCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RestoreDefaultAddressesCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ExportSettingsProfileCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ImportSettingsProfileCommand))]
+    [NotifyCanExecuteChangedFor(nameof(TestChannelReadCommand))]
     private bool _isRunningSettingsProbe;
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(TestChannelReadCommand))]
+    [NotifyCanExecuteChangedFor(nameof(TestSettingsConnectionCommand))]
+    [NotifyCanExecuteChangedFor(nameof(TestSettingsReadOnceCommand))]
+    [NotifyCanExecuteChangedFor(nameof(SaveAndApplyConfigCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RestoreDefaultAddressesCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ExportSettingsProfileCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ImportSettingsProfileCommand))]
+    private bool _isChannelProbeRunning;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(SettingsProbeFailed))]
@@ -650,35 +687,52 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         _dispatcher = dispatcher;
 
         TriggerChannel = new AddressChannelViewModel(
-            "压力允许采集", "D3002", PlcDataType.Int32, requireHoldingRegister: false);
+            "压力允许采集",
+            "D3002",
+            PlcDataType.Int32,
+            requireHoldingRegister: false,
+            availableDataTypes: IntegerDataTypes,
+            role: "触发开关 · 1/0");
         CycleCountChannel = new AddressChannelViewModel(
             "吸尘次数",
             "D3000",
             PlcDataType.UInt32,
             requireHoldingRegister: true,
-            availableDataTypes: new[] { PlcDataType.Int16, PlcDataType.UInt16, PlcDataType.Int32, PlcDataType.UInt32 });
+            availableDataTypes: IntegerDataTypes,
+            unit: "次",
+            role: "曲线编号");
         DistanceChannel = new AddressChannelViewModel(
-            "吸尘器距离", "D3004", PlcDataType.Int32, requireHoldingRegister: true);
+            "吸尘器距离",
+            "D3004",
+            PlcDataType.Int32,
+            requireHoldingRegister: true,
+            availableDataTypes: IntegerDataTypes,
+            unit: "mm",
+            role: "曲线 X 轴");
         PressureChannel = new AddressChannelViewModel(
-            "压力实时值", "D3006", PlcDataType.Float32, requireHoldingRegister: true);
+            "压力实时值", "D3006", PlcDataType.Float32, requireHoldingRegister: true, unit: "N", role: "压力曲线");
         VoltageChannel = new AddressChannelViewModel(
-            "电压", "D3008", PlcDataType.Float32, requireHoldingRegister: true);
+            "电压", "D3008", PlcDataType.Float32, requireHoldingRegister: true, unit: "V", role: "电压曲线");
         CurrentChannel = new AddressChannelViewModel(
-            "电流", "D3010", PlcDataType.Float32, requireHoldingRegister: true);
+            "电流", "D3010", PlcDataType.Float32, requireHoldingRegister: true, unit: "A", role: "电流曲线");
         PowerChannel = new AddressChannelViewModel(
-            "功率", "D3012", PlcDataType.Float32, requireHoldingRegister: true);
+            "功率", "D3012", PlcDataType.Float32, requireHoldingRegister: true, unit: "W", role: "功率曲线");
         StartPositionChannel = new AddressChannelViewModel(
             "采集起始位置",
             "D3016",
             PlcDataType.Int32,
             requireHoldingRegister: true,
-            availableDataTypes: new[] { PlcDataType.Int16, PlcDataType.UInt16, PlcDataType.Int32, PlcDataType.UInt32 });
+            availableDataTypes: IntegerDataTypes,
+            unit: "mm",
+            role: "位置过滤下界");
         EndPositionChannel = new AddressChannelViewModel(
             "采集结束位置",
             "D3018",
             PlcDataType.Int32,
             requireHoldingRegister: true,
-            availableDataTypes: new[] { PlcDataType.Int16, PlcDataType.UInt16, PlcDataType.Int32, PlcDataType.UInt32 });
+            availableDataTypes: IntegerDataTypes,
+            unit: "mm",
+            role: "位置过滤上界");
         PressurePlotModel = CreatePlotModel("距离 - 压力曲线", "距离 (mm)", "压力 (N)");
         VoltagePlotModel = CreatePlotModel("距离 - 电压曲线", "距离 (mm)", "电压 (V)");
         CurrentPlotModel = CreatePlotModel("距离 - 电流曲线", "距离 (mm)", "电流 (A)");
@@ -970,7 +1024,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     }
 
     private bool CanSaveAndApplyConfig() =>
-        !IsSavingSettings && IsSettingsConfigurationValid;
+        !IsSavingSettings && !IsChannelProbeRunning && IsSettingsConfigurationValid;
 
     [RelayCommand(CanExecute = nameof(CanRunSettingsProbe))]
     private Task TestSettingsConnectionAsync() => RunSettingsProbeAsync(readOnce: false);
@@ -978,9 +1032,74 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     [RelayCommand(CanExecute = nameof(CanRunSettingsProbe))]
     private Task TestSettingsReadOnceAsync() => RunSettingsProbeAsync(readOnce: true);
 
+    [RelayCommand(CanExecute = nameof(CanTestChannelRead))]
+    private async Task TestChannelReadAsync(AddressChannelViewModel? channel)
+    {
+        if (channel is null || !channel.IsValid)
+        {
+            return;
+        }
+
+        var channelKey = ResolveChannelKey(channel);
+        if (channelKey is null)
+        {
+            return;
+        }
+
+        if (!TryBuildSettings(out var settings, out var error))
+        {
+            channel.SetProbeError(error ?? "当前设置无效");
+            return;
+        }
+
+        IsChannelProbeRunning = true;
+        channel.IsProbing = true;
+        try
+        {
+            var readback = await _acquisitionService
+                .TestReadChannelAsync(settings, channelKey)
+                .ConfigureAwait(false);
+            _dispatcher.Invoke(() => channel.SetProbeResult(readback));
+        }
+        catch (Exception ex)
+        {
+            _dispatcher.Invoke(() => channel.SetProbeError(ex.Message));
+        }
+        finally
+        {
+            _dispatcher.Invoke(() =>
+            {
+                channel.IsProbing = false;
+                IsChannelProbeRunning = false;
+            });
+        }
+    }
+
+    private bool CanTestChannelRead(AddressChannelViewModel? channel) =>
+        !IsRunningSettingsProbe &&
+        !IsChannelProbeRunning &&
+        !IsSavingSettings &&
+        IsSettingsConfigurationValid &&
+        channel is { IsValid: true };
+
+    private string? ResolveChannelKey(AddressChannelViewModel channel)
+    {
+        if (ReferenceEquals(channel, TriggerChannel)) return PlcReadbackChannelKeys.Trigger;
+        if (ReferenceEquals(channel, CycleCountChannel)) return PlcReadbackChannelKeys.CycleCount;
+        if (ReferenceEquals(channel, DistanceChannel)) return PlcReadbackChannelKeys.Distance;
+        if (ReferenceEquals(channel, PressureChannel)) return PlcReadbackChannelKeys.Pressure;
+        if (ReferenceEquals(channel, VoltageChannel)) return PlcReadbackChannelKeys.Voltage;
+        if (ReferenceEquals(channel, CurrentChannel)) return PlcReadbackChannelKeys.Current;
+        if (ReferenceEquals(channel, PowerChannel)) return PlcReadbackChannelKeys.Power;
+        if (ReferenceEquals(channel, StartPositionChannel)) return PlcReadbackChannelKeys.StartPosition;
+        if (ReferenceEquals(channel, EndPositionChannel)) return PlcReadbackChannelKeys.EndPosition;
+        return null;
+    }
+
     private async Task RunSettingsProbeAsync(bool readOnce)
     {
         RefreshSettingsEditorState();
+        ClearAllChannelProbeResults();
         if (!TryBuildSettings(out var settings, out var error))
         {
             SettingsProbeHasResult = true;
@@ -1008,6 +1127,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
                         $"读取成功：允许采集={result.TriggerValue}，吸尘次数={result.CycleCount}，距离={result.Distance} mm，" +
                         $"压力={result.Pressure:F2} N，电压={result.Voltage:F2} V，电流={result.Current:F2} A，" +
                         $"功率={result.Power:F2} W。此次仅测试 PLC 数据，不读取电子秤。";
+                    ApplyProbeReadbacks(result);
                 });
             }
             else
@@ -1039,7 +1159,137 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     }
 
     private bool CanRunSettingsProbe() =>
-        !IsRunningSettingsProbe && IsSettingsConfigurationValid;
+        !IsRunningSettingsProbe && !IsChannelProbeRunning && IsSettingsConfigurationValid;
+
+    private void ClearAllChannelProbeResults()
+    {
+        foreach (var channel in GetSettingsAddressChannels())
+        {
+            channel.ClearProbeResult();
+        }
+    }
+
+    private void ApplyProbeReadbacks(PlcReadbackResult result)
+    {
+        Apply(TriggerChannel, PlcReadbackChannelKeys.Trigger);
+        Apply(CycleCountChannel, PlcReadbackChannelKeys.CycleCount);
+        Apply(DistanceChannel, PlcReadbackChannelKeys.Distance);
+        Apply(PressureChannel, PlcReadbackChannelKeys.Pressure);
+        Apply(VoltageChannel, PlcReadbackChannelKeys.Voltage);
+        Apply(CurrentChannel, PlcReadbackChannelKeys.Current);
+        Apply(PowerChannel, PlcReadbackChannelKeys.Power);
+        Apply(StartPositionChannel, PlcReadbackChannelKeys.StartPosition);
+        Apply(EndPositionChannel, PlcReadbackChannelKeys.EndPosition);
+
+        void Apply(AddressChannelViewModel channel, string key)
+        {
+            if (result.ChannelReadbacks.TryGetValue(key, out var readback))
+            {
+                channel.SetProbeResult(readback);
+            }
+            else
+            {
+                channel.ClearProbeResult();
+            }
+        }
+    }
+
+    [RelayCommand]
+    private void ToggleChannelDetails(AddressChannelViewModel? channel)
+    {
+        if (channel is null)
+        {
+            return;
+        }
+
+        var shouldExpand = !channel.IsDetailExpanded;
+        foreach (var candidate in GetSettingsAddressChannels())
+        {
+            candidate.IsDetailExpanded = false;
+        }
+
+        channel.IsDetailExpanded = shouldExpand;
+    }
+
+    private bool CanEditAddressProfile() =>
+        !IsSavingSettings && !IsRunningSettingsProbe && !IsChannelProbeRunning;
+
+    private bool CanExportSettingsProfile() =>
+        CanEditAddressProfile() && IsSettingsConfigurationValid;
+
+    [RelayCommand(CanExecute = nameof(CanEditAddressProfile))]
+    private void RestoreDefaultAddresses()
+    {
+        var defaults = new AcquisitionSettings { PlcSeries = SelectedPlcSeries };
+        ApplyAddressChannelsToViewModel(defaults);
+        ClearAllChannelProbeResults();
+        SettingsProbeHasResult = false;
+        SettingsProbeSucceeded = false;
+        SettingsProbeMessage = "PLC 地址已恢复默认值；请测试后再保存并应用。";
+        RefreshSettingsEditorState(preserveFeedback: true);
+        SettingsFeedbackMessage = IsSettingsDirty
+            ? "已恢复默认 PLC 地址与数据类型（尚未保存），请检查并点击“保存并应用”。"
+            : "PLC 地址与数据类型已与默认配置一致。";
+    }
+
+    [RelayCommand(CanExecute = nameof(CanExportSettingsProfile))]
+    private void ExportSettingsProfile()
+    {
+        var filePath = _dialogService.ShowSaveFileDialog(
+            "导出设置配置",
+            "JSON 配置文件 (*.json)|*.json|所有文件 (*.*)|*.*",
+            "DustEfficiencyTest_settings.json");
+        if (string.IsNullOrWhiteSpace(filePath))
+        {
+            return;
+        }
+
+        try
+        {
+            var settings = BuildSettingsSnapshot();
+            var json = JsonSerializer.Serialize(settings, SettingsProfileJsonOptions);
+            File.WriteAllText(filePath, json);
+            SettingsFeedbackMessage = $"配置已导出：{filePath}";
+        }
+        catch (Exception ex)
+        {
+            SettingsFeedbackMessage = $"导出配置失败：{ex.Message}";
+            _dialogService.ShowError("导出配置失败", ex.Message);
+        }
+    }
+
+    [RelayCommand(CanExecute = nameof(CanEditAddressProfile))]
+    private void ImportSettingsProfile()
+    {
+        var filePath = _dialogService.ShowOpenFileDialog(
+            "导入设置配置",
+            "JSON 配置文件 (*.json)|*.json|所有文件 (*.*)|*.*");
+        if (string.IsNullOrWhiteSpace(filePath))
+        {
+            return;
+        }
+
+        try
+        {
+            var json = File.ReadAllText(filePath);
+            var imported = JsonSerializer.Deserialize<AcquisitionSettings>(json, SettingsProfileJsonOptions)
+                ?? throw new InvalidDataException("配置文件为空或格式无法识别。");
+            DataAcquisitionService.ValidateSettings(imported);
+            ApplySettingsToViewModel(imported);
+            ClearAllChannelProbeResults();
+            SettingsProbeHasResult = false;
+            SettingsProbeSucceeded = false;
+            SettingsProbeMessage = "已导入配置；请使用当前参数测试后再保存并应用。";
+            SettingsFeedbackMessage = IsSettingsDirty
+                ? $"已从 {Path.GetFileName(filePath)} 导入配置（尚未保存），请检查并测试后保存。"
+                : $"已从 {Path.GetFileName(filePath)} 导入配置，内容与已保存配置一致。";
+        }
+        catch (Exception ex)
+        {
+            SettingsFeedbackMessage = $"导入配置失败：{ex.Message}";
+            _dialogService.ShowError("导入配置失败", ex.Message);
+        }
+    }
 
     private async Task ReconnectScaleReaderAsync(
         AcquisitionSettings settings,
@@ -1189,6 +1439,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
             SettingsSaveSucceeded = false;
             RefreshSettingsEditorState();
+            ClearAllChannelProbeResults();
             SettingsProbeHasResult = false;
             SettingsProbeSucceeded = false;
             SettingsProbeMessage = "将使用已保存参数进行临时连接测试，不会保存新设置或影响当前通讯。";
@@ -2702,7 +2953,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     private void RefreshSettingsEditorState(bool preserveFeedback = false)
     {
         var draft = BuildSettingsSnapshot();
-        var validationErrors = GetSettingsValidationErrors();
+        var validationErrors = GetSettingsValidationErrorInfos();
 
         SettingsValidationErrorCount = validationErrors.Count;
         IsSettingsDirty = _savedSettings is not null && !AreSettingsEquivalent(draft, _savedSettings);
@@ -2718,6 +2969,11 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
                 SettingsProbeHasResult = false;
                 SettingsProbeSucceeded = false;
             }
+        }
+
+        if (!IsRunningSettingsProbe && !SettingsProbeHasResult)
+        {
+            ClearAllChannelProbeResults();
         }
 
         OnPropertyChanged(nameof(IpAddressValidationMessage));
@@ -2755,55 +3011,102 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         SaveAndApplyConfigCommand.NotifyCanExecuteChanged();
         TestSettingsConnectionCommand.NotifyCanExecuteChanged();
         TestSettingsReadOnceCommand.NotifyCanExecuteChanged();
+        TestChannelReadCommand.NotifyCanExecuteChanged();
+        RestoreDefaultAddressesCommand.NotifyCanExecuteChanged();
+        ExportSettingsProfileCommand.NotifyCanExecuteChanged();
+        ImportSettingsProfileCommand.NotifyCanExecuteChanged();
     }
 
-    private List<string> GetSettingsValidationErrors()
+    public SettingsValidationErrorInfo? GetFirstSettingsError() =>
+        GetSettingsValidationErrorInfos().FirstOrDefault();
+
+    private List<SettingsValidationErrorInfo> GetSettingsValidationErrorInfos()
     {
-        var errors = new List<string>();
+        var errors = new List<SettingsValidationErrorInfo>();
         if (HasIpAddressValidationError)
         {
-            errors.Add(IpAddressValidationMessage);
+            errors.Add(new SettingsValidationErrorInfo(
+                IpAddressValidationMessage,
+                SettingsErrorSection.Communication,
+                nameof(IpAddress)));
         }
         if (HasPortValidationError)
         {
-            errors.Add(PortValidationMessage);
+            errors.Add(new SettingsValidationErrorInfo(
+                PortValidationMessage,
+                SettingsErrorSection.Communication,
+                nameof(Port)));
         }
         if (HasSlaveIdValidationError)
         {
-            errors.Add(SlaveIdValidationMessage);
+            errors.Add(new SettingsValidationErrorInfo(
+                SlaveIdValidationMessage,
+                SettingsErrorSection.Communication,
+                nameof(SlaveId)));
         }
         if (HasSampleIntervalValidationError)
         {
-            errors.Add(SampleIntervalValidationMessage);
+            errors.Add(new SettingsValidationErrorInfo(
+                SampleIntervalValidationMessage,
+                SettingsErrorSection.Communication,
+                nameof(SampleIntervalMs)));
         }
-        if (HasBrushWidthValidationError)
+
+        foreach (var channel in GetSettingsAddressChannels())
         {
-            errors.Add(BrushWidthValidationMessage);
+            if (!channel.IsValid)
+            {
+                errors.Add(new SettingsValidationErrorInfo(
+                    $"{channel.Label}: {channel.ValidationError}",
+                    SettingsErrorSection.PlcAddress,
+                    channel.Label,
+                    channel));
+            }
         }
-        if (HasCreviceLengthValidationError)
-        {
-            errors.Add(CreviceLengthValidationMessage);
-        }
+
         if (HasScaleBaudRateValidationError)
         {
-            errors.Add(ScaleBaudRateValidationMessage);
+            errors.Add(new SettingsValidationErrorInfo(
+                ScaleBaudRateValidationMessage,
+                SettingsErrorSection.ScaleAndReport,
+                nameof(ScaleBaudRate)));
         }
         if (HasScaleCaptureValidationError)
         {
-            errors.Add(ScaleCaptureValidationMessage);
+            errors.Add(new SettingsValidationErrorInfo(
+                ScaleCaptureValidationMessage,
+                SettingsErrorSection.ScaleAndReport,
+                nameof(ScaleCaptureMilliseconds)));
+        }
+        if (HasBrushWidthValidationError)
+        {
+            errors.Add(new SettingsValidationErrorInfo(
+                BrushWidthValidationMessage,
+                SettingsErrorSection.ScaleAndReport,
+                nameof(BrushWidthMillimeters)));
+        }
+        if (HasCreviceLengthValidationError)
+        {
+            errors.Add(new SettingsValidationErrorInfo(
+                CreviceLengthValidationMessage,
+                SettingsErrorSection.ScaleAndReport,
+                nameof(CreviceLengthMeters)));
         }
         if (HasReportOutputValidationError)
         {
-            errors.Add(ReportOutputValidationMessage);
+            errors.Add(new SettingsValidationErrorInfo(
+                ReportOutputValidationMessage,
+                SettingsErrorSection.ScaleAndReport,
+                nameof(ReportOutputDirectory)));
         }
         if (HasReportTemplateValidationError)
         {
-            errors.Add(ReportTemplateValidationMessage);
+            errors.Add(new SettingsValidationErrorInfo(
+                ReportTemplateValidationMessage,
+                SettingsErrorSection.ScaleAndReport,
+                nameof(ReportTemplateFileName)));
         }
 
-        errors.AddRange(GetSettingsAddressChannels()
-            .Where(channel => !channel.IsValid)
-            .Select(channel => $"{channel.Label}: {channel.ValidationError}"));
         return errors;
     }
 
@@ -2958,6 +3261,12 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             _suppressSimulatorAutoSwitch = false;
         }
 
+        ApplyAddressChannelsToViewModel(s);
+        RefreshSettingsEditorState();
+    }
+
+    private void ApplyAddressChannelsToViewModel(AcquisitionSettings s)
+    {
         TriggerChannel.SetPlcSeries(s.PlcSeries);
         TriggerChannel.AddressText = s.TriggerAddress;
         TriggerChannel.DataType = s.TriggerDataType;
@@ -2993,8 +3302,6 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         EndPositionChannel.SetPlcSeries(s.PlcSeries);
         EndPositionChannel.AddressText = s.EndPositionAddress;
         EndPositionChannel.DataType = s.EndPositionDataType;
-
-        RefreshSettingsEditorState();
     }
 
     private void SetStatusMessage(string message, UiMessageSeverity severity)
