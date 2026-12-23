@@ -14,10 +14,82 @@ public partial class MainWindow : MetroWindow
 {
     private ListBox? _activityLogListBox;
     private INotifyCollectionChanged? _visibleActivityLogs;
+    private bool _isFullScreen;
+    private WindowState _windowStateBeforeFullScreen = WindowState.Maximized;
+    private WindowStyle _windowStyleBeforeFullScreen = WindowStyle.SingleBorderWindow;
+    private ResizeMode _resizeModeBeforeFullScreen = ResizeMode.CanResize;
+    private bool _showTitleBarBeforeFullScreen = true;
+    private bool _ignoreTaskbarBeforeFullScreen;
 
     public MainWindow()
     {
         InitializeComponent();
+        EnterFullScreen();
+    }
+
+    public bool IsFullScreen => _isFullScreen;
+
+    public void ToggleFullScreen()
+    {
+        if (_isFullScreen)
+        {
+            ExitFullScreen();
+        }
+        else
+        {
+            EnterFullScreen();
+        }
+    }
+
+    private void OnPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.F11)
+        {
+            return;
+        }
+
+        ToggleFullScreen();
+        e.Handled = true;
+    }
+
+    private void EnterFullScreen()
+    {
+        if (_isFullScreen)
+        {
+            return;
+        }
+
+        _windowStateBeforeFullScreen = WindowState == WindowState.Minimized
+            ? WindowState.Normal
+            : WindowState;
+        _windowStyleBeforeFullScreen = WindowStyle;
+        _resizeModeBeforeFullScreen = ResizeMode;
+        _showTitleBarBeforeFullScreen = ShowTitleBar;
+        _ignoreTaskbarBeforeFullScreen = IgnoreTaskbarOnMaximize;
+
+        WindowState = WindowState.Normal;
+        WindowStyle = WindowStyle.None;
+        ResizeMode = ResizeMode.NoResize;
+        ShowTitleBar = false;
+        IgnoreTaskbarOnMaximize = true;
+        WindowState = WindowState.Maximized;
+        _isFullScreen = true;
+    }
+
+    private void ExitFullScreen()
+    {
+        if (!_isFullScreen)
+        {
+            return;
+        }
+
+        _isFullScreen = false;
+        WindowState = WindowState.Normal;
+        IgnoreTaskbarOnMaximize = _ignoreTaskbarBeforeFullScreen;
+        WindowStyle = _windowStyleBeforeFullScreen;
+        ResizeMode = _resizeModeBeforeFullScreen;
+        ShowTitleBar = _showTitleBarBeforeFullScreen;
+        WindowState = _windowStateBeforeFullScreen;
     }
 
     private void OnPlotMouseMove(object sender, MouseEventArgs e)

@@ -9,6 +9,7 @@
         mc:Ignorable="d"
         d:DataContext="{d:DesignInstance Type=vm:MainViewModel}"
         Title="除尘能效实时测试系统 (信捷PLC Modbus TCP)"
+        PreviewKeyDown="OnPreviewKeyDown"
         Icon="Assets/AppIcon.ico"
         GlowBrush="#1F6FEB"
         NonActiveGlowBrush="#30363D"
