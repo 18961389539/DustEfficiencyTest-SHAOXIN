@@ -250,6 +250,81 @@ public sealed class LegacyFeatureAlignmentTests : IDisposable
         Assert.Equal("Report_20261209_100203_001.xlsx", Path.GetFileName(third));
     }
 
+    [Fact]
+    public void SerialScaleReader_ResolvePortName_OnlyAutoSelectsWhenPortIsEmpty()
+    {
+        Assert.Equal("COM1", SerialScaleReader.ResolvePortName("", ["COM3", "COM1", "COM2"]));
+        Assert.Equal("COM2", SerialScaleReader.ResolvePortName(" com2 ", ["COM3", "COM2"]));
+
+        var configuredMissing = Assert.Throws<InvalidOperationException>(
+            () => SerialScaleReader.ResolvePortName("COM9", ["COM1", "COM3"]));
+        Assert.Contains("COM9", configuredMissing.Message);
+        Assert.Contains("COM1", configuredMissing.Message);
+        Assert.Contains("COM3", configuredMissing.Message);
+
+        var noPortsConfigured = Assert.Throws<InvalidOperationException>(
+            () => SerialScaleReader.ResolvePortName("COM9", []));
+        Assert.Contains("COM9", noPortsConfigured.Message);
+
+        var noPortsEmpty = Assert.Throws<InvalidOperationException>(
+            () => SerialScaleReader.ResolvePortName(null, []));
+        Assert.Contains("未检测到可用串口", noPortsEmpty.Message);
+    }
+
+    [Fact]
+    public void ValidateSettings_EnforcesSharedRangeLimits()
+    {
+        DataAcquisitionService.ValidateSettings(new AcquisitionSettings());
+
+        var invalidCases = new (string Name, Action<AcquisitionSettings> Mutate)[]
+        {
+            ("port too small", s => s.Port = 0),
+            ("port too large", s => s.Port = 65536),
+            ("slave id too small", s => s.SlaveId = 0),
+            ("slave id too large", s => s.SlaveId = 248),
+            ("interval too small", s => s.SampleIntervalMs = 19),
+            ("interval too large", s => s.SampleIntervalMs = 60001),
+            ("brush width at 20", s => s.BrushWidthMillimeters = 20f),
+            ("brush width too large", s => s.BrushWidthMillimeters = 2001f),
+            ("crevice length zero", s => s.CreviceLengthMeters = 0f),
+            ("crevice length too large", s => s.CreviceLengthMeters = 1001f),
+            ("baud rate too small", s => s.ScaleBaudRate = 1199),
+            ("baud rate too large", s => s.ScaleBaudRate = 115201),
+            ("scale capture too small", s => s.ScaleCaptureMilliseconds = 99),
+            ("scale capture too large", s => s.ScaleCaptureMilliseconds = 10001)
+        };
+
+        foreach (var (name, mutate) in invalidCases)
+        {
+            var settings = new AcquisitionSettings();
+            mutate(settings);
+            var exception = Assert.Throws<ArgumentException>(
+                () => DataAcquisitionService.ValidateSettings(settings));
+            Assert.False(string.IsNullOrWhiteSpace(exception.Message), name);
+        }
+
+        var boundary = new AcquisitionSettings
+        {
+            Port = (int)AcquisitionLimits.PortMax,
+            SlaveId = (byte)AcquisitionLimits.SlaveIdMax,
+            SampleIntervalMs = (int)AcquisitionLimits.SampleIntervalMsMax,
+            BrushWidthMillimeters = 2000f,
+            CreviceLengthMeters = 1000f,
+            ScaleBaudRate = 115200,
+            ScaleCaptureMilliseconds = 10000
+        };
+        DataAcquisitionService.ValidateSettings(boundary);
+
+        var minimumBoundary = new AcquisitionSettings
+        {
+            BrushWidthMillimeters = 20.5f,
+            CreviceLengthMeters = 0.01f,
+            ScaleBaudRate = 1200,
+            ScaleCaptureMilliseconds = 100
+        };
+        DataAcquisitionService.ValidateSettings(minimumBoundary);
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_tempDir))

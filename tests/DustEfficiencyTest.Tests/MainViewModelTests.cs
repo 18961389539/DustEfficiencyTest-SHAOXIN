@@ -591,6 +591,7 @@ public sealed class MainViewModelTests : IDisposable
         public bool IsConnected { get; private set; }
         public string? ActivePortName => IsConnected ? "COM9" : null;
         public float? LatestWeight { get; private set; }
+        public Exception? ConnectError { get; set; }
         public event EventHandler<ScaleWeightReceivedEventArgs>? WeightReceived;
         public event EventHandler<string>? ErrorOccurred
         {
@@ -613,6 +614,11 @@ public sealed class MainViewModelTests : IDisposable
             int baudRate,
             CancellationToken cancellationToken = default)
         {
+            if (ConnectError is not null)
+            {
+                throw ConnectError;
+            }
+
             IsConnected = true;
             return Task.CompletedTask;
         }
@@ -857,6 +863,361 @@ public sealed class MainViewModelTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task ViewModel_ScaleConnectionProbe_ReportsSuccessAndInvalidatesAfterEdit()
+    {
+        var factory = new TestDbContextFactory(_dbPath);
+        var repo = new TestDataRepository(factory);
+        var acq = new DataAcquisitionService(useSim => useSim ? new SimulatedPlcClient() : new NModbusTcpClient());
+        var dialog = new FakeDialogService();
+        var probeReader = new FakeScaleReader();
+        probeReader.EnqueueWeight(12.34f);
+
+        await using var vm = new MainViewModel(
+            acq,
+            repo,
+            new DataExportService(),
+            dialog,
+            new InlineDispatcherService(),
+            scaleReaderFactory: () => probeReader);
+        await vm.InitializeAsync();
+
+        vm.RefreshAvailableScalePortsCommand.Execute(null);
+        Assert.Equal(SerialScaleReader.GetAvailablePortNames(), vm.AvailableScalePorts.ToArray());
+        Assert.False(string.IsNullOrWhiteSpace(vm.AvailableScalePortsSummary));
+
+        Assert.True(vm.TestScaleConnectionCommand.CanExecute(null));
+        await vm.TestScaleConnectionCommand.ExecuteAsync(null);
+        Assert.True(vm.ScaleProbeHasResult);
+        Assert.True(vm.ScaleProbeSucceeded);
+        Assert.False(vm.ScaleProbeFailed);
+        Assert.False(vm.IsRunningScaleProbe);
+        Assert.Contains("读取成功", vm.ScaleProbeMessage);
+        Assert.Contains("12.34", vm.ScaleProbeMessage);
+
+        // 修改串口参数后，旧的电子秤测试结果应立即失效
+        vm.ScaleBaudRate = 4800;
+        Assert.True(vm.IsSettingsDirty);
+        Assert.False(vm.ScaleProbeHasResult);
+        Assert.False(vm.ScaleProbeSucceeded);
+    }
+
+    [Fact]
+    public async Task ViewModel_ScaleConnectionProbe_MissingPortShowsFailureMessage()
+    {
+        var factory = new TestDbContextFactory(_dbPath);
+        var repo = new TestDataRepository(factory);
+        var acq = new DataAcquisitionService(useSim => useSim ? new SimulatedPlcClient() : new NModbusTcpClient());
+        var dialog = new FakeDialogService();
+
+        await using var vm = new MainViewModel(
+            acq,
+            repo,
+            new DataExportService(),
+            dialog,
+            new InlineDispatcherService(),
+            scaleReaderFactory: () => new FakeScaleReader
+            {
+                ConnectError = new InvalidOperationException(
+                    "配置的串口 COM9 不存在或不可用。当前可用串口：COM1。")
+            });
+        await vm.InitializeAsync();
+
+        await vm.TestScaleConnectionCommand.ExecuteAsync(null);
+        Assert.True(vm.ScaleProbeHasResult);
+        Assert.True(vm.ScaleProbeFailed);
+        Assert.False(vm.ScaleProbeSucceeded);
+        Assert.Contains("失败", vm.ScaleProbeMessage);
+        Assert.Contains("COM9", vm.ScaleProbeMessage);
+    }
+
+    [Fact]
+    public async Task ViewModel_ScaleConnectionProbe_ReusesConnectedMainReader()
+    {
+        var factory = new TestDbContextFactory(_dbPath);
+        var repo = new TestDataRepository(factory);
+        var acq = new DataAcquisitionService(useSim => useSim ? new SimulatedPlcClient() : new NModbusTcpClient());
+        var dialog = new FakeDialogService();
+        var scale = new FakeScaleReader();
+        scale.EnqueueWeight(20.5f);
+
+        await using var vm = new MainViewModel(acq, repo, new DataExportService(), dialog, new InlineDispatcherService(), scale);
+        await vm.InitializeAsync();
+
+        await vm.TestScaleConnectionCommand.ExecuteAsync(null);
+        Assert.True(vm.ScaleProbeSucceeded);
+        Assert.Contains("20.50", vm.ScaleProbeMessage);
+        Assert.Contains("复用主界面", vm.ScaleProbeMessage);
+        Assert.True(scale.IsConnected);
+    }
+
+    [Fact]
+    public async Task ViewModel_SettingsConfirmations_CancelKeepsCurrentValues()
+    {
+        var factory = new TestDbContextFactory(_dbPath);
+        var repo = new TestDataRepository(factory);
+        var acq = new DataAcquisitionService(useSim => useSim ? new SimulatedPlcClient() : new NModbusTcpClient());
+        var dialog = new FakeDialogService();
+        await using var vm = new MainViewModel(acq, repo, new DataExportService(), dialog, new InlineDispatcherService());
+        await vm.InitializeAsync();
+
+        vm.DistanceChannel.AddressText = "D3020";
+        dialog.ConfirmResult = false;
+        vm.RestoreDefaultAddressesCommand.Execute(null);
+        Assert.Equal("D3020", vm.DistanceChannel.AddressText);
+        Assert.Contains("恢复默认地址", dialog.ConfirmTitles);
+
+        var profilePath = Path.Combine(_tempDir, "cancel_profile.json");
+        dialog.SavePathToReturn = profilePath;
+        vm.ExportSettingsProfileCommand.Execute(null);
+        Assert.True(File.Exists(profilePath));
+        dialog.OpenPathToReturn = profilePath;
+        vm.ImportSettingsProfileCommand.Execute(null);
+        Assert.Contains("导入设置配置", dialog.ConfirmTitles);
+        Assert.Equal("D3020", vm.DistanceChannel.AddressText);
+        Assert.Contains("取消导入", vm.SettingsFeedbackMessage);
+
+        vm.IpAddress = "10.0.0.5";
+        vm.AcquisitionState = AcquisitionState.Acquiring;
+        await vm.SaveAndApplyConfigCommand.ExecuteAsync(null);
+        Assert.Contains("中断当前采集", dialog.ConfirmTitles);
+        Assert.Equal("10.0.0.5", vm.IpAddress);
+        Assert.True(vm.IsSettingsDirty);
+        Assert.Contains("取消保存", vm.SettingsFeedbackMessage);
+    }
+
+    [Fact]
+    public async Task ViewModel_SettingsErrorCounts_TrackEachTabAndErrorList()
+    {
+        var factory = new TestDbContextFactory(_dbPath);
+        var repo = new TestDataRepository(factory);
+        var acq = new DataAcquisitionService(useSim => useSim ? new SimulatedPlcClient() : new NModbusTcpClient());
+        var dialog = new FakeDialogService();
+        await using var vm = new MainViewModel(acq, repo, new DataExportService(), dialog, new InlineDispatcherService());
+        await vm.InitializeAsync();
+
+        Assert.Equal(0, vm.CommunicationErrorCount);
+        Assert.Equal(0, vm.PlcAddressErrorCount);
+        Assert.Equal(0, vm.ScaleAndReportErrorCount);
+        Assert.False(vm.CommunicationTabHasErrors);
+        Assert.False(vm.PlcAddressTabHasErrors);
+        Assert.False(vm.ScaleAndReportTabHasErrors);
+
+        vm.IpAddress = "not-an-ip";
+        vm.DistanceChannel.AddressText = "INVALID";
+        Assert.Equal(1, vm.CommunicationErrorCount);
+        Assert.Equal(1, vm.PlcAddressErrorCount);
+        Assert.Equal(0, vm.ScaleAndReportErrorCount);
+        Assert.True(vm.CommunicationTabHasErrors);
+        Assert.True(vm.PlcAddressTabHasErrors);
+        Assert.False(vm.ScaleAndReportTabHasErrors);
+        Assert.Equal("1", vm.CommunicationErrorBadgeText);
+        Assert.Equal("1", vm.PlcAddressErrorBadgeText);
+
+        var errors = vm.GetSettingsErrors();
+        Assert.Equal(2, errors.Count);
+        Assert.Equal(vm.GetFirstSettingsError()!.TargetKey, errors[0].TargetKey);
+        Assert.Equal(nameof(MainViewModel.IpAddress), errors[0].TargetKey);
+        Assert.Equal(SettingsErrorSection.PlcAddress, errors[1].Section);
+
+        vm.CreviceLengthMeters = 0f;
+        Assert.Equal(1, vm.ScaleAndReportErrorCount);
+        Assert.True(vm.ScaleAndReportTabHasErrors);
+        Assert.Equal("1", vm.ScaleAndReportErrorBadgeText);
+    }
+
+    [Fact]
+    public async Task ViewModel_ScaleBaudRateOptions_UseStandardStepsAndKeepCustomValueInRange()
+    {
+        var factory = new TestDbContextFactory(_dbPath);
+        var repo = new TestDataRepository(factory);
+        var acq = new DataAcquisitionService(_ => new SimulatedPlcClient());
+        var dialog = new FakeDialogService();
+        await using var vm = new MainViewModel(acq, repo, new DataExportService(), dialog, new InlineDispatcherService());
+        await vm.InitializeAsync();
+
+        Assert.Equal(
+            new[] { 1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200 },
+            vm.ScaleBaudRateOptions.ToArray());
+
+        vm.ScaleBaudRate = 14400;
+        Assert.Contains(14400, vm.ScaleBaudRateOptions);
+        Assert.False(vm.HasScaleBaudRateValidationError);
+
+        vm.ScaleBaudRate = 115300;
+        Assert.True(vm.HasScaleBaudRateValidationError);
+        Assert.Contains("1200", vm.ScaleBaudRateValidationMessage);
+        Assert.Contains("115200", vm.ScaleBaudRateValidationMessage);
+        Assert.DoesNotContain(115300, vm.ScaleBaudRateOptions);
+    }
+
+    [Fact]
+    public async Task ViewModel_ReportTemplateValidation_AcceptsOnlyExistingXlsx()
+    {
+        var factory = new TestDbContextFactory(_dbPath);
+        var repo = new TestDataRepository(factory);
+        var acq = new DataAcquisitionService(_ => new SimulatedPlcClient());
+        var dialog = new FakeDialogService();
+        await using var vm = new MainViewModel(acq, repo, new DataExportService(), dialog, new InlineDispatcherService());
+        await vm.InitializeAsync();
+        Assert.True(vm.IsSettingsConfigurationValid);
+
+        vm.ReportOutputDirectory = _tempDir;
+        vm.ReportTemplateFileName = "custom_template.xlsx";
+        Assert.True(vm.HasReportTemplateValidationError);
+        Assert.Contains("未找到报表模板文件", vm.ReportTemplateValidationMessage);
+        Assert.False(vm.IsSettingsConfigurationValid);
+
+        var templatePath = Path.Combine(_tempDir, "custom_template.xlsx");
+        File.WriteAllText(templatePath, "placeholder");
+        vm.ReportTemplateFileName = templatePath;
+        Assert.False(vm.HasReportTemplateValidationError);
+        Assert.True(vm.IsSettingsConfigurationValid);
+
+        vm.ReportTemplateFileName = "custom_template.txt";
+        File.WriteAllText(Path.Combine(_tempDir, "custom_template.txt"), "placeholder");
+        Assert.True(vm.HasReportTemplateValidationError);
+        Assert.Contains(".xlsx", vm.ReportTemplateValidationMessage);
+
+        // 输出目录下的相对文件名同样能被找到
+        vm.ReportTemplateFileName = "custom_template.xlsx";
+        Assert.False(vm.HasReportTemplateValidationError);
+        Assert.True(vm.IsSettingsConfigurationValid);
+
+        vm.ReportTemplateFileName = Path.Combine(_tempDir, "missing.xlsx");
+        Assert.True(vm.HasReportTemplateValidationError);
+        Assert.Contains("未找到报表模板文件", vm.ReportTemplateValidationMessage);
+    }
+
+    [Fact]
+    public async Task ViewModel_ReportBrowseCommands_UpdatePathsAndOpenDirectory()
+    {
+        var factory = new TestDbContextFactory(_dbPath);
+        var repo = new TestDataRepository(factory);
+        var acq = new DataAcquisitionService(_ => new SimulatedPlcClient());
+        var dialog = new FakeDialogService();
+        await using var vm = new MainViewModel(acq, repo, new DataExportService(), dialog, new InlineDispatcherService());
+        await vm.InitializeAsync();
+
+        dialog.FolderPathToReturn = _tempDir;
+        vm.BrowseReportOutputDirectoryCommand.Execute(null);
+        Assert.Equal(_tempDir, vm.ReportOutputDirectory);
+
+        var templatePath = Path.Combine(_tempDir, "picked.xlsx");
+        File.WriteAllText(templatePath, "placeholder");
+        dialog.OpenPathToReturn = templatePath;
+        vm.BrowseReportTemplateFileCommand.Execute(null);
+        Assert.Equal(templatePath, vm.ReportTemplateFileName);
+        Assert.False(vm.HasReportTemplateValidationError);
+
+        vm.OpenReportOutputDirectoryCommand.Execute(null);
+        Assert.Equal(_tempDir, dialog.OpenedFilePath);
+        Assert.Contains("已打开报表输出目录", vm.SettingsFeedbackMessage);
+    }
+
+    [Fact]
+    public async Task ViewModel_SettingsChangeSummary_ShowsAndClearsChanges()
+    {
+        var factory = new TestDbContextFactory(_dbPath);
+        var repo = new TestDataRepository(factory);
+        var acq = new DataAcquisitionService(_ => new SimulatedPlcClient());
+        var dialog = new FakeDialogService();
+        await using var vm = new MainViewModel(acq, repo, new DataExportService(), dialog, new InlineDispatcherService());
+        await vm.InitializeAsync();
+
+        Assert.Equal(string.Empty, vm.SettingsChangeSummary);
+        Assert.Equal(string.Empty, vm.SettingsChangeSummaryFull);
+
+        vm.IpAddress = "10.0.0.5";
+        Assert.Contains("PLC IP 地址 192.168.6.6 → 10.0.0.5", vm.SettingsChangeSummary);
+
+        vm.DistanceChannel.AddressText = "D3020";
+        Assert.Contains("距离通道地址 D3004 → D3020", vm.SettingsChangeSummaryFull);
+
+        vm.ScalePortName = string.Empty;
+        Assert.Contains("电子秤串口 COM2 → 自动选择", vm.SettingsChangeSummaryFull);
+
+        vm.IpAddress = "192.168.6.6";
+        vm.DistanceChannel.AddressText = "D3004";
+        vm.ScalePortName = "COM2";
+        Assert.False(vm.IsSettingsDirty);
+        Assert.Equal(string.Empty, vm.SettingsChangeSummary);
+        Assert.Equal(string.Empty, vm.SettingsChangeSummaryFull);
+    }
+
+    [Fact]
+    public async Task ViewModel_ProfileVersion_ExportedAndFutureVersionRejected()
+    {
+        var factory = new TestDbContextFactory(_dbPath);
+        var repo = new TestDataRepository(factory);
+        var acq = new DataAcquisitionService(_ => new SimulatedPlcClient());
+        var dialog = new FakeDialogService();
+        await using var vm = new MainViewModel(acq, repo, new DataExportService(), dialog, new InlineDispatcherService());
+        await vm.InitializeAsync();
+
+        var profilePath = Path.Combine(_tempDir, "profile.json");
+        dialog.SavePathToReturn = profilePath;
+        vm.ExportSettingsProfileCommand.Execute(null);
+        var json = File.ReadAllText(profilePath);
+        Assert.Contains("\"ProfileVersion\": 1", json);
+
+        // 旧版配置（无 ProfileVersion 字段）仍可导入
+        var legacyPath = Path.Combine(_tempDir, "legacy.json");
+        var legacyLines = File.ReadAllLines(profilePath)
+            .Where(line => !line.Contains("\"ProfileVersion\""))
+            .ToArray();
+        File.WriteAllLines(legacyPath, legacyLines);
+        vm.IpAddress = "10.0.0.9";
+        dialog.OpenPathToReturn = legacyPath;
+        vm.ImportSettingsProfileCommand.Execute(null);
+        Assert.Equal("192.168.6.6", vm.IpAddress);
+        Assert.Contains("导入配置", vm.SettingsFeedbackMessage);
+
+        // 未知字段被忽略，不影响导入
+        var extraPath = Path.Combine(_tempDir, "extra.json");
+        File.WriteAllText(
+            extraPath,
+            json.Replace("\"IpAddress\":", "\"UnknownProperty\": 123,\n  \"IpAddress\":"));
+        vm.IpAddress = "10.0.0.7";
+        dialog.OpenPathToReturn = extraPath;
+        vm.ImportSettingsProfileCommand.Execute(null);
+        Assert.Equal("192.168.6.6", vm.IpAddress);
+
+        // 高于当前程序版本的配置被拒绝，且不修改当前内容
+        var futurePath = Path.Combine(_tempDir, "future.json");
+        File.WriteAllText(futurePath, json.Replace("\"ProfileVersion\": 1", "\"ProfileVersion\": 99"));
+        vm.IpAddress = "10.0.0.8";
+        dialog.OpenPathToReturn = futurePath;
+        vm.ImportSettingsProfileCommand.Execute(null);
+        Assert.Equal("10.0.0.8", vm.IpAddress);
+        Assert.Contains("导入配置失败", vm.SettingsFeedbackMessage);
+        Assert.Contains(dialog.Errors, error => error.Message.Contains("版本"));
+    }
+
+    [Fact]
+    public async Task ViewModel_SaveAndApplyAndClose_SavesAndRequestsClose()
+    {
+        var factory = new TestDbContextFactory(_dbPath);
+        var repo = new TestDataRepository(factory);
+        var acq = new DataAcquisitionService(_ => new SimulatedPlcClient());
+        var dialog = new FakeDialogService();
+        await using var vm = new MainViewModel(acq, repo, new DataExportService(), dialog, new InlineDispatcherService());
+        await vm.InitializeAsync();
+
+        var closeRequested = 0;
+        vm.SettingsSavedAndCloseRequested += (_, _) => closeRequested++;
+        vm.IpAddress = "10.0.0.5";
+        Assert.True(vm.SaveAndApplyAndCloseCommand.CanExecute(null));
+
+        await vm.SaveAndApplyAndCloseCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, closeRequested);
+        Assert.True(vm.SettingsSaveSucceeded);
+        Assert.False(vm.IsSettingsDirty);
+        Assert.Equal("10.0.0.5", vm.IpAddress);
+        Assert.Equal(string.Empty, vm.SettingsChangeSummary);
+    }
+
     private static async Task WaitUntilAsync(Func<bool> condition, TimeSpan timeout)
     {
         var deadline = DateTime.UtcNow + timeout;
@@ -900,15 +1261,24 @@ public sealed class MainViewModelTests : IDisposable
     {
         public string? SavePathToReturn { get; set; }
         public string? OpenPathToReturn { get; set; }
+        public string? FolderPathToReturn { get; set; }
         public string? OpenedFilePath { get; private set; }
         public object? SettingsDataContext { get; private set; }
+        public bool ConfirmResult { get; set; } = true;
+        public List<string> ConfirmTitles { get; } = new();
         public void ShowSettings(object dataContext) => SettingsDataContext = dataContext;
         public string? ShowSaveFileDialog(string title, string filter, string defaultFileName) => SavePathToReturn;
         public string? ShowOpenFileDialog(string title, string filter) => OpenPathToReturn;
+        public string? ShowFolderBrowserDialog(string title, string? initialDirectory = null) => FolderPathToReturn;
         public void OpenFile(string filePath) => OpenedFilePath = filePath;
         public void ShowInfo(string title, string message) { }
-        public void ShowError(string title, string message) => throw new InvalidOperationException($"Unexpected dialog error: {title} - {message}");
-        public bool Confirm(string title, string message) => true;
+        public List<(string Title, string Message)> Errors { get; } = new();
+        public void ShowError(string title, string message) => Errors.Add((title, message));
+        public bool Confirm(string title, string message)
+        {
+            ConfirmTitles.Add(title);
+            return ConfirmResult;
+        }
     }
 
     private sealed class TestDbContextFactory : IDbContextFactory<AppDbContext>

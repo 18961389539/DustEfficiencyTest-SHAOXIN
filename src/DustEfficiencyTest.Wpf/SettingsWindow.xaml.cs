@@ -11,9 +11,47 @@ namespace DustEfficiencyTest.Wpf;
 
 public partial class SettingsWindow : MetroWindow
 {
+    private SettingsValidationErrorInfo? _lastLocatedError;
+
     public SettingsWindow()
     {
         InitializeComponent();
+        ApplyWorkAreaConstraints();
+        Loaded += OnLoaded;
+        Closed += OnClosed;
+    }
+
+    private void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is MainViewModel viewModel)
+        {
+            viewModel.SettingsSavedAndCloseRequested -= OnSettingsSavedAndCloseRequested;
+            viewModel.SettingsSavedAndCloseRequested += OnSettingsSavedAndCloseRequested;
+        }
+    }
+
+    private void OnClosed(object? sender, EventArgs e)
+    {
+        if (DataContext is MainViewModel viewModel)
+        {
+            viewModel.SettingsSavedAndCloseRequested -= OnSettingsSavedAndCloseRequested;
+        }
+    }
+
+    private void OnSettingsSavedAndCloseRequested(object? sender, EventArgs e)
+    {
+        Dispatcher.BeginInvoke(new Action(Close));
+    }
+
+    private void ApplyWorkAreaConstraints()
+    {
+        var workArea = SystemParameters.WorkArea;
+        var maxWidth = Math.Max(640d, workArea.Width - 24d);
+        var maxHeight = Math.Max(480d, workArea.Height - 24d);
+        MinWidth = Math.Min(MinWidth, maxWidth);
+        MinHeight = Math.Min(MinHeight, maxHeight);
+        Width = Math.Min(Width, maxWidth);
+        Height = Math.Min(Height, maxHeight);
     }
 
     private void OnLocateFirstValidationErrorClick(object sender, RoutedEventArgs e)
@@ -23,63 +61,65 @@ public partial class SettingsWindow : MetroWindow
             return;
         }
 
-        var firstError = viewModel.GetFirstSettingsError();
-        if (firstError is null)
+        var errors = viewModel.GetSettingsErrors();
+        if (errors.Count == 0)
         {
+            _lastLocatedError = null;
             return;
         }
 
-        SettingsTabControl.SelectedItem = firstError.Section switch
+        // 逐个定位：如果上次定位的错误仍存在，就从它的下一项继续；已修复则从第一项重新开始。
+        var lastIndex = _lastLocatedError is null
+            ? -1
+            : FindErrorIndex(errors, _lastLocatedError);
+        var nextIndex = lastIndex < 0 ? 0 : (lastIndex + 1) % errors.Count;
+        var error = errors[nextIndex];
+        _lastLocatedError = error;
+
+        SettingsTabControl.SelectedItem = error.Section switch
         {
             SettingsErrorSection.Communication => CommunicationTab,
             SettingsErrorSection.PlcAddress => PlcAddressTab,
             _ => ScaleReportTab
         };
 
-        var target = ResolveErrorTarget(viewModel, firstError);
+        var target = ResolveErrorTarget(error);
         if (target is null)
         {
             return;
         }
 
         Dispatcher.BeginInvoke(
-            new Action(() => ScrollAndFocusTarget(firstError, target)),
+            new Action(() => ScrollAndFocusTarget(error, target)),
             DispatcherPriority.ContextIdle);
     }
 
-    private FrameworkElement? ResolveErrorTarget(
-        MainViewModel viewModel,
-        SettingsValidationErrorInfo error)
+    private static int FindErrorIndex(
+        IReadOnlyList<SettingsValidationErrorInfo> errors,
+        SettingsValidationErrorInfo lastError)
     {
-        if (error.Section == SettingsErrorSection.PlcAddress)
+        for (var i = 0; i < errors.Count; i++)
         {
-            if (ReferenceEquals(error.Channel, viewModel.TriggerChannel)) return TriggerChannelCard;
-            if (ReferenceEquals(error.Channel, viewModel.CycleCountChannel)) return CycleCountChannelCard;
-            if (ReferenceEquals(error.Channel, viewModel.DistanceChannel)) return DistanceChannelCard;
-            if (ReferenceEquals(error.Channel, viewModel.PressureChannel)) return PressureChannelCard;
-            if (ReferenceEquals(error.Channel, viewModel.VoltageChannel)) return VoltageChannelCard;
-            if (ReferenceEquals(error.Channel, viewModel.CurrentChannel)) return CurrentChannelCard;
-            if (ReferenceEquals(error.Channel, viewModel.PowerChannel)) return PowerChannelCard;
-            if (ReferenceEquals(error.Channel, viewModel.StartPositionChannel)) return StartPositionChannelCard;
-            if (ReferenceEquals(error.Channel, viewModel.EndPositionChannel)) return EndPositionChannelCard;
-            return null;
+            var candidate = errors[i];
+            if (ReferenceEquals(candidate.Channel, lastError.Channel) &&
+                string.Equals(candidate.TargetKey, lastError.TargetKey, StringComparison.Ordinal) &&
+                string.Equals(candidate.Message, lastError.Message, StringComparison.Ordinal))
+            {
+                return i;
+            }
         }
 
-        return error.TargetKey switch
+        return -1;
+    }
+
+    private FrameworkElement? ResolveErrorTarget(SettingsValidationErrorInfo error) =>
+        error.Section switch
         {
-            nameof(MainViewModel.IpAddress) => IpAddressTextBox,
-            nameof(MainViewModel.Port) => PortNumericUpDown,
-            nameof(MainViewModel.SlaveId) => SlaveIdNumericUpDown,
-            nameof(MainViewModel.SampleIntervalMs) => SampleIntervalNumericUpDown,
-            nameof(MainViewModel.ScaleBaudRate) => ScaleBaudRateNumericUpDown,
-            nameof(MainViewModel.ScaleCaptureMilliseconds) => ScaleCaptureMillisecondsNumericUpDown,
-            nameof(MainViewModel.BrushWidthMillimeters) => BrushWidthNumericUpDown,
-            nameof(MainViewModel.CreviceLengthMeters) => CreviceLengthNumericUpDown,
-            nameof(MainViewModel.ReportOutputDirectory) => ReportOutputDirectoryTextBox,
-            nameof(MainViewModel.ReportTemplateFileName) => ReportTemplateFileNameTextBox,
+            SettingsErrorSection.Communication => CommunicationView.ResolveErrorTarget(error),
+            SettingsErrorSection.PlcAddress => PlcAddressView.ResolveErrorTarget(error),
+            SettingsErrorSection.ScaleAndReport => ScaleReportView.ResolveErrorTarget(error),
             _ => null
         };
-    }
 
     private void ScrollAndFocusTarget(
         SettingsValidationErrorInfo error,
@@ -146,6 +186,17 @@ public partial class SettingsWindow : MetroWindow
                 MessageBox.Show(
                     "设置正在保存，请等待完成后再关闭窗口。",
                     "正在保存设置",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Information);
+                e.Cancel = true;
+                return;
+            }
+
+            if (viewModel.IsRunningScaleProbe)
+            {
+                MessageBox.Show(
+                    "电子秤读取测试正在进行，请等待完成后再关闭窗口。",
+                    "正在测试电子秤",
                     MessageBoxButton.OK,
                     MessageBoxImage.Information);
                 e.Cancel = true;

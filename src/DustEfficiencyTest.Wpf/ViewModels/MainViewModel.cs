@@ -55,13 +55,17 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     {
         WriteIndented = true,
         PropertyNameCaseInsensitive = true,
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Skip,
         Converters = { new JsonStringEnumConverter() }
     };
+
+    private static readonly int[] StandardScaleBaudRates = [1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200];
 
     private readonly DataAcquisitionService _acquisitionService;
     private readonly ITestDataRepository _repository;
     private readonly DataExportService _exportService;
     private readonly IScaleReader? _scaleReader;
+    private readonly Func<IScaleReader> _scaleReaderFactory;
     private readonly IDialogService _dialogService;
     private readonly IDispatcherService _dispatcher;
 
@@ -120,6 +124,9 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     public ObservableCollection<ActivityLogEntry> ActivityLogs { get; } = new();
     public ObservableCollection<ActivityLogEntry> VisibleActivityLogs { get; } = new();
     public ObservableCollection<EvaluationTrialItem> EvaluationTrials { get; } = new();
+    public ObservableCollection<string> AvailableScalePorts { get; } = new();
+    public ObservableCollection<int> ScaleBaudRateOptions { get; } = new(StandardScaleBaudRates);
+    public event EventHandler? SettingsSavedAndCloseRequested;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ConnectionTargetText))]
@@ -264,6 +271,61 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     [ObservableProperty]
     private string _scaleConnectionStatusText = "串口电子秤未连接";
+
+    [ObservableProperty]
+    private string _availableScalePortsSummary = "尚未检测可用串口；打开设置页或点击“刷新”即可检测。";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ScaleProbeButtonText))]
+    [NotifyCanExecuteChangedFor(nameof(TestScaleConnectionCommand))]
+    [NotifyCanExecuteChangedFor(nameof(SaveAndApplyConfigCommand))]
+    [NotifyCanExecuteChangedFor(nameof(SaveAndApplyAndCloseCommand))]
+    [NotifyCanExecuteChangedFor(nameof(TestSettingsConnectionCommand))]
+    [NotifyCanExecuteChangedFor(nameof(TestSettingsReadOnceCommand))]
+    [NotifyCanExecuteChangedFor(nameof(TestChannelReadCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RestoreDefaultAddressesCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ExportSettingsProfileCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ImportSettingsProfileCommand))]
+    private bool _isRunningScaleProbe;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ScaleProbeFailed))]
+    private bool _scaleProbeHasResult;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ScaleProbeFailed))]
+    private bool _scaleProbeSucceeded;
+
+    [ObservableProperty]
+    private string _scaleProbeMessage = "可用此页当前串口参数测试电子秤连接并读取一次重量；不会保存配置，也不会断开主界面的电子秤连接。";
+
+    public bool ScaleProbeFailed => ScaleProbeHasResult && !ScaleProbeSucceeded;
+
+    public string ScaleProbeButtonText => IsRunningScaleProbe ? "测试中…" : "测试电子秤读取";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CommunicationTabHasErrors))]
+    [NotifyPropertyChangedFor(nameof(CommunicationErrorBadgeText))]
+    private int _communicationErrorCount;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PlcAddressTabHasErrors))]
+    [NotifyPropertyChangedFor(nameof(PlcAddressErrorBadgeText))]
+    private int _plcAddressErrorCount;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ScaleAndReportTabHasErrors))]
+    [NotifyPropertyChangedFor(nameof(ScaleAndReportErrorBadgeText))]
+    private int _scaleAndReportErrorCount;
+
+    public bool CommunicationTabHasErrors => CommunicationErrorCount > 0;
+    public string CommunicationErrorBadgeText => CommunicationErrorCount.ToString();
+
+    public bool PlcAddressTabHasErrors => PlcAddressErrorCount > 0;
+    public string PlcAddressErrorBadgeText => PlcAddressErrorCount.ToString();
+
+    public bool ScaleAndReportTabHasErrors => ScaleAndReportErrorCount > 0;
+    public string ScaleAndReportErrorBadgeText => ScaleAndReportErrorCount.ToString();
 
     [ObservableProperty]
     private DateTime? _lastScaleDataReceivedAt;
@@ -449,33 +511,78 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         : IPAddress.TryParse(IpAddress.Trim(), out _)
             ? string.Empty
             : "IP 地址格式不正确，请输入有效的 IPv4 或 IPv6 地址。";
-    public string PortValidationMessage => Port is >= 1 and <= 65535
-        ? string.Empty
-        : "端口必须在 1～65535 之间；Modbus TCP 通常使用 502。";
-    public string SlaveIdValidationMessage => SlaveId is >= 1 and <= 247
-        ? string.Empty
-        : "从站号必须在 1～247 之间；通常使用 1。";
-    public string SampleIntervalValidationMessage => SampleIntervalMs is >= 20 and <= 60000
-        ? string.Empty
-        : "读取间隔必须在 20～60000 ms 之间；数值越小，读取越密集。";
-    public string BrushWidthValidationMessage => BrushWidthMillimeters > 20f
-        ? string.Empty
-        : "请输入大于 20 mm 的实际地刷宽度。";
-    public string CreviceLengthValidationMessage => CreviceLengthMeters > 0f
-        ? string.Empty
-        : "请输入大于 0 m 的实际地板缝长度。";
-    public string ScaleBaudRateValidationMessage => ScaleBaudRate > 0
-        ? string.Empty
-        : "请输入大于 0 的电子秤波特率，并与设备设置保持一致。";
-    public string ScaleCaptureValidationMessage => ScaleCaptureMilliseconds > 0
-        ? string.Empty
-        : "单次读取超时必须大于 0 ms。";
+    public string PortValidationMessage =>
+        Port >= AcquisitionLimits.PortMin && Port <= AcquisitionLimits.PortMax
+            ? string.Empty
+            : $"端口必须在 {AcquisitionLimits.PortMin:0}～{AcquisitionLimits.PortMax:0} 之间；Modbus TCP 通常使用 502。";
+    public string SlaveIdValidationMessage =>
+        SlaveId >= AcquisitionLimits.SlaveIdMin && SlaveId <= AcquisitionLimits.SlaveIdMax
+            ? string.Empty
+            : $"从站号必须在 {AcquisitionLimits.SlaveIdMin:0}～{AcquisitionLimits.SlaveIdMax:0} 之间；通常使用 1。";
+    public string SampleIntervalValidationMessage =>
+        SampleIntervalMs >= AcquisitionLimits.SampleIntervalMsMin && SampleIntervalMs <= AcquisitionLimits.SampleIntervalMsMax
+            ? string.Empty
+            : $"读取间隔必须在 {AcquisitionLimits.SampleIntervalMsMin:0}～{AcquisitionLimits.SampleIntervalMsMax:0} ms 之间；数值越小，读取越密集。";
+    public string BrushWidthValidationMessage =>
+        BrushWidthMillimeters > (float)AcquisitionLimits.BrushWidthMillimetersMin &&
+        BrushWidthMillimeters <= (float)AcquisitionLimits.BrushWidthMillimetersMax
+            ? string.Empty
+            : $"实际地刷宽度必须大于 {AcquisitionLimits.BrushWidthMillimetersMin:0} mm 且不超过 {AcquisitionLimits.BrushWidthMillimetersMax:0} mm。";
+    public string CreviceLengthValidationMessage =>
+        CreviceLengthMeters > (float)AcquisitionLimits.CreviceLengthMetersMin &&
+        CreviceLengthMeters <= (float)AcquisitionLimits.CreviceLengthMetersMax
+            ? string.Empty
+            : $"实际地板缝长度必须大于 {AcquisitionLimits.CreviceLengthMetersMin:0} m 且不超过 {AcquisitionLimits.CreviceLengthMetersMax:0} m。";
+    public string ScaleBaudRateValidationMessage =>
+        ScaleBaudRate >= AcquisitionLimits.ScaleBaudRateMin && ScaleBaudRate <= AcquisitionLimits.ScaleBaudRateMax
+            ? string.Empty
+            : $"电子秤波特率必须在 {AcquisitionLimits.ScaleBaudRateMin:0}～{AcquisitionLimits.ScaleBaudRateMax:0} 之间，并与设备设置保持一致。";
+    public string ScaleCaptureValidationMessage =>
+        ScaleCaptureMilliseconds >= AcquisitionLimits.ScaleCaptureMillisecondsMin &&
+        ScaleCaptureMilliseconds <= AcquisitionLimits.ScaleCaptureMillisecondsMax
+            ? string.Empty
+            : $"单次读取超时必须在 {AcquisitionLimits.ScaleCaptureMillisecondsMin:0}～{AcquisitionLimits.ScaleCaptureMillisecondsMax:0} ms 之间。";
     public string ReportOutputValidationMessage => string.IsNullOrWhiteSpace(ReportOutputDirectory)
         ? "请填写报表输出目录；也可使用 Reports 之类的相对路径。"
         : string.Empty;
-    public string ReportTemplateValidationMessage => string.IsNullOrWhiteSpace(ReportTemplateFileName)
-        ? "请填写 Excel 模板文件名或绝对路径，例如 Report.xlsx。"
-        : string.Empty;
+    public string ReportTemplateValidationMessage
+    {
+        get
+        {
+            var template = ReportTemplateFileName?.Trim() ?? string.Empty;
+            if (template.Length == 0)
+            {
+                return "请填写 Excel 模板文件名或绝对路径，例如 Report.xlsx。";
+            }
+
+            if (!string.Equals(Path.GetExtension(template), ".xlsx", StringComparison.OrdinalIgnoreCase))
+            {
+                return "报表模板必须是 .xlsx 文件，例如 Report.xlsx。";
+            }
+
+            return HasResolvableReportTemplate(template)
+                ? string.Empty
+                : $"未找到报表模板文件：{template}。请检查文件名或路径，或点击“浏览…”重新选择。";
+        }
+    }
+
+    private bool HasResolvableReportTemplate(string template)
+    {
+        if (Path.IsPathRooted(template))
+        {
+            return File.Exists(template);
+        }
+
+        if (string.Equals(template, "Report.xlsx", StringComparison.OrdinalIgnoreCase))
+        {
+            // 默认模板名会回退到程序内嵌的报表模板，不要求磁盘上存在文件。
+            return true;
+        }
+
+        return File.Exists(Path.Combine(ResolveReportOutputDirectory(), template)) ||
+               File.Exists(Path.Combine(AppContext.BaseDirectory, template)) ||
+               File.Exists(Path.Combine(AppContext.BaseDirectory, "Templates", template));
+    }
     public bool HasIpAddressValidationError => IpAddressValidationMessage.Length > 0;
     public bool HasPortValidationError => PortValidationMessage.Length > 0;
     public bool HasSlaveIdValidationError => SlaveIdValidationMessage.Length > 0;
@@ -496,7 +603,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         : "已保存，无待应用修改";
     public string SaveAndApplyButtonText => IsSavingSettings
         ? "保存中..."
-        : "保存并应用";
+        : "保存并应用 (Ctrl+S)";
     public bool SettingsProbeFailed => SettingsProbeHasResult && !SettingsProbeSucceeded;
     public string ConnectionModeText => UseSimulator ? "仿真 PLC" : "真实 PLC";
     public string ConnectionTargetText => UseSimulator ? "内置模拟器" : $"{IpAddress}:{Port}";
@@ -588,6 +695,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(SaveAndApplyConfigCommand))]
+    [NotifyCanExecuteChangedFor(nameof(SaveAndApplyAndCloseCommand))]
     [NotifyCanExecuteChangedFor(nameof(RestoreDefaultAddressesCommand))]
     [NotifyCanExecuteChangedFor(nameof(ExportSettingsProfileCommand))]
     [NotifyCanExecuteChangedFor(nameof(ImportSettingsProfileCommand))]
@@ -597,6 +705,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(TestSettingsConnectionCommand))]
     [NotifyCanExecuteChangedFor(nameof(TestSettingsReadOnceCommand))]
+    [NotifyCanExecuteChangedFor(nameof(TestScaleConnectionCommand))]
     [NotifyCanExecuteChangedFor(nameof(RestoreDefaultAddressesCommand))]
     [NotifyCanExecuteChangedFor(nameof(ExportSettingsProfileCommand))]
     [NotifyCanExecuteChangedFor(nameof(ImportSettingsProfileCommand))]
@@ -608,6 +717,8 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     [NotifyCanExecuteChangedFor(nameof(TestSettingsConnectionCommand))]
     [NotifyCanExecuteChangedFor(nameof(TestSettingsReadOnceCommand))]
     [NotifyCanExecuteChangedFor(nameof(SaveAndApplyConfigCommand))]
+    [NotifyCanExecuteChangedFor(nameof(SaveAndApplyAndCloseCommand))]
+    [NotifyCanExecuteChangedFor(nameof(TestScaleConnectionCommand))]
     [NotifyCanExecuteChangedFor(nameof(RestoreDefaultAddressesCommand))]
     [NotifyCanExecuteChangedFor(nameof(ExportSettingsProfileCommand))]
     [NotifyCanExecuteChangedFor(nameof(ImportSettingsProfileCommand))]
@@ -640,6 +751,12 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     [ObservableProperty]
     private string _settingsFeedbackMessage = "当前配置有效，与已保存内容一致。";
+
+    [ObservableProperty]
+    private string _settingsChangeSummary = string.Empty;
+
+    [ObservableProperty]
+    private string _settingsChangeSummaryFull = string.Empty;
 
     [ObservableProperty]
     private string _dustWeightSourceText = "待录入";
@@ -677,12 +794,14 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         DataExportService exportService,
         IDialogService dialogService,
         IDispatcherService dispatcher,
-        IScaleReader? scaleReader = null)
+        IScaleReader? scaleReader = null,
+        Func<IScaleReader>? scaleReaderFactory = null)
     {
         _acquisitionService = acquisitionService;
         _repository = repository;
         _exportService = exportService;
         _scaleReader = scaleReader;
+        _scaleReaderFactory = scaleReaderFactory ?? (static () => new SerialScaleReader());
         _dialogService = dialogService;
         _dispatcher = dispatcher;
 
@@ -823,7 +942,22 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     }
 
     partial void OnScalePortNameChanged(string value) => RefreshSettingsEditorState();
-    partial void OnScaleBaudRateChanged(int value) => RefreshSettingsEditorState();
+    partial void OnScaleBaudRateChanged(int value)
+    {
+        EnsureScaleBaudRateOption(value);
+        RefreshSettingsEditorState();
+    }
+
+    private void EnsureScaleBaudRateOption(int baudRate)
+    {
+        if (baudRate >= AcquisitionLimits.ScaleBaudRateMin &&
+            baudRate <= AcquisitionLimits.ScaleBaudRateMax &&
+            !ScaleBaudRateOptions.Contains(baudRate))
+        {
+            // 导入或旧配置可能包含范围内但非标准档位的波特率，保留它作为可选项，避免下拉清空当前值。
+            ScaleBaudRateOptions.Add(baudRate);
+        }
+    }
     partial void OnScaleCaptureMillisecondsChanged(int value) => RefreshSettingsEditorState();
     partial void OnReportOutputDirectoryChanged(string value) => RefreshSettingsEditorState();
     partial void OnReportTemplateFileNameChanged(string value) => RefreshSettingsEditorState();
@@ -963,6 +1097,10 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         SettingsProbeHasResult = false;
         SettingsProbeSucceeded = false;
         SettingsProbeMessage = "准备测试：将使用此页当前参数建立临时连接，不会保存配置或影响主界面的运行连接。";
+        ScaleProbeHasResult = false;
+        ScaleProbeSucceeded = false;
+        ScaleProbeMessage = "可用此页当前串口参数测试电子秤连接并读取一次重量；不会保存配置，也不会断开主界面的电子秤连接。";
+        RefreshAvailableScalePorts();
         RefreshSettingsEditorState();
         try
         {
@@ -974,6 +1112,124 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             RefreshSettingsEditorState();
         }
     }
+
+    [RelayCommand]
+    private void RefreshAvailableScalePorts()
+    {
+        var availablePorts = SerialScaleReader.GetAvailablePortNames();
+        AvailableScalePorts.Clear();
+        foreach (var portName in availablePorts)
+        {
+            AvailableScalePorts.Add(portName);
+        }
+
+        AvailableScalePortsSummary = availablePorts.Length == 0
+            ? "未检测到可用串口；请连接电子秤后点击“刷新”。"
+            : $"检测到 {availablePorts.Length} 个可用串口：{string.Join("、", availablePorts)}；留空时自动选择第一个。";
+    }
+
+    [RelayCommand(CanExecute = nameof(CanTestScaleConnection))]
+    private async Task TestScaleConnectionAsync()
+    {
+        var settings = BuildSettingsSnapshot();
+        if (ScaleBaudRateValidationMessage.Length > 0 || ScaleCaptureValidationMessage.Length > 0)
+        {
+            ScaleProbeSucceeded = false;
+            ScaleProbeHasResult = true;
+            ScaleProbeMessage = ScaleBaudRateValidationMessage.Length > 0
+                ? ScaleBaudRateValidationMessage
+                : ScaleCaptureValidationMessage;
+            return;
+        }
+
+        IsRunningScaleProbe = true;
+        ScaleProbeHasResult = false;
+        ScaleProbeSucceeded = false;
+        var targetPortText = string.IsNullOrWhiteSpace(settings.ScalePortName)
+            ? "自动选择可用串口"
+            : settings.ScalePortName;
+        ScaleProbeMessage = $"正在使用 {targetPortText} @ {settings.ScaleBaudRate} bps 读取一次电子秤重量...";
+
+        IScaleReader? probeReader = null;
+        var reuseMainReader = false;
+        try
+        {
+            // 当前参数与主界面已连接的电子秤参数一致时，直接复用主连接，避免重复打开同一串口失败。
+            if (_scaleReader is { IsConnected: true } &&
+                _savedSettings is not null &&
+                string.Equals(
+                    _savedSettings.ScalePortName.Trim(),
+                    settings.ScalePortName,
+                    StringComparison.OrdinalIgnoreCase) &&
+                _savedSettings.ScaleBaudRate == settings.ScaleBaudRate)
+            {
+                probeReader = _scaleReader;
+                reuseMainReader = true;
+            }
+            else
+            {
+                probeReader = _scaleReaderFactory();
+                await probeReader.ConnectAsync(settings.ScalePortName, settings.ScaleBaudRate)
+                    .ConfigureAwait(false);
+            }
+
+            var weight = await probeReader.ReadWeightAsync(settings.ScaleCaptureMilliseconds)
+                .ConfigureAwait(false);
+            var activePortName = probeReader.ActivePortName ?? settings.ScalePortName;
+            var sourceNote = reuseMainReader ? "（复用主界面当前连接）" : "（临时连接，已释放）";
+            _dispatcher.Invoke(() =>
+            {
+                ScaleProbeSucceeded = true;
+                ScaleProbeHasResult = true;
+                ScaleProbeMessage =
+                    $"电子秤读取成功：{activePortName} · 波特率 {settings.ScaleBaudRate} · 重量 {weight:F2}{sourceNote}";
+            });
+        }
+        catch (UnauthorizedAccessException)
+        {
+            _dispatcher.Invoke(() =>
+            {
+                ScaleProbeSucceeded = false;
+                ScaleProbeHasResult = true;
+                ScaleProbeMessage = string.IsNullOrWhiteSpace(settings.ScalePortName)
+                    ? "电子秤测试失败：自动选中的串口正被其他程序占用，请关闭占用程序或在设置中指定串口后重试。"
+                    : $"电子秤测试失败：串口 {settings.ScalePortName} 正被其他程序或主界面连接占用；如刚修改了串口参数，请保存并应用后重连，或先在主界面断开占用。";
+            });
+        }
+        catch (Exception ex)
+        {
+            _dispatcher.Invoke(() =>
+            {
+                ScaleProbeSucceeded = false;
+                ScaleProbeHasResult = true;
+                ScaleProbeMessage = $"电子秤测试失败：{ex.Message}";
+            });
+        }
+        finally
+        {
+            if (probeReader is not null && !reuseMainReader)
+            {
+                try
+                {
+                    await probeReader.DisposeAsync().ConfigureAwait(false);
+                }
+                catch (Exception)
+                {
+                    // 临时测试连接释放失败不影响测试结果展示。
+                }
+            }
+
+            _dispatcher.Invoke(() => IsRunningScaleProbe = false);
+        }
+    }
+
+    private bool CanTestScaleConnection() =>
+        !IsRunningScaleProbe &&
+        !IsSavingSettings &&
+        !IsRunningSettingsProbe &&
+        !IsChannelProbeRunning &&
+        ScaleBaudRateValidationMessage.Length == 0 &&
+        ScaleCaptureValidationMessage.Length == 0;
 
     [RelayCommand]
     private void OpenSimulationTools()
@@ -992,6 +1248,15 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             return;
         }
 
+        if (AcquisitionState == AcquisitionState.Acquiring &&
+            !_dialogService.Confirm(
+                "中断当前采集",
+                "当前正在采集数据。保存并应用后系统将按新参数重新连接 PLC，当前采集会被中断。\n\n是否继续保存并应用？"))
+        {
+            SettingsFeedbackMessage = "已取消保存；当前采集继续进行，未做任何更改。";
+            return;
+        }
+
         IsSavingSettings = true;
         SettingsSaveSucceeded = false;
         SettingsFeedbackMessage = "正在保存设置，并重新连接 PLC 与电子秤...";
@@ -1006,6 +1271,9 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             await ReconnectScaleReaderAsync(settings, logFailure: true);
             await SwitchModeAndReconnectAsync(persistUseSimulator: false);
 
+            ScaleProbeHasResult = false;
+            ScaleProbeSucceeded = false;
+            ScaleProbeMessage = "设置已保存并应用，电子秤已按新参数重新连接；可再次测试确认读数。";
             SettingsSaveSucceeded = true;
             SettingsFeedbackMessage = "设置已保存并应用，系统正在使用新参数重新连接。";
             SetStatusMessage("设置已保存并应用，正在使用新参数重新连接...", UiMessageSeverity.Info);
@@ -1023,8 +1291,18 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         }
     }
 
+    [RelayCommand(CanExecute = nameof(CanSaveAndApplyConfig))]
+    private async Task SaveAndApplyAndCloseAsync()
+    {
+        await SaveAndApplyConfigAsync();
+        if (SettingsSaveSucceeded)
+        {
+            SettingsSavedAndCloseRequested?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
     private bool CanSaveAndApplyConfig() =>
-        !IsSavingSettings && !IsChannelProbeRunning && IsSettingsConfigurationValid;
+        !IsSavingSettings && !IsChannelProbeRunning && !IsRunningScaleProbe && IsSettingsConfigurationValid;
 
     [RelayCommand(CanExecute = nameof(CanRunSettingsProbe))]
     private Task TestSettingsConnectionAsync() => RunSettingsProbeAsync(readOnce: false);
@@ -1078,6 +1356,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     private bool CanTestChannelRead(AddressChannelViewModel? channel) =>
         !IsRunningSettingsProbe &&
         !IsChannelProbeRunning &&
+        !IsRunningScaleProbe &&
         !IsSavingSettings &&
         IsSettingsConfigurationValid &&
         channel is { IsValid: true };
@@ -1159,7 +1438,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     }
 
     private bool CanRunSettingsProbe() =>
-        !IsRunningSettingsProbe && !IsChannelProbeRunning && IsSettingsConfigurationValid;
+        !IsRunningSettingsProbe && !IsChannelProbeRunning && !IsRunningScaleProbe && IsSettingsConfigurationValid;
 
     private void ClearAllChannelProbeResults()
     {
@@ -1212,7 +1491,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     }
 
     private bool CanEditAddressProfile() =>
-        !IsSavingSettings && !IsRunningSettingsProbe && !IsChannelProbeRunning;
+        !IsSavingSettings && !IsRunningSettingsProbe && !IsChannelProbeRunning && !IsRunningScaleProbe;
 
     private bool CanExportSettingsProfile() =>
         CanEditAddressProfile() && IsSettingsConfigurationValid;
@@ -1220,6 +1499,13 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     [RelayCommand(CanExecute = nameof(CanEditAddressProfile))]
     private void RestoreDefaultAddresses()
     {
+        if (!_dialogService.Confirm(
+                "恢复默认地址",
+                "将把全部 9 个通道的 PLC 地址与数据类型恢复为默认值，并覆盖当前尚未保存的地址修改。\n\n是否继续？"))
+        {
+            return;
+        }
+
         var defaults = new AcquisitionSettings { PlcSeries = SelectedPlcSeries };
         ApplyAddressChannelsToViewModel(defaults);
         ClearAllChannelProbeResults();
@@ -1274,12 +1560,30 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             var json = File.ReadAllText(filePath);
             var imported = JsonSerializer.Deserialize<AcquisitionSettings>(json, SettingsProfileJsonOptions)
                 ?? throw new InvalidDataException("配置文件为空或格式无法识别。");
+            if (imported.ProfileVersion > AcquisitionLimits.CurrentProfileVersion)
+            {
+                throw new InvalidDataException(
+                    $"配置文件版本（{imported.ProfileVersion}）高于当前程序支持的版本（{AcquisitionLimits.CurrentProfileVersion}），请升级程序后再导入。");
+            }
+
+            imported.ProfileVersion = AcquisitionLimits.CurrentProfileVersion;
             DataAcquisitionService.ValidateSettings(imported);
+            if (!_dialogService.Confirm(
+                    "导入设置配置",
+                    $"将用配置文件“{Path.GetFileName(filePath)}”覆盖设置页中的所有内容（包括尚未保存的修改）。\n导入后在点击“保存并应用”前，不会影响当前运行连接。\n\n是否继续导入？"))
+            {
+                SettingsFeedbackMessage = "已取消导入配置，当前设置内容保持不变。";
+                return;
+            }
+
             ApplySettingsToViewModel(imported);
             ClearAllChannelProbeResults();
             SettingsProbeHasResult = false;
             SettingsProbeSucceeded = false;
             SettingsProbeMessage = "已导入配置；请使用当前参数测试后再保存并应用。";
+            ScaleProbeHasResult = false;
+            ScaleProbeSucceeded = false;
+            ScaleProbeMessage = "已导入配置；可使用导入后的串口参数测试电子秤读取，保存并应用前不影响主界面连接。";
             SettingsFeedbackMessage = IsSettingsDirty
                 ? $"已从 {Path.GetFileName(filePath)} 导入配置（尚未保存），请检查并测试后保存。"
                 : $"已从 {Path.GetFileName(filePath)} 导入配置，内容与已保存配置一致。";
@@ -1288,6 +1592,45 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         {
             SettingsFeedbackMessage = $"导入配置失败：{ex.Message}";
             _dialogService.ShowError("导入配置失败", ex.Message);
+        }
+    }
+
+    [RelayCommand]
+    private void BrowseReportOutputDirectory()
+    {
+        var initialDirectory = ResolveReportOutputDirectory();
+        var selectedDirectory = _dialogService.ShowFolderBrowserDialog("选择报表输出目录", initialDirectory);
+        if (!string.IsNullOrWhiteSpace(selectedDirectory))
+        {
+            ReportOutputDirectory = selectedDirectory;
+        }
+    }
+
+    [RelayCommand]
+    private void BrowseReportTemplateFile()
+    {
+        var selectedFile = _dialogService.ShowOpenFileDialog(
+            "选择 Excel 报表模板",
+            "Excel 模板 (*.xlsx)|*.xlsx|所有文件 (*.*)|*.*");
+        if (!string.IsNullOrWhiteSpace(selectedFile))
+        {
+            ReportTemplateFileName = selectedFile;
+        }
+    }
+
+    [RelayCommand]
+    private void OpenReportOutputDirectory()
+    {
+        try
+        {
+            var directory = ResolveReportOutputDirectory();
+            Directory.CreateDirectory(directory);
+            _dialogService.OpenFile(directory);
+            SettingsFeedbackMessage = $"已打开报表输出目录：{directory}";
+        }
+        catch (Exception ex)
+        {
+            SettingsFeedbackMessage = $"无法打开报表输出目录：{ex.Message}";
         }
     }
 
@@ -1443,6 +1786,9 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             SettingsProbeHasResult = false;
             SettingsProbeSucceeded = false;
             SettingsProbeMessage = "将使用已保存参数进行临时连接测试，不会保存新设置或影响当前通讯。";
+            ScaleProbeHasResult = false;
+            ScaleProbeSucceeded = false;
+            ScaleProbeMessage = "已放弃未保存的修改；可测试已保存的电子秤串口参数，不会影响主界面当前连接。";
         }
     }
 
@@ -2956,7 +3302,11 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         var validationErrors = GetSettingsValidationErrorInfos();
 
         SettingsValidationErrorCount = validationErrors.Count;
+        CommunicationErrorCount = validationErrors.Count(e => e.Section == SettingsErrorSection.Communication);
+        PlcAddressErrorCount = validationErrors.Count(e => e.Section == SettingsErrorSection.PlcAddress);
+        ScaleAndReportErrorCount = validationErrors.Count(e => e.Section == SettingsErrorSection.ScaleAndReport);
         IsSettingsDirty = _savedSettings is not null && !AreSettingsEquivalent(draft, _savedSettings);
+        UpdateSettingsChangeSummary(draft);
         if (SettingsValidationErrorCount > 0 || IsSettingsDirty)
         {
             SettingsSaveSucceeded = false;
@@ -2966,8 +3316,20 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
                 {
                     SettingsProbeMessage = "设置已修改，之前的测试结果已失效，请重新测试。";
                 }
+
                 SettingsProbeHasResult = false;
                 SettingsProbeSucceeded = false;
+            }
+
+            if (!IsRunningScaleProbe)
+            {
+                if (ScaleProbeHasResult)
+                {
+                    ScaleProbeMessage = "设置已修改，之前的电子秤测试结果已失效，请重新测试。";
+                }
+
+                ScaleProbeHasResult = false;
+                ScaleProbeSucceeded = false;
             }
         }
 
@@ -3009,16 +3371,90 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         }
 
         SaveAndApplyConfigCommand.NotifyCanExecuteChanged();
+        SaveAndApplyAndCloseCommand.NotifyCanExecuteChanged();
         TestSettingsConnectionCommand.NotifyCanExecuteChanged();
         TestSettingsReadOnceCommand.NotifyCanExecuteChanged();
         TestChannelReadCommand.NotifyCanExecuteChanged();
+        TestScaleConnectionCommand.NotifyCanExecuteChanged();
         RestoreDefaultAddressesCommand.NotifyCanExecuteChanged();
         ExportSettingsProfileCommand.NotifyCanExecuteChanged();
         ImportSettingsProfileCommand.NotifyCanExecuteChanged();
     }
 
+    private void UpdateSettingsChangeSummary(AcquisitionSettings draft)
+    {
+        if (_savedSettings is null)
+        {
+            SettingsChangeSummary = string.Empty;
+            SettingsChangeSummaryFull = string.Empty;
+            return;
+        }
+
+        var saved = _savedSettings;
+        var changes = new List<string>();
+        AddText("PLC IP 地址", saved.IpAddress, draft.IpAddress);
+        AddText("PLC 端口", saved.Port.ToString(), draft.Port.ToString());
+        AddText("从站号", saved.SlaveId.ToString(), draft.SlaveId.ToString());
+        AddText("PLC 系列", saved.PlcSeries.ToString(), draft.PlcSeries.ToString());
+        AddText("字节序", saved.ByteOrder.ToString(), draft.ByteOrder.ToString());
+        AddText("读取间隔 (ms)", saved.SampleIntervalMs.ToString(), draft.SampleIntervalMs.ToString());
+        AddChannel("吸尘次数", saved.CycleCountAddress, saved.CycleCountDataType, draft.CycleCountAddress, draft.CycleCountDataType);
+        AddChannel("触发通道", saved.TriggerAddress, saved.TriggerDataType, draft.TriggerAddress, draft.TriggerDataType);
+        AddChannel("距离通道", saved.DistanceAddress, saved.DistanceDataType, draft.DistanceAddress, draft.DistanceDataType);
+        AddChannel("压力通道", saved.PressureAddress, saved.PressureDataType, draft.PressureAddress, draft.PressureDataType);
+        AddChannel("电压通道", saved.VoltageAddress, saved.VoltageDataType, draft.VoltageAddress, draft.VoltageDataType);
+        AddChannel("电流通道", saved.CurrentAddress, saved.CurrentDataType, draft.CurrentAddress, draft.CurrentDataType);
+        AddChannel("功率通道", saved.PowerAddress, saved.PowerDataType, draft.PowerAddress, draft.PowerDataType);
+        AddChannel("起始位置", saved.StartPositionAddress, saved.StartPositionDataType, draft.StartPositionAddress, draft.StartPositionDataType);
+        AddChannel("结束位置", saved.EndPositionAddress, saved.EndPositionDataType, draft.EndPositionAddress, draft.EndPositionDataType);
+        AddText("测试模式", saved.TestMode.ToString(), draft.TestMode.ToString());
+        AddText("地刷宽度 (mm)", saved.BrushWidthMillimeters.ToString("0.##"), draft.BrushWidthMillimeters.ToString("0.##"));
+        AddText("地板缝长度 (m)", saved.CreviceLengthMeters.ToString("0.##"), draft.CreviceLengthMeters.ToString("0.##"));
+        AddText("电子秤串口", DisplayScalePort(saved.ScalePortName), DisplayScalePort(draft.ScalePortName));
+        AddText("电子秤波特率", saved.ScaleBaudRate.ToString(), draft.ScaleBaudRate.ToString());
+        AddText("单次读取超时 (ms)", saved.ScaleCaptureMilliseconds.ToString(), draft.ScaleCaptureMilliseconds.ToString());
+        AddText("报表输出目录", saved.ReportOutputDirectory, draft.ReportOutputDirectory);
+        AddText("报表模板", saved.ReportTemplateFileName, draft.ReportTemplateFileName);
+        AddText("导出后自动打开 Excel", saved.OpenReportAfterExport ? "开" : "关", draft.OpenReportAfterExport ? "开" : "关");
+        AddText("内置模拟 PLC", saved.UseSimulator ? "启用" : "停用", draft.UseSimulator ? "启用" : "停用");
+
+        SettingsChangeSummaryFull = string.Join("；", changes);
+        SettingsChangeSummary = changes.Count == 0
+            ? string.Empty
+            : changes.Count <= 3
+                ? $"待保存修改：{string.Join("；", changes)}"
+                : $"待保存修改：{string.Join("；", changes.Take(3))}；等共 {changes.Count} 项";
+
+        void AddText(string label, string oldValue, string newValue)
+        {
+            if (!string.Equals(oldValue, newValue, StringComparison.Ordinal))
+            {
+                changes.Add($"{label} {oldValue} → {newValue}");
+            }
+        }
+
+        void AddChannel(string label, string oldAddress, PlcDataType oldType, string newAddress, PlcDataType newType)
+        {
+            if (!string.Equals(oldAddress, newAddress, StringComparison.Ordinal))
+            {
+                changes.Add($"{label}地址 {DisplayEmpty(oldAddress)} → {DisplayEmpty(newAddress)}");
+            }
+
+            if (oldType != newType)
+            {
+                changes.Add($"{label}类型 {oldType} → {newType}");
+            }
+        }
+
+        static string DisplayScalePort(string value) => string.IsNullOrWhiteSpace(value) ? "自动选择" : value;
+        static string DisplayEmpty(string value) => string.IsNullOrWhiteSpace(value) ? "未配置" : value;
+    }
+
     public SettingsValidationErrorInfo? GetFirstSettingsError() =>
         GetSettingsValidationErrorInfos().FirstOrDefault();
+
+    public IReadOnlyList<SettingsValidationErrorInfo> GetSettingsErrors() =>
+        GetSettingsValidationErrorInfos();
 
     private List<SettingsValidationErrorInfo> GetSettingsValidationErrorInfos()
     {
@@ -3056,10 +3492,11 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         {
             if (!channel.IsValid)
             {
+                // TargetKey 使用稳定的通道键（与试读、回填使用同一套键），UI 侧按字典直接定位目标控件。
                 errors.Add(new SettingsValidationErrorInfo(
                     $"{channel.Label}: {channel.ValidationError}",
                     SettingsErrorSection.PlcAddress,
-                    channel.Label,
+                    ResolveChannelKey(channel) ?? channel.Label,
                     channel));
             }
         }
@@ -3125,6 +3562,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     private AcquisitionSettings BuildSettingsSnapshot() => new()
     {
+        ProfileVersion = AcquisitionLimits.CurrentProfileVersion,
         IpAddress = IpAddress.Trim(),
         Port = Port,
         SlaveId = SlaveId,
@@ -3250,6 +3688,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             CreviceLengthMeters = s.CreviceLengthMeters;
             ScalePortName = s.ScalePortName;
             ScaleBaudRate = s.ScaleBaudRate;
+            EnsureScaleBaudRateOption(s.ScaleBaudRate);
             ScaleCaptureMilliseconds = s.ScaleCaptureMilliseconds;
             ReportOutputDirectory = s.ReportOutputDirectory;
             ReportTemplateFileName = s.ReportTemplateFileName;

@@ -134,15 +134,16 @@ public sealed class DataAcquisitionService : IAsyncDisposable
         {
             throw new ArgumentException("PLC IP地址格式无效。");
         }
-        if (settings.Port is < 1 or > 65535)
+        if (settings.Port is < (int)AcquisitionLimits.PortMin or > (int)AcquisitionLimits.PortMax)
         {
             throw new ArgumentException("PLC端口号必须在 1~65535 之间。");
         }
-        if (settings.SlaveId is < 1 or > 247)
+        if (settings.SlaveId is < (int)AcquisitionLimits.SlaveIdMin or > (int)AcquisitionLimits.SlaveIdMax)
         {
             throw new ArgumentException("PLC从站号必须在 1~247 之间。");
         }
-        if (settings.SampleIntervalMs is < 20 or > 60000)
+        if (settings.SampleIntervalMs is < (int)AcquisitionLimits.SampleIntervalMsMin
+            or > (int)AcquisitionLimits.SampleIntervalMsMax)
         {
             throw new ArgumentException("采集时间间隔必须在 20ms ~ 60000ms 之间。");
         }
@@ -166,21 +167,29 @@ public sealed class DataAcquisitionService : IAsyncDisposable
         ValidateHoldingRegisterChannel("采集起始位置", settings.StartPositionAddress, settings.StartPositionDataType, settings.PlcSeries);
         EnsureIntegerDataType("采集结束位置", settings.EndPositionDataType);
         ValidateHoldingRegisterChannel("采集结束位置", settings.EndPositionAddress, settings.EndPositionDataType, settings.PlcSeries);
-        if (settings.BrushWidthMillimeters <= 20f)
+        if (settings.BrushWidthMillimeters <= (float)AcquisitionLimits.BrushWidthMillimetersMin ||
+            settings.BrushWidthMillimeters > (float)AcquisitionLimits.BrushWidthMillimetersMax)
         {
-            throw new ArgumentException("地刷宽度必须大于 20 mm。");
+            throw new ArgumentException(
+                $"地刷宽度必须大于 {AcquisitionLimits.BrushWidthMillimetersMin:0} mm 且不超过 {AcquisitionLimits.BrushWidthMillimetersMax:0} mm。");
         }
-        if (settings.CreviceLengthMeters <= 0f)
+        if (settings.CreviceLengthMeters <= (float)AcquisitionLimits.CreviceLengthMetersMin ||
+            settings.CreviceLengthMeters > (float)AcquisitionLimits.CreviceLengthMetersMax)
         {
-            throw new ArgumentException("地板缝长度必须大于 0。");
+            throw new ArgumentException(
+                $"地板缝长度必须大于 {AcquisitionLimits.CreviceLengthMetersMin:0} m 且不超过 {AcquisitionLimits.CreviceLengthMetersMax:0} m。");
         }
-        if (settings.ScaleBaudRate <= 0)
+        if (settings.ScaleBaudRate < AcquisitionLimits.ScaleBaudRateMin ||
+            settings.ScaleBaudRate > AcquisitionLimits.ScaleBaudRateMax)
         {
-            throw new ArgumentException("电子秤波特率必须大于 0。");
+            throw new ArgumentException(
+                $"电子秤波特率必须在 {AcquisitionLimits.ScaleBaudRateMin:0}～{AcquisitionLimits.ScaleBaudRateMax:0} 之间。");
         }
-        if (settings.ScaleCaptureMilliseconds <= 0)
+        if (settings.ScaleCaptureMilliseconds < AcquisitionLimits.ScaleCaptureMillisecondsMin ||
+            settings.ScaleCaptureMilliseconds > AcquisitionLimits.ScaleCaptureMillisecondsMax)
         {
-            throw new ArgumentException("电子秤采集等待时间必须大于 0。");
+            throw new ArgumentException(
+                $"电子秤采集等待时间必须在 {AcquisitionLimits.ScaleCaptureMillisecondsMin:0}～{AcquisitionLimits.ScaleCaptureMillisecondsMax:0} ms 之间。");
         }
         if (string.IsNullOrWhiteSpace(settings.ReportOutputDirectory))
         {

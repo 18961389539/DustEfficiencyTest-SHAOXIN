@@ -68,6 +68,9 @@ public sealed partial class AddressChannelViewModel : ObservableObject
     [ObservableProperty]
     private string _probeRawText = string.Empty;
 
+    [ObservableProperty]
+    private string _probeTimeText = string.Empty;
+
     public bool IsDataTypeSelectable => !IsCoilChannel;
 
     public string ProbeButtonText => IsProbing ? "读取中…" : "试读";
@@ -101,6 +104,7 @@ public sealed partial class AddressChannelViewModel : ObservableObject
         IsProbeError = false;
         ProbeValueText = FormatProbeValue(readback);
         ProbeRawText = readback.RawRegisters;
+        ProbeTimeText = DateTime.Now.ToString("HH:mm:ss");
         HasProbeResult = true;
     }
 
@@ -109,6 +113,7 @@ public sealed partial class AddressChannelViewModel : ObservableObject
         IsProbeError = true;
         ProbeValueText = $"失败 - {message}";
         ProbeRawText = string.Empty;
+        ProbeTimeText = DateTime.Now.ToString("HH:mm:ss");
         HasProbeResult = true;
     }
 
@@ -118,6 +123,7 @@ public sealed partial class AddressChannelViewModel : ObservableObject
         HasProbeResult = false;
         ProbeValueText = string.Empty;
         ProbeRawText = string.Empty;
+        ProbeTimeText = string.Empty;
     }
 
     private string FormatProbeValue(PlcChannelReadback readback)

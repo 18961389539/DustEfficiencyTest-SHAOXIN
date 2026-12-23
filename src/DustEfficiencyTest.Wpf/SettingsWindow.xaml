@@ -5,363 +5,38 @@
                  xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
                  xmlns:mah="http://metro.mahapps.com/winfx/xaml/controls"
                  xmlns:vm="clr-namespace:DustEfficiencyTest.Wpf.ViewModels"
+                 xmlns:models="clr-namespace:DustEfficiencyTest.Core.Models;assembly=DustEfficiencyTest.Core"
+                 xmlns:views="clr-namespace:DustEfficiencyTest.Wpf.Views"
         mc:Ignorable="d"
         d:DataContext="{d:DesignInstance Type=vm:MainViewModel}"
         Title="系统设置 - 设备连接、测试参数与报表"
         Icon="Assets/AppIcon.ico"
-        GlowBrush="#1F6FEB"
-        NonActiveGlowBrush="#30363D"
-        WindowTitleBrush="#10161D"
+        GlowBrush="{StaticResource BrushAccentDeep}"
+        NonActiveGlowBrush="{StaticResource BrushBorder}"
+        WindowTitleBrush="{StaticResource BrushSurfaceDark}"
         TitleCharacterCasing="Normal"
         Height="860"
         Width="920"
         MinHeight="720"
         MinWidth="780"
         WindowStartupLocation="CenterOwner"
-        Background="#0D1117"
-        Foreground="#E6EDF3"
+        Background="{StaticResource BrushBackground}"
+        Foreground="{StaticResource BrushTextPrimary}"
         FontFamily="Microsoft YaHei UI, Microsoft YaHei, Segoe UI"
         ShowInTaskbar="False"
         Closing="OnClosing">
 
     <Window.Resources>
-        <Style x:Key="SettingsCardStyle" TargetType="Border">
-            <Setter Property="Background" Value="#161B22" />
-            <Setter Property="BorderBrush" Value="#30363D" />
-            <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="CornerRadius" Value="8" />
-            <Setter Property="Padding" Value="20" />
-        </Style>
-
-        <Style x:Key="FieldLabelStyle" TargetType="TextBlock">
-            <Setter Property="Foreground" Value="#AAB4BF" />
-            <Setter Property="FontSize" Value="12" />
-            <Setter Property="FontWeight" Value="SemiBold" />
-            <Setter Property="Margin" Value="0,0,0,6" />
-        </Style>
-
-        <Style x:Key="FieldErrorStyle" TargetType="TextBlock">
-            <Setter Property="Foreground" Value="#F85149" />
-            <Setter Property="FontSize" Value="10.5" />
-            <Setter Property="TextWrapping" Value="Wrap" />
-            <Setter Property="Margin" Value="0,5,0,0" />
-        </Style>
-
-        <Style x:Key="SettingsTabItemStyle" TargetType="TabItem">
-            <Setter Property="Foreground" Value="#8B949E" />
-            <Setter Property="Background" Value="Transparent" />
-            <Setter Property="FontWeight" Value="SemiBold" />
-            <Setter Property="Padding" Value="14,8" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="TabItem">
-                        <Border x:Name="TabBorder"
-                                Background="{TemplateBinding Background}"
-                                BorderBrush="Transparent"
-                                BorderThickness="0,0,0,2"
-                                Padding="{TemplateBinding Padding}">
-                            <ContentPresenter ContentSource="Header"
-                                              HorizontalAlignment="Center"
-                                              VerticalAlignment="Center" />
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsSelected" Value="True">
-                                <Setter TargetName="TabBorder" Property="BorderBrush" Value="#58A6FF" />
-                                <Setter Property="Foreground" Value="#E6EDF3" />
-                            </Trigger>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="TabBorder" Property="Background" Value="#161B22" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
-        <Style x:Key="SectionTitleStyle" TargetType="TextBlock">
-            <Setter Property="Foreground" Value="#E6EDF3" />
-            <Setter Property="FontSize" Value="16" />
-            <Setter Property="FontWeight" Value="Bold" />
-        </Style>
-
-        <Style x:Key="SectionDescriptionStyle" TargetType="TextBlock">
-            <Setter Property="Foreground" Value="#8B949E" />
-            <Setter Property="FontSize" Value="11.5" />
-            <Setter Property="Margin" Value="0,4,0,0" />
-            <Setter Property="TextWrapping" Value="Wrap" />
-        </Style>
-
-        <Style x:Key="AddressTableHeaderStyle" TargetType="Border">
-            <Setter Property="Background" Value="#0D1117" />
-            <Setter Property="BorderBrush" Value="#30363D" />
-            <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="CornerRadius" Value="5" />
-            <Setter Property="Padding" Value="11,7" />
-            <Setter Property="Margin" Value="0,0,0,6" />
-        </Style>
-
-        <Style x:Key="CompactGroupHeaderStyle" TargetType="Border">
-            <Setter Property="Background" Value="#10161D" />
-            <Setter Property="BorderBrush" Value="#30363D" />
-            <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="CornerRadius" Value="5" />
-            <Setter Property="Padding" Value="9,5" />
-            <Setter Property="Margin" Value="0,8,0,5" />
-        </Style>
-
-        <Style x:Key="AddressTextBoxStyle"
-               TargetType="TextBox"
-               BasedOn="{StaticResource DarkTextBoxStyle}">
-            <Setter Property="Padding" Value="9,6" />
-            <Setter Property="Height" Value="32" />
-            <Setter Property="FontFamily" Value="Consolas, Microsoft YaHei" />
-            <Setter Property="FontSize" Value="12" />
-            <Style.Triggers>
-                <DataTrigger Binding="{Binding IsValid}" Value="False">
-                    <Setter Property="BorderBrush" Value="#F85149" />
-                    <Setter Property="Background" Value="#231719" />
-                </DataTrigger>
-            </Style.Triggers>
-        </Style>
-
-        <DataTemplate x:Key="AddressChannelTemplate" DataType="{x:Type vm:AddressChannelViewModel}">
-            <Border Padding="8,4"
-                    Margin="0,0,0,3"
-                    CornerRadius="5"
-                    SnapsToDevicePixels="True">
-                <Border.Style>
-                    <Style TargetType="Border">
-                        <Setter Property="Background" Value="#111820" />
-                        <Setter Property="BorderBrush" Value="#30363D" />
-                        <Setter Property="BorderThickness" Value="1" />
-                        <Style.Triggers>
-                            <DataTrigger Binding="{Binding IsDetailExpanded}" Value="True">
-                                <Setter Property="BorderBrush" Value="#31527A" />
-                            </DataTrigger>
-                            <DataTrigger Binding="{Binding IsValid}" Value="False">
-                                <Setter Property="Background" Value="#1F1518" />
-                                <Setter Property="BorderBrush" Value="#713B3E" />
-                            </DataTrigger>
-                        </Style.Triggers>
-                    </Style>
-                </Border.Style>
-                <StackPanel>
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="185" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="108" />
-                            <ColumnDefinition Width="58" />
-                            <ColumnDefinition Width="48" />
-                        </Grid.ColumnDefinitions>
-
-                        <StackPanel Grid.Column="0" VerticalAlignment="Center">
-                            <TextBlock Text="{Binding Label}"
-                                       FontSize="12"
-                                       FontWeight="SemiBold"
-                                       Foreground="#E6EDF3"
-                                       TextTrimming="CharacterEllipsis" />
-                            <TextBlock Text="{Binding MetaText, Mode=OneWay}"
-                                       Foreground="#8B949E"
-                                       FontSize="10"
-                                       Margin="0,1,0,0"
-                                       TextTrimming="CharacterEllipsis"
-                                       ToolTip="{Binding MetaText, Mode=OneWay}" />
-                        </StackPanel>
-
-                        <TextBox Grid.Column="1"
-                                 Text="{Binding AddressText, UpdateSourceTrigger=PropertyChanged}"
-                                 Style="{StaticResource AddressTextBoxStyle}"
-                                 Height="28"
-                                 Padding="7,3"
-                                 FontSize="11.5"
-                                 Margin="0,0,8,0"
-                                 VerticalContentAlignment="Center"
-                                 ToolTip="输入 PLC 地址，如 D3000；也可直接输入 Modbus 地址，如 0x0BB8 或 4x03001。" />
-
-                        <ComboBox Grid.Column="2"
-                                  ItemsSource="{Binding AvailableDataTypes}"
-                                  SelectedItem="{Binding DataType}"
-                                  Style="{StaticResource StandardComboBoxStyle}"
-                                  Height="28"
-                                  FontSize="11.5"
-                                  Visibility="{Binding IsDataTypeSelectable, Converter={StaticResource BoolToVisibilityConverter}}"
-                                  ToolTip="请选择与 PLC 程序中变量完全一致的数据类型；触发、次数、距离和位置通道仅支持整数类型（线圈固定 BOOL）。" />
-
-                        <Border Grid.Column="2"
-                                Height="28"
-                                Background="#0D1117"
-                                BorderBrush="#284567"
-                                BorderThickness="1"
-                                CornerRadius="4"
-                                Visibility="{Binding IsCoilChannel, Converter={StaticResource BoolToVisibilityConverter}}"
-                                ToolTip="线圈地址按 FC01 按位读取，信号固定为 BOOL，不使用数据类型。">
-                            <TextBlock Text="线圈 · BOOL"
-                                       Foreground="#79B8FF"
-                                       FontSize="11"
-                                       FontWeight="SemiBold"
-                                       HorizontalAlignment="Center"
-                                       VerticalAlignment="Center" />
-                        </Border>
-
-                        <Button Grid.Column="3"
-                                Content="{Binding ProbeButtonText, Mode=OneWay}"
-                                Command="{Binding DataContext.TestChannelReadCommand, RelativeSource={RelativeSource AncestorType={x:Type mah:MetroWindow}}}"
-                                CommandParameter="{Binding}"
-                                Style="{StaticResource SecondaryButtonStyle}"
-                                MinWidth="0"
-                                MinHeight="0"
-                                Height="24"
-                                Padding="4,0"
-                                Margin="6,0,0,0"
-                                FontSize="10.5"
-                                VerticalAlignment="Center"
-                                AutomationProperties.Name="{Binding Label, StringFormat=试读通道 {0}}"
-                                ToolTip="单独连接 PLC 读取此通道一次；不影响当前主连接和采集，结果仅显示在本卡片。" />
-
-                        <Button Grid.Column="4"
-                                Content="{Binding DetailToggleText, Mode=OneWay}"
-                                Command="{Binding DataContext.ToggleChannelDetailsCommand, RelativeSource={RelativeSource AncestorType={x:Type mah:MetroWindow}}}"
-                                CommandParameter="{Binding}"
-                                Style="{StaticResource SecondaryButtonStyle}"
-                                MinWidth="0"
-                                MinHeight="0"
-                                Height="24"
-                                Padding="4,0"
-                                Margin="6,0,0,0"
-                                FontSize="10.5"
-                                VerticalAlignment="Center"
-                                ToolTip="展开 / 收起该通道的 Modbus 映射详情" />
-                    </Grid>
-
-                    <TextBlock Text="{Binding ValidationError}"
-                               Foreground="#F85149"
-                               FontSize="10.5"
-                               FontWeight="SemiBold"
-                               TextWrapping="Wrap"
-                               Margin="185,4,0,0">
-                        <TextBlock.Style>
-                            <Style TargetType="TextBlock">
-                                <Setter Property="Visibility" Value="Collapsed" />
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding IsValid}" Value="False">
-                                        <Setter Property="Visibility" Value="Visible" />
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </TextBlock.Style>
-                    </TextBlock>
-
-                    <Border Margin="185,4,0,0"
-                            Padding="7,4"
-                            BorderThickness="1"
-                            CornerRadius="4"
-                            Visibility="{Binding HasProbeResult, Converter={StaticResource BoolToVisibilityConverter}}">
-                        <Border.Style>
-                            <Style TargetType="Border">
-                                <Setter Property="Background" Value="#0D1A14" />
-                                <Setter Property="BorderBrush" Value="#2A4A37" />
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding IsProbeError}" Value="True">
-                                        <Setter Property="Background" Value="#1F1518" />
-                                        <Setter Property="BorderBrush" Value="#713B3E" />
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </Border.Style>
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <Ellipse Width="5"
-                                         Height="5"
-                                         Margin="0,0,6,0"
-                                         VerticalAlignment="Center">
-                                    <Ellipse.Style>
-                                        <Style TargetType="Ellipse">
-                                            <Setter Property="Fill" Value="#3FB950" />
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding IsProbeError}" Value="True">
-                                                    <Setter Property="Fill" Value="#F85149" />
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </Ellipse.Style>
-                                </Ellipse>
-                                <TextBlock Text="试读："
-                                           Foreground="#8B949E"
-                                           FontSize="10.5"
-                                           VerticalAlignment="Center" />
-                                <TextBlock Text="{Binding ProbeValueText, Mode=OneWay}"
-                                           FontSize="10.5"
-                                           FontFamily="Consolas, Microsoft YaHei"
-                                           FontWeight="SemiBold"
-                                           VerticalAlignment="Center"
-                                           MaxWidth="300"
-                                           TextTrimming="CharacterEllipsis"
-                                           ToolTip="{Binding ProbeValueText, Mode=OneWay}">
-                                    <TextBlock.Style>
-                                        <Style TargetType="TextBlock">
-                                            <Setter Property="Foreground" Value="#7EE787" />
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding IsProbeError}" Value="True">
-                                                    <Setter Property="Foreground" Value="#FF7B72" />
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </TextBlock.Style>
-                                </TextBlock>
-                            </StackPanel>
-                            <TextBlock Grid.Column="1"
-                                       Text="{Binding ProbeRawText, Mode=OneWay, StringFormat=原始：{0}}"
-                                       Foreground="#8B949E"
-                                       FontSize="10"
-                                       FontFamily="Consolas, Microsoft YaHei"
-                                       Margin="12,0,0,0"
-                                       VerticalAlignment="Center"
-                                       TextTrimming="CharacterEllipsis" />
-                        </Grid>
-                    </Border>
-
-                    <Border Margin="185,5,0,0"
-                            Padding="8,5"
-                            Background="#0D1117"
-                            BorderBrush="#30363D"
-                            BorderThickness="1"
-                            CornerRadius="4"
-                            Visibility="{Binding IsDetailExpanded, Converter={StaticResource BoolToVisibilityConverter}}">
-                        <StackPanel>
-                            <TextBlock Text="Modbus 映射"
-                                       Foreground="#8B949E"
-                                       FontSize="10"
-                                       FontWeight="SemiBold"
-                                       Margin="0,0,0,2" />
-                            <TextBlock Text="{Binding ModbusMappingText}"
-                                       FontSize="10.5"
-                                       TextWrapping="Wrap">
-                                <TextBlock.Style>
-                                    <Style TargetType="TextBlock">
-                                        <Setter Property="Foreground" Value="#79B8FF" />
-                                        <Style.Triggers>
-                                            <DataTrigger Binding="{Binding IsValid}" Value="False">
-                                                <Setter Property="Foreground" Value="#F85149" />
-                                                <Setter Property="FontWeight" Value="SemiBold" />
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </TextBlock.Style>
-                            </TextBlock>
-                        </StackPanel>
-                    </Border>
-                </StackPanel>
-            </Border>
-        </DataTemplate>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="/DustEfficiencyTest.Wpf;component/Themes/SettingsTheme.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
     </Window.Resources>
 
     <mah:MetroWindow.InputBindings>
         <KeyBinding Key="S" Modifiers="Control" Command="{Binding SaveAndApplyConfigCommand}" />
+        <KeyBinding Key="S" Modifiers="Control+Shift" Command="{Binding SaveAndApplyAndCloseCommand}" />
         <KeyBinding Key="T" Modifiers="Control" Command="{Binding TestSettingsConnectionCommand}" />
         <KeyBinding Key="R" Modifiers="Control" Command="{Binding TestSettingsReadOnceCommand}" />
     </mah:MetroWindow.InputBindings>
@@ -374,8 +49,8 @@
         </Grid.RowDefinitions>
 
         <Border Grid.Row="0"
-                Background="#10161D"
-                BorderBrush="#30363D"
+                Background="{StaticResource BrushSurfaceDark}"
+                BorderBrush="{StaticResource BrushBorder}"
                 BorderThickness="0,0,0,1"
                 Padding="24,18">
             <DockPanel LastChildFill="False">
@@ -383,11 +58,11 @@
                     <TextBlock Text="系统设置"
                                FontSize="24"
                                FontWeight="Bold"
-                               Foreground="#E6EDF3" />
+                               Foreground="{StaticResource BrushTextPrimary}" />
                     <TextBlock Text="修改连接或计算参数后，可先测试；确认无误再保存并应用。"
                                Margin="0,5,0,0"
                                FontSize="12"
-                               Foreground="#8B949E" />
+                               Foreground="{StaticResource BrushTextMuted}" />
                 </StackPanel>
                 <StackPanel DockPanel.Dock="Right"
                             Orientation="Horizontal"
@@ -397,19 +72,19 @@
                             Margin="0,0,8,0">
                         <Border.Style>
                             <Style TargetType="Border">
-                                <Setter Property="Background" Value="#15251B" />
-                                <Setter Property="BorderBrush" Value="#2EA043" />
+                                <Setter Property="Background" Value="{StaticResource BrushSuccessChipBackground}" />
+                                <Setter Property="BorderBrush" Value="{StaticResource BrushSuccess}" />
                                 <Setter Property="BorderThickness" Value="1" />
                                 <Style.Triggers>
                                     <DataTrigger Binding="{Binding IsSettingsDirty}" Value="True">
-                                        <Setter Property="Background" Value="#2A2111" />
-                                        <Setter Property="BorderBrush" Value="#9E6A03" />
+                                        <Setter Property="Background" Value="{StaticResource BrushWarningBackground}" />
+                                        <Setter Property="BorderBrush" Value="{StaticResource BrushWarningBorder}" />
                                     </DataTrigger>
                                 </Style.Triggers>
                             </Style>
                         </Border.Style>
                         <TextBlock Text="{Binding SettingsDirtyStatusText, Mode=OneWay}"
-                                   Foreground="#E6EDF3"
+                                   Foreground="{StaticResource BrushTextPrimary}"
                                    FontSize="11"
                                    FontWeight="SemiBold" />
                     </Border>
@@ -417,19 +92,19 @@
                             Padding="10,4">
                         <Border.Style>
                             <Style TargetType="Border">
-                                <Setter Property="Background" Value="#132A43" />
-                                <Setter Property="BorderBrush" Value="#2F5D8A" />
+                                <Setter Property="Background" Value="{StaticResource BrushAccentSoftBackground}" />
+                                <Setter Property="BorderBrush" Value="{StaticResource BrushAccentSoftBorder}" />
                                 <Setter Property="BorderThickness" Value="1" />
                                 <Style.Triggers>
                                     <DataTrigger Binding="{Binding IsSettingsConfigurationValid}" Value="False">
-                                        <Setter Property="Background" Value="#2A1619" />
-                                        <Setter Property="BorderBrush" Value="#F85149" />
+                                        <Setter Property="Background" Value="{StaticResource BrushDangerChipBackground}" />
+                                        <Setter Property="BorderBrush" Value="{StaticResource BrushDanger}" />
                                     </DataTrigger>
                                 </Style.Triggers>
                             </Style>
                         </Border.Style>
                         <TextBlock Text="{Binding SettingsValidationSummary, Mode=OneWay}"
-                                   Foreground="#E6EDF3"
+                                   Foreground="{StaticResource BrushTextPrimary}"
                                    FontSize="11"
                                    FontWeight="SemiBold" />
                     </Border>
@@ -444,7 +119,8 @@
                             Padding="9,0"
                             Margin="8,0,0,0"
                             FontSize="11"
-                            ToolTip="切换到第一个错误所在页签，并滚动聚焦到对应设置项" />
+                            AutomationProperties.Name="定位下一个配置错误"
+                            ToolTip="逐个切换到下一个错误所在页签，并滚动聚焦到对应设置项；修复后会自动从剩余错误继续" />
                 </StackPanel>
             </DockPanel>
         </Border>
@@ -456,722 +132,78 @@
                     Padding="0"
                     Margin="22,10,22,14">
             <TabItem x:Name="CommunicationTab"
-                     Header="通讯与采集"
+                     AutomationProperties.Name="通讯与采集"
                      Style="{StaticResource SettingsTabItemStyle}">
-                <ScrollViewer VerticalScrollBarVisibility="Auto"
-                              HorizontalScrollBarVisibility="Disabled"
-                              Padding="0,12,0,0">
-                    <StackPanel>
-                        <Border Style="{StaticResource SettingsCardStyle}">
-                            <StackPanel>
-                                <DockPanel Margin="0,0,0,16" LastChildFill="False">
-                                    <StackPanel DockPanel.Dock="Left">
-                                        <TextBlock Text="通讯与采集"
-                                                   Style="{StaticResource SectionTitleStyle}" />
-                                        <TextBlock Text="配置 PLC 连接、数据格式和读取频率；保存后系统会自动重新连接。"
-                                                   Style="{StaticResource SectionDescriptionStyle}" />
-                                    </StackPanel>
-                                    <Border DockPanel.Dock="Right"
-                                            Background="#0D1117"
-                                            BorderBrush="#30363D"
-                                            BorderThickness="1"
-                                            CornerRadius="5"
-                                            Padding="8,4"
-                                            VerticalAlignment="Center">
-                                        <TextBlock Text="Modbus TCP"
-                                                   Foreground="#8B949E"
-                                                   FontSize="10"
-                                                   FontWeight="SemiBold" />
-                                    </Border>
-                                </DockPanel>
-
-                                <UniformGrid Columns="2" Rows="3">
-                                    <StackPanel Margin="0,0,8,12">
-                                        <TextBlock Text="PLC IP 地址"
-                                                   Style="{StaticResource FieldLabelStyle}" />
-                                        <TextBox x:Name="IpAddressTextBox"
-                                                 Text="{Binding IpAddress, UpdateSourceTrigger=PropertyChanged}"
-                                                 mah:TextBoxHelper.Watermark="例如：192.168.6.6"
-                                                 mah:TextBoxHelper.ClearTextButton="True"
-                                                 Style="{StaticResource DarkTextBoxStyle}"
-                                                 BorderBrush="{Binding HasIpAddressValidationError, Converter={StaticResource ValidationErrorToBrushConverter}}"
-                                                 Height="32"
-                                                 VerticalContentAlignment="Center"
-                                                 Padding="9,5"
-                                                 ToolTip="输入当前电脑能够访问的 PLC IP 地址。例如 192.168.6.6。" />
-                                        <TextBlock Text="{Binding IpAddressValidationMessage, Mode=OneWay}"
-                                                   Style="{StaticResource FieldErrorStyle}"
-                                                   Visibility="{Binding HasIpAddressValidationError, Converter={StaticResource BoolToVisibilityConverter}}" />
-                                    </StackPanel>
-
-                                    <StackPanel Margin="8,0,0,12">
-                                        <TextBlock Text="Modbus TCP 端口"
-                                                   Style="{StaticResource FieldLabelStyle}" />
-                                        <mah:NumericUpDown x:Name="PortNumericUpDown"
-                                                           Value="{Binding Port, UpdateSourceTrigger=PropertyChanged}"
-                                                           Minimum="1"
-                                                           Maximum="65535"
-                                                           Interval="1"
-                                                           StringFormat="F0"
-                                                           BorderBrush="{Binding HasPortValidationError, Converter={StaticResource ValidationErrorToBrushConverter}}"
-                                                           Height="32"
-                                                           VerticalContentAlignment="Center"
-                                                           InterceptMouseWheel="False"
-                                                           ToolTip="Modbus TCP 通常使用 502；仅在 PLC 端口被修改时调整。" />
-                                        <TextBlock Text="{Binding PortValidationMessage, Mode=OneWay}"
-                                                   Style="{StaticResource FieldErrorStyle}"
-                                                   Visibility="{Binding HasPortValidationError, Converter={StaticResource BoolToVisibilityConverter}}" />
-                                    </StackPanel>
-
-                                    <StackPanel Margin="0,0,8,12">
-                                        <TextBlock Text="从站号（Unit ID）"
-                                                   Style="{StaticResource FieldLabelStyle}" />
-                                        <mah:NumericUpDown x:Name="SlaveIdNumericUpDown"
-                                                           Value="{Binding SlaveId, UpdateSourceTrigger=PropertyChanged}"
-                                                           Minimum="1"
-                                                           Maximum="247"
-                                                           Interval="1"
-                                                           StringFormat="F0"
-                                                           BorderBrush="{Binding HasSlaveIdValidationError, Converter={StaticResource ValidationErrorToBrushConverter}}"
-                                                           Height="32"
-                                                           VerticalContentAlignment="Center"
-                                                           InterceptMouseWheel="False"
-                                                           ToolTip="PLC 的 Modbus 从站编号，范围 1～247，通常为 1。" />
-                                        <TextBlock Text="{Binding SlaveIdValidationMessage, Mode=OneWay}"
-                                                   Style="{StaticResource FieldErrorStyle}"
-                                                   Visibility="{Binding HasSlaveIdValidationError, Converter={StaticResource BoolToVisibilityConverter}}" />
-                                    </StackPanel>
-
-                                    <StackPanel Margin="8,0,0,12">
-                                        <TextBlock Text="PLC 系列"
-                                                   Style="{StaticResource FieldLabelStyle}" />
-                                        <ComboBox ItemsSource="{Binding PlcSeriesOptions}"
-                                                  SelectedItem="{Binding SelectedPlcSeries}"
-                                                  Style="{StaticResource StandardComboBoxStyle}"
-                                                  ToolTip="不同 PLC 系列的软元件地址映射不同，请按实际设备型号选择。" />
-                                    </StackPanel>
-
-                                    <StackPanel Margin="0,0,8,0">
-                                        <TextBlock Text="32 位数据字节序"
-                                                   Style="{StaticResource FieldLabelStyle}" />
-                                        <ComboBox ItemsSource="{Binding ByteOrderOptions}"
-                                                  SelectedItem="{Binding SelectedByteOrder}"
-                                                  Style="{StaticResource StandardComboBoxStyle}"
-                                                  ToolTip="影响 Int32、UInt32 和 Float32 数据的解析顺序，必须与 PLC 实际字节顺序一致。" />
-                                    </StackPanel>
-
-                                    <StackPanel Margin="8,0,0,0">
-                                        <TextBlock Text="读取间隔（ms）"
-                                                   Style="{StaticResource FieldLabelStyle}" />
-                                        <mah:NumericUpDown x:Name="SampleIntervalNumericUpDown"
-                                                           Value="{Binding SampleIntervalMs, UpdateSourceTrigger=PropertyChanged}"
-                                                           Minimum="20"
-                                                           Maximum="60000"
-                                                           Interval="10"
-                                                           StringFormat="F0"
-                                                           BorderBrush="{Binding HasSampleIntervalValidationError, Converter={StaticResource ValidationErrorToBrushConverter}}"
-                                                           Height="32"
-                                                           VerticalContentAlignment="Center"
-                                                           InterceptMouseWheel="False"
-                                                           ToolTip="每隔多久读取一次 PLC。数值越小曲线越密集，也会增加 PLC 与网络负载；一般使用 100 ms。" />
-                                        <TextBlock Text="{Binding SampleIntervalValidationMessage, Mode=OneWay}"
-                                                   Style="{StaticResource FieldErrorStyle}"
-                                                   Visibility="{Binding HasSampleIntervalValidationError, Converter={StaticResource BoolToVisibilityConverter}}" />
-                                    </StackPanel>
-                                </UniformGrid>
-
-                                <Border Background="#10161D"
-                                        BorderBrush="#30363D"
-                                        BorderThickness="1"
-                                        CornerRadius="6"
-                                        Padding="11,10"
-                                        Margin="0,16,0,0">
-                                    <DockPanel LastChildFill="False">
-                                        <mah:ToggleSwitch DockPanel.Dock="Left"
-                                                          Header="使用内置模拟 PLC"
-                                                          IsOn="{Binding UseSimulator}"
-                                                          OnContent="已启用"
-                                                          OffContent="未启用"
-                                                          FontWeight="SemiBold"
-                                                          VerticalAlignment="Center" />
-                                        <TextBlock DockPanel.Dock="Right"
-                                                   Text="使用程序内置数据源，不读取真实 PLC；此设置需保存后生效。"
-                                                   Foreground="#8B949E"
-                                                   FontSize="11"
-                                                   TextWrapping="Wrap"
-                                                   MaxWidth="420"
-                                                   VerticalAlignment="Center"
-                                                   HorizontalAlignment="Right"
-                                                   Margin="16,0,0,0" />
-                                    </DockPanel>
-                                </Border>
-                            </StackPanel>
-                        </Border>
-
-                        <Border Style="{StaticResource SettingsCardStyle}"
-                                Margin="0,14,0,0">
-                            <StackPanel>
-                                <TextBlock Text="连接与数据读取测试"
-                                           Style="{StaticResource SectionTitleStyle}" />
-                                <TextBlock Text="使用此页当前参数建立临时连接，不会保存配置，也不会中断主界面正在运行的通讯。"
-                                           Style="{StaticResource SectionDescriptionStyle}" />
-                                <Grid Margin="0,14,0,0">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="10" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <Button Grid.Column="0"
-                                            Content="仅测试连接"
-                                            Command="{Binding TestSettingsConnectionCommand}"
-                                            Style="{StaticResource PrimaryButtonStyle}"
-                                            MinHeight="34"
-                                            AutomationProperties.AcceleratorKey="Ctrl+T"
-                                            ToolTip="检查当前参数能否连接 PLC；不会保存设置或影响当前运行连接 (Ctrl+T)" />
-                                    <Button Grid.Column="2"
-                                            Content="连接后读取一次"
-                                            Command="{Binding TestSettingsReadOnceCommand}"
-                                            Style="{StaticResource SecondaryButtonStyle}"
-                                            MinHeight="34"
-                                            AutomationProperties.AcceleratorKey="Ctrl+R"
-                                            ToolTip="临时连接并读取一次触发、次数、距离及四条曲线数据；不会正式开始采集 (Ctrl+R)" />
-                                </Grid>
-                                <Border CornerRadius="6"
-                                        Padding="11,9"
-                                        Margin="0,12,0,0">
-                                    <Border.Style>
-                                        <Style TargetType="Border">
-                                            <Setter Property="Background" Value="#10161D" />
-                                            <Setter Property="BorderBrush" Value="#30363D" />
-                                            <Setter Property="BorderThickness" Value="1" />
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding SettingsProbeSucceeded}" Value="True">
-                                                    <Setter Property="Background" Value="#101F18" />
-                                                    <Setter Property="BorderBrush" Value="#2EA043" />
-                                                </DataTrigger>
-                                                <DataTrigger Binding="{Binding SettingsProbeFailed}" Value="True">
-                                                    <Setter Property="Background" Value="#241619" />
-                                                    <Setter Property="BorderBrush" Value="#713B3E" />
-                                                </DataTrigger>
-                                                <DataTrigger Binding="{Binding IsRunningSettingsProbe}" Value="True">
-                                                    <Setter Property="BorderBrush" Value="#388BFD" />
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </Border.Style>
-                                    <Grid>
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <TextBlock Text="{Binding SettingsProbeMessage, Mode=OneWay}"
-                                                   Foreground="#AAB4BF"
-                                                   FontSize="11"
-                                                   TextWrapping="Wrap"
-                                                   VerticalAlignment="Center"
-                                                   ToolTip="{Binding SettingsProbeMessage}" />
-                                        <ProgressBar Grid.Column="1"
-                                                     Width="86"
-                                                     Height="5"
-                                                     IsIndeterminate="True"
-                                                     Margin="12,0,0,0"
-                                                     VerticalAlignment="Center"
-                                                     Visibility="{Binding IsRunningSettingsProbe, Converter={StaticResource BoolToVisibilityConverter}}" />
-                                    </Grid>
-                                </Border>
-                            </StackPanel>
+                <TabItem.Header>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Text="通讯与采集" Foreground="{StaticResource BrushTextHeader}" VerticalAlignment="Center" />
+                        <Border Background="{StaticResource BrushDanger}"
+                                CornerRadius="8"
+                                Padding="5,1"
+                                Margin="6,0,0,0"
+                                VerticalAlignment="Center"
+                                Visibility="{Binding CommunicationTabHasErrors, Converter={StaticResource BoolToVisibilityConverter}}"
+                                ToolTip="本页有需要修正的配置错误">
+                            <TextBlock Text="{Binding CommunicationErrorBadgeText, Mode=OneWay}"
+                                       Foreground="{StaticResource BrushBackground}"
+                                       FontSize="11"
+                                       FontWeight="Bold" />
                         </Border>
                     </StackPanel>
-                </ScrollViewer>
+                </TabItem.Header>
+                <views:CommunicationSettingsView x:Name="CommunicationView" />
             </TabItem>
 
             <TabItem x:Name="PlcAddressTab"
-                     Header="PLC 地址"
+                     AutomationProperties.Name="PLC 地址"
                      Style="{StaticResource SettingsTabItemStyle}">
-                <ScrollViewer VerticalScrollBarVisibility="Auto"
-                              HorizontalScrollBarVisibility="Disabled"
-                              Padding="0,12,0,0">
-                    <StackPanel>
-                        <DockPanel Margin="4,0,0,10" LastChildFill="True">
-                            <StackPanel DockPanel.Dock="Right"
-                                        Orientation="Horizontal"
-                                        VerticalAlignment="Center"
-                                        Margin="12,0,0,0">
-                                <Button x:Name="RestoreDefaultAddressesButton"
-                                        Content="恢复默认地址"
-                                        Command="{Binding RestoreDefaultAddressesCommand}"
-                                        Style="{StaticResource SecondaryButtonStyle}"
-                                        MinHeight="0"
-                                        Height="28"
-                                        Padding="10,0"
-                                        FontSize="11.5"
-                                        Margin="0,0,8,0"
-                                        ToolTip="将所有 PLC 地址与数据类型恢复为默认值；仅修改当前设置，保存后生效" />
-                                <Button x:Name="ImportSettingsProfileButton"
-                                        Content="导入配置"
-                                        Command="{Binding ImportSettingsProfileCommand}"
-                                        Style="{StaticResource SecondaryButtonStyle}"
-                                        MinHeight="0"
-                                        Height="28"
-                                        Padding="10,0"
-                                        FontSize="11.5"
-                                        Margin="0,0,8,0"
-                                        ToolTip="从 JSON 文件导入完整设置配置；保存前不会影响当前运行连接" />
-                                <Button x:Name="ExportSettingsProfileButton"
-                                        Content="导出配置"
-                                        Command="{Binding ExportSettingsProfileCommand}"
-                                        Style="{StaticResource SecondaryButtonStyle}"
-                                        MinHeight="0"
-                                        Height="28"
-                                        Padding="10,0"
-                                        FontSize="11.5"
-                                        ToolTip="将当前完整设置配置导出为 JSON 文件" />
-                            </StackPanel>
-                            <StackPanel>
-                                <TextBlock Text="PLC 数据地址"
-                                           Style="{StaticResource SectionTitleStyle}" />
-                                <TextBlock Text="地址决定每个通道读取哪个 PLC 变量；数据类型必须与 PLC 程序一致，转换结果会即时显示。"
-                                           Style="{StaticResource SectionDescriptionStyle}" />
-                            </StackPanel>
-                        </DockPanel>
-
-                        <Border Background="#10161D"
-                                BorderBrush="#30363D"
-                                BorderThickness="1"
+                <TabItem.Header>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Text="PLC 地址" Foreground="{StaticResource BrushTextHeader}" VerticalAlignment="Center" />
+                        <Border Background="{StaticResource BrushDanger}"
                                 CornerRadius="8"
-                                Padding="12"
-                                Margin="0,0,0,12">
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="28" />
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="28" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-
-                                <Border Grid.Column="0"
-                                        Background="#0D1117"
-                                        BorderBrush="#30363D"
-                                        BorderThickness="1"
-                                        CornerRadius="6"
-                                        Padding="10,8">
-                                    <Grid>
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="Auto" />
-                                            <ColumnDefinition Width="*" />
-                                        </Grid.ColumnDefinitions>
-                                        <Border Width="22"
-                                                Height="22"
-                                                CornerRadius="11"
-                                                Background="#132A43"
-                                                BorderBrush="#2F5D8A"
-                                                BorderThickness="1"
-                                                VerticalAlignment="Top"
-                                                Margin="0,1,8,0">
-                                            <TextBlock Text="1"
-                                                       Foreground="#79B8FF"
-                                                       FontSize="11"
-                                                       FontWeight="SemiBold"
-                                                       HorizontalAlignment="Center"
-                                                       VerticalAlignment="Center" />
-                                        </Border>
-                                        <StackPanel Grid.Column="1">
-                                            <TextBlock Text="触发采集"
-                                                       Foreground="#E6EDF3"
-                                                       FontSize="12"
-                                                       FontWeight="SemiBold" />
-                                            <TextBlock Text="压力允许采集：1 开始 / 0 停止"
-                                                       Foreground="#8B949E"
-                                                       FontSize="10.5"
-                                                       TextWrapping="Wrap"
-                                                       Margin="0,3,0,0" />
-                                        </StackPanel>
-                                    </Grid>
-                                </Border>
-
-                                <TextBlock Grid.Column="1"
-                                           Text="→"
-                                           Foreground="#58A6FF"
-                                           FontSize="16"
-                                           HorizontalAlignment="Center"
-                                           VerticalAlignment="Center" />
-
-                                <Border Grid.Column="2"
-                                        Background="#0D1117"
-                                        BorderBrush="#30363D"
-                                        BorderThickness="1"
-                                        CornerRadius="6"
-                                        Padding="10,8">
-                                    <Grid>
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="Auto" />
-                                            <ColumnDefinition Width="*" />
-                                        </Grid.ColumnDefinitions>
-                                        <Border Width="22"
-                                                Height="22"
-                                                CornerRadius="11"
-                                                Background="#2A2111"
-                                                BorderBrush="#6E5200"
-                                                BorderThickness="1"
-                                                VerticalAlignment="Top"
-                                                Margin="0,1,8,0">
-                                            <TextBlock Text="2"
-                                                       Foreground="#E3B341"
-                                                       FontSize="11"
-                                                       FontWeight="SemiBold"
-                                                       HorizontalAlignment="Center"
-                                                       VerticalAlignment="Center" />
-                                        </Border>
-                                        <StackPanel Grid.Column="1">
-                                            <TextBlock Text="次数切换曲线"
-                                                       Foreground="#E6EDF3"
-                                                       FontSize="12"
-                                                       FontWeight="SemiBold" />
-                                            <TextBlock Text="吸尘次数递增叠加；重置开启新测试"
-                                                       Foreground="#8B949E"
-                                                       FontSize="10.5"
-                                                       TextWrapping="Wrap"
-                                                       Margin="0,3,0,0" />
-                                        </StackPanel>
-                                    </Grid>
-                                </Border>
-
-                                <TextBlock Grid.Column="3"
-                                           Text="→"
-                                           Foreground="#58A6FF"
-                                           FontSize="16"
-                                           HorizontalAlignment="Center"
-                                           VerticalAlignment="Center" />
-
-                                <Border Grid.Column="4"
-                                        Background="#0D1117"
-                                        BorderBrush="#30363D"
-                                        BorderThickness="1"
-                                        CornerRadius="6"
-                                        Padding="10,8">
-                                    <Grid>
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="Auto" />
-                                            <ColumnDefinition Width="*" />
-                                        </Grid.ColumnDefinitions>
-                                        <Border Width="22"
-                                                Height="22"
-                                                CornerRadius="11"
-                                                Background="#10271C"
-                                                BorderBrush="#2A4A37"
-                                                BorderThickness="1"
-                                                VerticalAlignment="Top"
-                                                Margin="0,1,8,0">
-                                            <TextBlock Text="3"
-                                                       Foreground="#7EE787"
-                                                       FontSize="11"
-                                                       FontWeight="SemiBold"
-                                                       HorizontalAlignment="Center"
-                                                       VerticalAlignment="Center" />
-                                        </Border>
-                                        <StackPanel Grid.Column="1">
-                                            <TextBlock Text="位置过滤"
-                                                       Foreground="#E6EDF3"
-                                                       FontSize="12"
-                                                       FontWeight="SemiBold" />
-                                            <TextBlock Text="仅绘制 起始位置 &lt; 距离 &lt; 结束位置 的点"
-                                                       Foreground="#8B949E"
-                                                       FontSize="10.5"
-                                                       TextWrapping="Wrap"
-                                                       Margin="0,3,0,0" />
-                                        </StackPanel>
-                                    </Grid>
-                                </Border>
-                            </Grid>
-                        </Border>
-
-                        <Border Style="{StaticResource SettingsCardStyle}">
-                            <StackPanel>
-                                <Border Style="{StaticResource AddressTableHeaderStyle}"
-                                        Padding="8,5"
-                                        Margin="0,0,0,4">
-                                    <Grid>
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="185" />
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="108" />
-                                            <ColumnDefinition Width="58" />
-                                            <ColumnDefinition Width="48" />
-                                        </Grid.ColumnDefinitions>
-                                        <TextBlock Text="通道 / 角色"
-                                                   Foreground="#8B949E"
-                                                   FontSize="10.5"
-                                                   FontWeight="SemiBold" />
-                                        <TextBlock Grid.Column="1"
-                                                   Text="PLC 地址"
-                                                   Foreground="#8B949E"
-                                                   FontSize="10.5"
-                                                   FontWeight="SemiBold"
-                                                   Margin="0,0,8,0" />
-                                        <TextBlock Grid.Column="2"
-                                                   Text="数据类型"
-                                                   Foreground="#8B949E"
-                                                   FontSize="10.5"
-                                                   FontWeight="SemiBold" />
-                                        <TextBlock Grid.Column="3"
-                                                   Grid.ColumnSpan="2"
-                                                   Text="操作"
-                                                   Foreground="#8B949E"
-                                                   FontSize="10.5"
-                                                   FontWeight="SemiBold"
-                                                   Margin="6,0,0,0" />
-                                    </Grid>
-                                </Border>
-
-                                <Border Style="{StaticResource CompactGroupHeaderStyle}">
-                                    <DockPanel>
-                                        <TextBlock Text="控制信号"
-                                                   Foreground="#E6EDF3"
-                                                   FontSize="12"
-                                                   FontWeight="SemiBold" />
-                                        <TextBlock Text="控制测试开始与结束，以及曲线编号的切换"
-                                                   Foreground="#8B949E"
-                                                   FontSize="10.5"
-                                                   Margin="12,0,0,0"
-                                                   VerticalAlignment="Center"
-                                                   TextTrimming="CharacterEllipsis" />
-                                    </DockPanel>
-                                </Border>
-
-                                <ContentControl x:Name="TriggerChannelCard"
-                                                Content="{Binding TriggerChannel}"
-                                                ContentTemplate="{StaticResource AddressChannelTemplate}" />
-                                <ContentControl x:Name="CycleCountChannelCard"
-                                                Content="{Binding CycleCountChannel}"
-                                                ContentTemplate="{StaticResource AddressChannelTemplate}" />
-
-                                <Border Style="{StaticResource CompactGroupHeaderStyle}">
-                                    <DockPanel>
-                                        <TextBlock Text="测量通道"
-                                                   Foreground="#E6EDF3"
-                                                   FontSize="12"
-                                                   FontWeight="SemiBold" />
-                                        <TextBlock Text="距离作为曲线 X 轴，压力、电压、电流、功率分别绘制四条曲线"
-                                                   Foreground="#8B949E"
-                                                   FontSize="10.5"
-                                                   Margin="12,0,0,0"
-                                                   VerticalAlignment="Center"
-                                                   TextTrimming="CharacterEllipsis" />
-                                    </DockPanel>
-                                </Border>
-
-                                <ContentControl x:Name="DistanceChannelCard"
-                                                Content="{Binding DistanceChannel}"
-                                                ContentTemplate="{StaticResource AddressChannelTemplate}" />
-                                <ContentControl x:Name="PressureChannelCard"
-                                                Content="{Binding PressureChannel}"
-                                                ContentTemplate="{StaticResource AddressChannelTemplate}" />
-                                <ContentControl x:Name="VoltageChannelCard"
-                                                Content="{Binding VoltageChannel}"
-                                                ContentTemplate="{StaticResource AddressChannelTemplate}" />
-                                <ContentControl x:Name="CurrentChannelCard"
-                                                Content="{Binding CurrentChannel}"
-                                                ContentTemplate="{StaticResource AddressChannelTemplate}" />
-                                <ContentControl x:Name="PowerChannelCard"
-                                                Content="{Binding PowerChannel}"
-                                                ContentTemplate="{StaticResource AddressChannelTemplate}" />
-
-                                <Border Style="{StaticResource CompactGroupHeaderStyle}">
-                                    <DockPanel>
-                                        <TextBlock Text="位置过滤"
-                                                   Foreground="#E6EDF3"
-                                                   FontSize="12"
-                                                   FontWeight="SemiBold" />
-                                        <TextBlock Text="仅当 起始位置 &lt; 距离 &lt; 结束位置 时绘制曲线"
-                                                   Foreground="#8B949E"
-                                                   FontSize="10.5"
-                                                   Margin="12,0,0,0"
-                                                   VerticalAlignment="Center"
-                                                   TextTrimming="CharacterEllipsis" />
-                                    </DockPanel>
-                                </Border>
-
-                                <ContentControl x:Name="StartPositionChannelCard"
-                                                Content="{Binding StartPositionChannel}"
-                                                ContentTemplate="{StaticResource AddressChannelTemplate}" />
-                                <ContentControl x:Name="EndPositionChannelCard"
-                                                Content="{Binding EndPositionChannel}"
-                                                ContentTemplate="{StaticResource AddressChannelTemplate}" />
-                            </StackPanel>
+                                Padding="5,1"
+                                Margin="6,0,0,0"
+                                VerticalAlignment="Center"
+                                Visibility="{Binding PlcAddressTabHasErrors, Converter={StaticResource BoolToVisibilityConverter}}"
+                                ToolTip="本页有需要修正的配置错误">
+                            <TextBlock Text="{Binding PlcAddressErrorBadgeText, Mode=OneWay}"
+                                       Foreground="{StaticResource BrushBackground}"
+                                       FontSize="11"
+                                       FontWeight="Bold" />
                         </Border>
                     </StackPanel>
-                </ScrollViewer>
+                </TabItem.Header>
+                <views:PlcAddressSettingsView x:Name="PlcAddressView" />
             </TabItem>
 
             <TabItem x:Name="ScaleReportTab"
-                     Header="电子秤与报表"
+                     AutomationProperties.Name="电子秤与报表"
                      Style="{StaticResource SettingsTabItemStyle}">
-                <ScrollViewer VerticalScrollBarVisibility="Auto"
-                              HorizontalScrollBarVisibility="Disabled"
-                              Padding="0,12,0,0">
-                    <StackPanel>
-                        <Border Style="{StaticResource SettingsCardStyle}">
-                            <StackPanel>
-                                <StackPanel Margin="0,0,0,14">
-                                    <TextBlock Text="电子秤串口"
-                                               Style="{StaticResource SectionTitleStyle}" />
-                                    <TextBlock Text="主界面的三次称重均从电子秤串口读取；串口不可用时，仍可在主界面手工录入重量。"
-                                               Style="{StaticResource SectionDescriptionStyle}" />
-                                </StackPanel>
-                                <Border Background="#122033"
-                                        BorderBrush="#284567"
-                                        BorderThickness="1"
-                                        CornerRadius="5"
-                                        Padding="10,8"
-                                        Margin="0,0,0,12">
-                                    <StackPanel>
-                                        <TextBlock Text="{Binding ScaleConnectionStatusText, Mode=OneWay}"
-                                                   Foreground="#A8D1F7"
-                                                   FontSize="11"
-                                                   FontWeight="SemiBold" />
-                                        <TextBlock Text="串口号留空或指定串口不可用时，程序会自动选择名称排序靠前的可用串口。"
-                                                   Foreground="#8B949E"
-                                                   FontSize="10.5"
-                                                   TextWrapping="Wrap"
-                                                   Margin="0,3,0,0" />
-                                    </StackPanel>
-                                </Border>
-                                <UniformGrid Columns="3">
-                                    <StackPanel Margin="0,0,8,0">
-                                        <TextBlock Text="电子秤串口"
-                                                   Style="{StaticResource FieldLabelStyle}" />
-                                        <TextBox Text="{Binding ScalePortName, UpdateSourceTrigger=PropertyChanged}"
-                                                 mah:TextBoxHelper.Watermark="例如 COM2；留空时自动选择"
-                                                 mah:TextBoxHelper.ClearTextButton="True"
-                                                 Style="{StaticResource DarkTextBoxStyle}"
-                                                 Height="32"
-                                                 Padding="9,5"
-                                                 ToolTip="输入 Windows 中显示的串口号，例如 COM2。留空或该串口不可用时会自动选择可用串口。" />
-                                    </StackPanel>
-                                    <StackPanel Margin="4,0">
-                                        <TextBlock Text="波特率（bps）"
-                                                   Style="{StaticResource FieldLabelStyle}" />
-                                        <mah:NumericUpDown x:Name="ScaleBaudRateNumericUpDown"
-                                                           Value="{Binding ScaleBaudRate, UpdateSourceTrigger=PropertyChanged}"
-                                                           Minimum="1200"
-                                                           Maximum="115200"
-                                                           Interval="1200"
-                                                           StringFormat="F0"
-                                                           BorderBrush="{Binding HasScaleBaudRateValidationError, Converter={StaticResource ValidationErrorToBrushConverter}}"
-                                                           Height="32"
-                                                           InterceptMouseWheel="False"
-                                                           ToolTip="必须与电子秤设备的通讯设置一致，多数设备使用 9600。" />
-                                    </StackPanel>
-                                    <StackPanel Margin="8,0,0,0">
-                                        <TextBlock Text="单次读取超时（ms）"
-                                                   Style="{StaticResource FieldLabelStyle}" />
-                                        <mah:NumericUpDown x:Name="ScaleCaptureMillisecondsNumericUpDown"
-                                                           Value="{Binding ScaleCaptureMilliseconds, UpdateSourceTrigger=PropertyChanged}"
-                                                           Minimum="100"
-                                                           Maximum="10000"
-                                                           Interval="100"
-                                                           StringFormat="F0"
-                                                           BorderBrush="{Binding HasScaleCaptureValidationError, Converter={StaticResource ValidationErrorToBrushConverter}}"
-                                                           Height="32"
-                                                           InterceptMouseWheel="False"
-                                                           ToolTip="点击读取按钮后等待电子秤返回有效重量的最长时间；超时将提示读取失败。" />
-                                    </StackPanel>
-                                </UniformGrid>
-                            </StackPanel>
-                        </Border>
-
-                        <Border Style="{StaticResource SettingsCardStyle}"
-                                Margin="0,14,0,0">
-                            <StackPanel>
-                                <TextBlock Text="测试计算与报表"
-                                           Style="{StaticResource SectionTitleStyle}" />
-                                <TextBlock Text="测试参数参与推荐撒灰量、除尘率和单位能耗计算；报表设置只影响导出文件的模板、位置和打开方式。"
-                                           Style="{StaticResource SectionDescriptionStyle}" />
-                                <UniformGrid Columns="2" Margin="0,14,0,0">
-                                    <StackPanel Margin="0,0,8,12">
-                                        <TextBlock Text="地刷宽度 (mm)"
-                                                   Style="{StaticResource FieldLabelStyle}" />
-                                        <mah:NumericUpDown x:Name="BrushWidthNumericUpDown"
-                                                           Value="{Binding BrushWidthMillimeters, UpdateSourceTrigger=PropertyChanged}"
-                                                           Minimum="21"
-                                                           Maximum="2000"
-                                                           Interval="1"
-                                                           StringFormat="F0"
-                                                           BorderBrush="{Binding HasBrushWidthValidationError, Converter={StaticResource ValidationErrorToBrushConverter}}"
-                                                           Height="32"
-                                                           InterceptMouseWheel="False"
-                                                           ToolTip="按设备实际地刷宽度填写，用于计算推荐撒灰量等测试参数。" />
-                                    </StackPanel>
-                                    <StackPanel Margin="8,0,0,12">
-                                        <TextBlock Text="地板缝长度 (m)"
-                                                   Style="{StaticResource FieldLabelStyle}" />
-                                        <mah:NumericUpDown x:Name="CreviceLengthNumericUpDown"
-                                                           Value="{Binding CreviceLengthMeters, UpdateSourceTrigger=PropertyChanged}"
-                                                           Minimum="0.01"
-                                                           Maximum="1000"
-                                                           Interval="0.1"
-                                                           StringFormat="F2"
-                                                           BorderBrush="{Binding HasCreviceLengthValidationError, Converter={StaticResource ValidationErrorToBrushConverter}}"
-                                                           Height="32"
-                                                           InterceptMouseWheel="False"
-                                                           ToolTip="仅在“地板缝模式”下参与相关计算，请按实际测试地板缝长度填写。" />
-                                    </StackPanel>
-                                    <StackPanel Margin="0,0,8,12">
-                                        <TextBlock Text="报表输出目录"
-                                                   Style="{StaticResource FieldLabelStyle}" />
-                                        <TextBox x:Name="ReportOutputDirectoryTextBox"
-                                                 Text="{Binding ReportOutputDirectory, UpdateSourceTrigger=PropertyChanged}"
-                                                 mah:TextBoxHelper.Watermark="Reports（支持绝对路径）"
-                                                 Style="{StaticResource DarkTextBoxStyle}"
-                                                 BorderBrush="{Binding HasReportOutputValidationError, Converter={StaticResource ValidationErrorToBrushConverter}}"
-                                                 Height="32"
-                                                 Padding="9,5"
-                                                 ToolTip="可填写绝对路径，也可填写相对路径；相对路径以程序目录为基准。" />
-                                    </StackPanel>
-                                    <StackPanel Margin="8,0,0,12">
-                                        <TextBlock Text="模板文件名"
-                                                   Style="{StaticResource FieldLabelStyle}" />
-                                        <TextBox x:Name="ReportTemplateFileNameTextBox"
-                                                 Text="{Binding ReportTemplateFileName, UpdateSourceTrigger=PropertyChanged}"
-                                                 mah:TextBoxHelper.Watermark="Report.xlsx"
-                                                 Style="{StaticResource DarkTextBoxStyle}"
-                                                 BorderBrush="{Binding HasReportTemplateValidationError, Converter={StaticResource ValidationErrorToBrushConverter}}"
-                                                 Height="32"
-                                                 Padding="9,5"
-                                                 ToolTip="可填写文件名或绝对路径。文件名会依次从输出目录、程序目录和 Templates 目录查找。" />
-                                    </StackPanel>
-                                </UniformGrid>
-                                <Border Background="#10161D"
-                                        BorderBrush="#30363D"
-                                        BorderThickness="1"
-                                        CornerRadius="6"
-                                        Padding="11,10"
-                                        Margin="0,2,0,0">
-                                    <DockPanel LastChildFill="False">
-                                        <mah:ToggleSwitch DockPanel.Dock="Left"
-                                                          Header="生成报表后自动打开 Excel"
-                                                          IsOn="{Binding OpenReportAfterExport}"
-                                                          OnContent="生成后打开"
-                                                          OffContent="仅保存文件"
-                                                          VerticalAlignment="Center" />
-                                        <TextBlock DockPanel.Dock="Right"
-                                                   Text="每次导出会生成新文件：Report_年月日_时分秒.xlsx"
-                                                   Foreground="#8B949E"
-                                                   FontSize="11"
-                                                   VerticalAlignment="Center" />
-                                    </DockPanel>
-                                </Border>
-                            </StackPanel>
+                <TabItem.Header>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Text="电子秤与报表" Foreground="{StaticResource BrushTextHeader}" VerticalAlignment="Center" />
+                        <Border Background="{StaticResource BrushDanger}"
+                                CornerRadius="8"
+                                Padding="5,1"
+                                Margin="6,0,0,0"
+                                VerticalAlignment="Center"
+                                Visibility="{Binding ScaleAndReportTabHasErrors, Converter={StaticResource BoolToVisibilityConverter}}"
+                                ToolTip="本页有需要修正的配置错误">
+                            <TextBlock Text="{Binding ScaleAndReportErrorBadgeText, Mode=OneWay}"
+                                       Foreground="{StaticResource BrushBackground}"
+                                       FontSize="11"
+                                       FontWeight="Bold" />
                         </Border>
                     </StackPanel>
-                </ScrollViewer>
+                </TabItem.Header>
+                <views:ScaleReportSettingsView x:Name="ScaleReportView" />
             </TabItem>
         </TabControl>
 
         <Border Grid.Row="2"
-                Background="#161B22"
-                BorderBrush="#30363D"
+                Background="{StaticResource BrushSurface}"
+                BorderBrush="{StaticResource BrushBorder}"
                 BorderThickness="0,1,0,0"
                 Padding="22,12">
             <Grid>
@@ -1192,16 +224,16 @@
                              VerticalAlignment="Top">
                         <Ellipse.Style>
                             <Style TargetType="Ellipse">
-                                <Setter Property="Fill" Value="#3FB950" />
+                                <Setter Property="Fill" Value="{StaticResource BrushSuccessBright}" />
                                 <Style.Triggers>
                                     <DataTrigger Binding="{Binding IsSettingsDirty}" Value="True">
-                                        <Setter Property="Fill" Value="#D29922" />
+                                        <Setter Property="Fill" Value="{StaticResource BrushWarning}" />
                                     </DataTrigger>
                                     <DataTrigger Binding="{Binding IsSettingsConfigurationValid}" Value="False">
-                                        <Setter Property="Fill" Value="#F85149" />
+                                        <Setter Property="Fill" Value="{StaticResource BrushDanger}" />
                                     </DataTrigger>
                                     <DataTrigger Binding="{Binding IsSavingSettings}" Value="True">
-                                        <Setter Property="Fill" Value="#58A6FF" />
+                                        <Setter Property="Fill" Value="{StaticResource BrushAccent}" />
                                     </DataTrigger>
                                 </Style.Triggers>
                             </Style>
@@ -1210,7 +242,7 @@
                     <StackPanel Grid.Column="1">
                         <StackPanel Orientation="Horizontal">
                             <TextBlock Text="{Binding SettingsFeedbackMessage, Mode=OneWay}"
-                                       Foreground="#E6EDF3"
+                                       Foreground="{StaticResource BrushTextPrimary}"
                                        FontSize="11"
                                        TextTrimming="CharacterEllipsis"
                                        ToolTip="{Binding SettingsFeedbackMessage}" />
@@ -1222,9 +254,17 @@
                                          Visibility="{Binding IsSavingSettings, Converter={StaticResource BoolToVisibilityConverter}}" />
                         </StackPanel>
                         <TextBlock Text="{Binding SettingsValidationSummary, Mode=OneWay}"
-                                   Foreground="#8B949E"
-                                   FontSize="10"
-                                   Margin="0,3,0,0" />
+                                   Foreground="{StaticResource BrushTextMuted}"
+                                   FontSize="11"
+                                   Margin="0,3,0,0"
+                                   AutomationProperties.LiveSetting="Polite" />
+                        <TextBlock Text="{Binding SettingsChangeSummary, Mode=OneWay}"
+                                   Foreground="{StaticResource BrushWarning}"
+                                   FontSize="11"
+                                   Margin="0,2,0,0"
+                                   TextTrimming="CharacterEllipsis"
+                                   ToolTip="{Binding SettingsChangeSummaryFull, Mode=OneWay}"
+                                   Visibility="{Binding IsSettingsDirty, Converter={StaticResource BoolToVisibilityConverter}}" />
                     </StackPanel>
                 </Grid>
                 <StackPanel Grid.Column="1"
@@ -1236,13 +276,25 @@
                             MinWidth="82"
                             MinHeight="34"
                             Margin="0,0,10,0"
+                            AutomationProperties.Name="关闭设置（Esc）"
                             AutomationProperties.AcceleratorKey="Esc"
                             ToolTip="关闭设置；若有未保存修改，将提示是否放弃 (Esc)" />
+                    <Button x:Name="SaveAndApplyAndCloseButton"
+                            Content="保存并关闭 (Ctrl+Shift+S)"
+                            Command="{Binding SaveAndApplyAndCloseCommand}"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            MinWidth="130"
+                            MinHeight="34"
+                            Margin="0,0,10,0"
+                            AutomationProperties.Name="保存并应用并关闭设置窗口"
+                            AutomationProperties.AcceleratorKey="Ctrl+Shift+S"
+                            ToolTip="保存全部设置，按新参数重新连接 PLC 和电子秤，然后关闭设置窗口 (Ctrl+Shift+S)" />
                     <Button Content="{Binding SaveAndApplyButtonText, Mode=OneWay}"
                             Command="{Binding SaveAndApplyConfigCommand}"
                             Style="{StaticResource PrimaryButtonStyle}"
                             MinWidth="120"
                             MinHeight="34"
+                            AutomationProperties.Name="保存并应用设置"
                             AutomationProperties.AcceleratorKey="Ctrl+S"
                             ToolTip="保存全部设置，并按新参数重新连接 PLC 和电子秤 (Ctrl+S)" />
                 </StackPanel>

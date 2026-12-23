@@ -1,0 +1,255 @@
+<UserControl x:Class="DustEfficiencyTest.Wpf.Views.CommunicationSettingsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:mah="http://metro.mahapps.com/winfx/xaml/controls"
+             xmlns:models="clr-namespace:DustEfficiencyTest.Core.Models;assembly=DustEfficiencyTest.Core"
+             xmlns:vm="clr-namespace:DustEfficiencyTest.Wpf.ViewModels"
+             mc:Ignorable="d"
+             d:DataContext="{d:DesignInstance Type=vm:MainViewModel}"
+             HorizontalContentAlignment="Stretch"
+             VerticalContentAlignment="Stretch"
+             Background="Transparent">
+    <UserControl.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="/DustEfficiencyTest.Wpf;component/Themes/SettingsTheme.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
+    </UserControl.Resources>
+<ScrollViewer VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Disabled"
+                              Padding="0,12,0,0">
+                    <StackPanel>
+                        <Border Style="{StaticResource SettingsCardStyle}">
+                            <StackPanel>
+                                <DockPanel Margin="0,0,0,16" LastChildFill="False">
+                                    <StackPanel DockPanel.Dock="Left">
+                                        <TextBlock Text="通讯与采集"
+                                                   Style="{StaticResource SectionTitleStyle}" />
+                                        <TextBlock Text="配置 PLC 连接、数据格式和读取频率；保存后系统会自动重新连接。"
+                                                   Style="{StaticResource SectionDescriptionStyle}" />
+                                    </StackPanel>
+                                    <Border DockPanel.Dock="Right"
+                                            Background="{StaticResource BrushBackground}"
+                                            BorderBrush="{StaticResource BrushBorder}"
+                                            BorderThickness="1"
+                                            CornerRadius="5"
+                                            Padding="8,4"
+                                            VerticalAlignment="Center">
+                                        <TextBlock Text="Modbus TCP"
+                                                   Foreground="{StaticResource BrushTextMuted}"
+                                                   FontSize="11"
+                                                   FontWeight="SemiBold" />
+                                    </Border>
+                                </DockPanel>
+
+                                <UniformGrid Columns="2" Rows="3">
+                                    <StackPanel Margin="0,0,8,12">
+                                        <TextBlock Text="PLC IP 地址"
+                                                   Style="{StaticResource FieldLabelStyle}" />
+                                        <TextBox x:Name="IpAddressTextBox"
+                                                 Text="{Binding IpAddress, UpdateSourceTrigger=PropertyChanged}"
+                                                 mah:TextBoxHelper.Watermark="例如：192.168.6.6"
+                                                 mah:TextBoxHelper.ClearTextButton="True"
+                                                 Style="{StaticResource DarkTextBoxStyle}"
+                                                 BorderBrush="{Binding HasIpAddressValidationError, Converter={StaticResource ValidationErrorToBrushConverter}}"
+                                                 Height="32"
+                                                 VerticalContentAlignment="Center"
+                                                 Padding="9,5"
+                                                 AutomationProperties.Name="PLC IP 地址"
+                                                 ToolTip="输入当前电脑能够访问的 PLC IP 地址。例如 192.168.6.6。" />
+                                        <TextBlock Text="{Binding IpAddressValidationMessage, Mode=OneWay}"
+                                                   Style="{StaticResource FieldErrorStyle}"
+                                                   Visibility="{Binding HasIpAddressValidationError, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                    </StackPanel>
+
+                                    <StackPanel Margin="8,0,0,12">
+                                        <TextBlock Text="Modbus TCP 端口"
+                                                   Style="{StaticResource FieldLabelStyle}" />
+                                        <mah:NumericUpDown x:Name="PortNumericUpDown"
+                                                           Value="{Binding Port, UpdateSourceTrigger=PropertyChanged}"
+                                                           Minimum="{x:Static models:AcquisitionLimits.PortMin}"
+                                                           Maximum="{x:Static models:AcquisitionLimits.PortMax}"
+                                                           Interval="1"
+                                                           StringFormat="F0"
+                                                           BorderBrush="{Binding HasPortValidationError, Converter={StaticResource ValidationErrorToBrushConverter}}"
+                                                           Height="32"
+                                                           VerticalContentAlignment="Center"
+                                                           InterceptMouseWheel="False"
+                                                           AutomationProperties.Name="Modbus TCP 端口"
+                                                           ToolTip="Modbus TCP 通常使用 502；仅在 PLC 端口被修改时调整。" />
+                                        <TextBlock Text="{Binding PortValidationMessage, Mode=OneWay}"
+                                                   Style="{StaticResource FieldErrorStyle}"
+                                                   Visibility="{Binding HasPortValidationError, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                    </StackPanel>
+
+                                    <StackPanel Margin="0,0,8,12">
+                                        <TextBlock Text="从站号（Unit ID）"
+                                                   Style="{StaticResource FieldLabelStyle}" />
+                                        <mah:NumericUpDown x:Name="SlaveIdNumericUpDown"
+                                                           Value="{Binding SlaveId, UpdateSourceTrigger=PropertyChanged}"
+                                                           Minimum="{x:Static models:AcquisitionLimits.SlaveIdMin}"
+                                                           Maximum="{x:Static models:AcquisitionLimits.SlaveIdMax}"
+                                                           Interval="1"
+                                                           StringFormat="F0"
+                                                           BorderBrush="{Binding HasSlaveIdValidationError, Converter={StaticResource ValidationErrorToBrushConverter}}"
+                                                           Height="32"
+                                                           VerticalContentAlignment="Center"
+                                                           InterceptMouseWheel="False"
+                                                           AutomationProperties.Name="从站号"
+                                                           ToolTip="PLC 的 Modbus 从站编号，范围 1～247，通常为 1。" />
+                                        <TextBlock Text="{Binding SlaveIdValidationMessage, Mode=OneWay}"
+                                                   Style="{StaticResource FieldErrorStyle}"
+                                                   Visibility="{Binding HasSlaveIdValidationError, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                    </StackPanel>
+
+                                    <StackPanel Margin="8,0,0,12">
+                                        <TextBlock Text="PLC 系列"
+                                                   Style="{StaticResource FieldLabelStyle}" />
+                                        <ComboBox ItemsSource="{Binding PlcSeriesOptions}"
+                                                  SelectedItem="{Binding SelectedPlcSeries}"
+                                                  Style="{StaticResource StandardComboBoxStyle}"
+                                                  AutomationProperties.Name="PLC 系列"
+                                                  ToolTip="不同 PLC 系列的软元件地址映射不同，请按实际设备型号选择。" />
+                                    </StackPanel>
+
+                                    <StackPanel Margin="0,0,8,0">
+                                        <TextBlock Text="32 位数据字节序"
+                                                   Style="{StaticResource FieldLabelStyle}" />
+                                        <ComboBox ItemsSource="{Binding ByteOrderOptions}"
+                                                  SelectedItem="{Binding SelectedByteOrder}"
+                                                  Style="{StaticResource StandardComboBoxStyle}"
+                                                  AutomationProperties.Name="32 位数据字节序"
+                                                  ToolTip="影响 Int32、UInt32 和 Float32 数据的解析顺序，必须与 PLC 实际字节顺序一致。" />
+                                    </StackPanel>
+
+                                    <StackPanel Margin="8,0,0,0">
+                                        <TextBlock Text="读取间隔（ms）"
+                                                   Style="{StaticResource FieldLabelStyle}" />
+                                        <mah:NumericUpDown x:Name="SampleIntervalNumericUpDown"
+                                                           Value="{Binding SampleIntervalMs, UpdateSourceTrigger=PropertyChanged}"
+                                                           Minimum="{x:Static models:AcquisitionLimits.SampleIntervalMsMin}"
+                                                           Maximum="{x:Static models:AcquisitionLimits.SampleIntervalMsMax}"
+                                                           Interval="10"
+                                                           StringFormat="F0"
+                                                           BorderBrush="{Binding HasSampleIntervalValidationError, Converter={StaticResource ValidationErrorToBrushConverter}}"
+                                                           Height="32"
+                                                           VerticalContentAlignment="Center"
+                                                           InterceptMouseWheel="False"
+                                                           AutomationProperties.Name="读取间隔（毫秒）"
+                                                           ToolTip="每隔多久读取一次 PLC。数值越小曲线越密集，也会增加 PLC 与网络负载；一般使用 100 ms。" />
+                                        <TextBlock Text="{Binding SampleIntervalValidationMessage, Mode=OneWay}"
+                                                   Style="{StaticResource FieldErrorStyle}"
+                                                   Visibility="{Binding HasSampleIntervalValidationError, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                    </StackPanel>
+                                </UniformGrid>
+
+                                <Border Background="{StaticResource BrushSurfaceDark}"
+                                        BorderBrush="{StaticResource BrushBorder}"
+                                        BorderThickness="1"
+                                        CornerRadius="6"
+                                        Padding="11,10"
+                                        Margin="0,16,0,0">
+                                    <DockPanel LastChildFill="False">
+                                        <mah:ToggleSwitch DockPanel.Dock="Left"
+                                                          Header="使用内置模拟 PLC"
+                                                          IsOn="{Binding UseSimulator}"
+                                                          OnContent="已启用"
+                                                          OffContent="未启用"
+                                                          FontWeight="SemiBold"
+                                                          VerticalAlignment="Center"
+                                                          AutomationProperties.Name="使用内置模拟 PLC" />
+                                        <TextBlock DockPanel.Dock="Right"
+                                                   Text="使用程序内置数据源，不读取真实 PLC；此设置需保存后生效。"
+                                                   Foreground="{StaticResource BrushTextMuted}"
+                                                   FontSize="11"
+                                                   TextWrapping="Wrap"
+                                                   MaxWidth="420"
+                                                   VerticalAlignment="Center"
+                                                   HorizontalAlignment="Right"
+                                                   Margin="16,0,0,0" />
+                                    </DockPanel>
+                                </Border>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource SettingsCardStyle}"
+                                Margin="0,14,0,0">
+                            <StackPanel>
+                                <TextBlock Text="连接与数据读取测试"
+                                           Style="{StaticResource SectionTitleStyle}" />
+                                <TextBlock Text="使用此页当前参数建立临时连接，不会保存配置，也不会中断主界面正在运行的通讯。"
+                                           Style="{StaticResource SectionDescriptionStyle}" />
+                                <Grid Margin="0,14,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="10" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Button Grid.Column="0"
+                                            Content="仅测试连接 (Ctrl+T)"
+                                            Command="{Binding TestSettingsConnectionCommand}"
+                                            Style="{StaticResource PrimaryButtonStyle}"
+                                            MinHeight="34"
+                                            AutomationProperties.Name="仅测试 PLC 连接"
+                                            AutomationProperties.AcceleratorKey="Ctrl+T"
+                                            ToolTip="检查当前参数能否连接 PLC；不会保存设置或影响当前运行连接 (Ctrl+T)" />
+                                    <Button Grid.Column="2"
+                                            Content="连接后读取一次 (Ctrl+R)"
+                                            Command="{Binding TestSettingsReadOnceCommand}"
+                                            Style="{StaticResource SecondaryButtonStyle}"
+                                            MinHeight="34"
+                                            AutomationProperties.Name="连接后读取一次"
+                                            AutomationProperties.AcceleratorKey="Ctrl+R"
+                                            ToolTip="临时连接并读取一次触发、次数、距离及四条曲线数据；不会正式开始采集 (Ctrl+R)" />
+                                </Grid>
+                                <Border CornerRadius="6"
+                                        Padding="11,9"
+                                        Margin="0,12,0,0">
+                                    <Border.Style>
+                                        <Style TargetType="Border">
+                                            <Setter Property="Background" Value="{StaticResource BrushSurfaceDark}" />
+                                            <Setter Property="BorderBrush" Value="{StaticResource BrushBorder}" />
+                                            <Setter Property="BorderThickness" Value="1" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding SettingsProbeSucceeded}" Value="True">
+                                                    <Setter Property="Background" Value="{StaticResource BrushSuccessBackground}" />
+                                                    <Setter Property="BorderBrush" Value="{StaticResource BrushSuccess}" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding SettingsProbeFailed}" Value="True">
+                                                    <Setter Property="Background" Value="{StaticResource BrushDangerBackground}" />
+                                                    <Setter Property="BorderBrush" Value="{StaticResource BrushDangerBorder}" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding IsRunningSettingsProbe}" Value="True">
+                                                    <Setter Property="BorderBrush" Value="{StaticResource BrushAccentBlue}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Border.Style>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="{Binding SettingsProbeMessage, Mode=OneWay}"
+                                                   Foreground="{StaticResource BrushTextSecondary}"
+                                                   FontSize="11"
+                                                   TextWrapping="Wrap"
+                                                   VerticalAlignment="Center"
+                                                   ToolTip="{Binding SettingsProbeMessage}" />
+                                        <ProgressBar Grid.Column="1"
+                                                     Width="86"
+                                                     Height="5"
+                                                     IsIndeterminate="True"
+                                                     Margin="12,0,0,0"
+                                                     VerticalAlignment="Center"
+                                                     Visibility="{Binding IsRunningSettingsProbe, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                    </Grid>
+                                </Border>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+</UserControl>

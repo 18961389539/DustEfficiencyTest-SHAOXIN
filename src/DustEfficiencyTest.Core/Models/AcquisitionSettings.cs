@@ -2,6 +2,11 @@ namespace DustEfficiencyTest.Core.Models;
 
 public sealed class AcquisitionSettings
 {
+    /// <summary>
+    /// 配置 JSON 的格式版本；导入时高于当前程序支持的版本会被拒绝。
+    /// </summary>
+    public int ProfileVersion { get; set; } = AcquisitionLimits.CurrentProfileVersion;
+
     public string IpAddress { get; set; } = "192.168.6.6";
     public int Port { get; set; } = 502;
     public byte SlaveId { get; set; } = 1;

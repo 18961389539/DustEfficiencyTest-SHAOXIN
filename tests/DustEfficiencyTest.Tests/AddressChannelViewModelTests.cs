@@ -34,6 +34,26 @@ public sealed class AddressChannelViewModelTests
     }
 
     [Fact]
+    public void ProbeResult_RecordsAndClearsProbeTime()
+    {
+        var channel = new AddressChannelViewModel("压力实时值", "D3006", PlcDataType.Float32);
+        Assert.Equal(string.Empty, channel.ProbeTimeText);
+
+        channel.SetProbeResult(new PlcChannelReadback(12.5d, "0x4148 0x0000"));
+        Assert.True(channel.HasProbeResult);
+        Assert.True(TimeSpan.TryParse(channel.ProbeTimeText, out _));
+        Assert.Contains("12.50", channel.ProbeValueText);
+
+        channel.SetProbeError("串口超时");
+        Assert.True(channel.IsProbeError);
+        Assert.True(TimeSpan.TryParse(channel.ProbeTimeText, out _));
+
+        channel.ClearProbeResult();
+        Assert.False(channel.HasProbeResult);
+        Assert.Equal(string.Empty, channel.ProbeTimeText);
+    }
+
+    [Fact]
     public void RefreshConversion_AllowsCoilTriggerAndTogglesDataTypeSelector()
     {
         var channel = new AddressChannelViewModel(

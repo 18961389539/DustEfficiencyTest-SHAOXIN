@@ -62,7 +62,7 @@ public sealed partial class SerialScaleReader : IScaleReader
             throw new ArgumentOutOfRangeException(nameof(baudRate), "电子秤波特率必须大于 0。");
         }
 
-        var resolvedPortName = ResolvePortName(portName);
+        var resolvedPortName = ResolvePortName(portName, GetAvailablePortNames());
         var serialPort = new SerialPort(
             resolvedPortName,
             baudRate,
@@ -310,22 +310,73 @@ public sealed partial class SerialScaleReader : IScaleReader
         serialPort.Dispose();
     }
 
-    private static string ResolvePortName(string? configuredPortName)
+    /// <summary>
+    /// 枚举当前系统中可用的串口名称（已排序、去重）；枚举失败时返回空数组。
+    /// </summary>
+    public static string[] GetAvailablePortNames()
     {
-        var availablePorts = SerialPort.GetPortNames();
+        try
+        {
+            return SerialPort.GetPortNames()
+                .Where(name => !string.IsNullOrWhiteSpace(name))
+                .Select(name => name.Trim())
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+        }
+        catch (Exception)
+        {
+            return [];
+        }
+    }
+
+    public static string ResolvePortName(string? configuredPortName) =>
+        ResolvePortName(configuredPortName, GetAvailablePortNames());
+
+    /// <summary>
+    /// 解析实际要打开的串口：只有未指定串口时才自动选择首个可用串口；
+    /// 明确指定了串口但该串口不存在时直接报错，避免静默连接到其他设备。
+    /// </summary>
+    public static string ResolvePortName(
+        string? configuredPortName,
+        IReadOnlyCollection<string> availablePorts)
+    {
+        ArgumentNullException.ThrowIfNull(availablePorts);
+
+        var normalizedAvailablePorts = availablePorts
+            .Where(port => !string.IsNullOrWhiteSpace(port))
+            .Select(port => port.Trim())
+            .OrderBy(port => port, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
         var normalizedPortName = configuredPortName?.Trim();
-        if (!string.IsNullOrWhiteSpace(normalizedPortName) &&
-            availablePorts.Contains(normalizedPortName, StringComparer.OrdinalIgnoreCase))
+
+        if (!string.IsNullOrWhiteSpace(normalizedPortName))
         {
-            return normalizedPortName;
+            return normalizedAvailablePorts.FirstOrDefault(
+                       port => string.Equals(port, normalizedPortName, StringComparison.OrdinalIgnoreCase))
+                   ?? throw new InvalidOperationException(BuildPortUnavailableMessage(
+                       normalizedPortName,
+                       normalizedAvailablePorts));
         }
 
-        if (availablePorts.Length == 0)
+        if (normalizedAvailablePorts.Length == 0)
         {
-            throw new InvalidOperationException("未检测到串口，请先连接电子秤。");
+            throw new InvalidOperationException("未检测到可用串口，请先连接电子秤并确认驱动已安装。");
         }
 
-        return availablePorts.OrderBy(port => port, StringComparer.OrdinalIgnoreCase).First();
+        return normalizedAvailablePorts[0];
+    }
+
+    private static string BuildPortUnavailableMessage(
+        string configuredPortName,
+        IReadOnlyCollection<string> availablePorts)
+    {
+        if (availablePorts.Count == 0)
+        {
+            return $"配置的串口 {configuredPortName} 不可用，且当前未检测到任何可用串口。请检查电子秤连接后在设置中刷新串口列表。";
+        }
+
+        return $"配置的串口 {configuredPortName} 不存在或不可用。当前可用串口：{string.Join("、", availablePorts)}。请检查设备连接，或在设置中重新选择串口。";
     }
 
     public ValueTask DisposeAsync()

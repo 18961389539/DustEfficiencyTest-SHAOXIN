@@ -20,6 +20,49 @@
             <conv:AcquisitionStateToTextConverter x:Key="AcquisitionStateToTextConverter" />
             <conv:AcquisitionStateToBrushConverter x:Key="AcquisitionStateToBrushConverter" />
 
+            <!-- 设置页与共用主题色板 -->
+            <SolidColorBrush x:Key="BrushBackground" Color="#0D1117" />
+            <SolidColorBrush x:Key="BrushSurface" Color="#161B22" />
+            <SolidColorBrush x:Key="BrushSurfaceDark" Color="#10161D" />
+            <SolidColorBrush x:Key="BrushRowSurface" Color="#111820" />
+            <SolidColorBrush x:Key="BrushBorder" Color="#30363D" />
+            <SolidColorBrush x:Key="BrushBorderStrong" Color="#31527A" />
+            <SolidColorBrush x:Key="BrushTextPrimary" Color="#E6EDF3" />
+            <SolidColorBrush x:Key="BrushTextHeader" Color="#C9D1D9" />
+            <SolidColorBrush x:Key="BrushTextSecondary" Color="#AAB4BF" />
+            <SolidColorBrush x:Key="BrushTextMuted" Color="#8B949E" />
+            <SolidColorBrush x:Key="BrushTextFaint" Color="#6E7681" />
+            <SolidColorBrush x:Key="BrushAccent" Color="#58A6FF" />
+            <SolidColorBrush x:Key="BrushAccentBright" Color="#79B8FF" />
+            <SolidColorBrush x:Key="BrushAccentBlue" Color="#388BFD" />
+            <SolidColorBrush x:Key="BrushAccentDeep" Color="#1F6FEB" />
+            <SolidColorBrush x:Key="BrushDanger" Color="#F85149" />
+            <SolidColorBrush x:Key="BrushDangerText" Color="#FF7B72" />
+            <SolidColorBrush x:Key="BrushDangerBackground" Color="#241619" />
+            <SolidColorBrush x:Key="BrushDangerPanelBackground" Color="#1F1518" />
+            <SolidColorBrush x:Key="BrushDangerInputBackground" Color="#231719" />
+            <SolidColorBrush x:Key="BrushDangerBorder" Color="#713B3E" />
+            <SolidColorBrush x:Key="BrushDangerChipBackground" Color="#2A1619" />
+            <SolidColorBrush x:Key="BrushSuccess" Color="#2EA043" />
+            <SolidColorBrush x:Key="BrushSuccessBright" Color="#3FB950" />
+            <SolidColorBrush x:Key="BrushSuccessText" Color="#7EE787" />
+            <SolidColorBrush x:Key="BrushSuccessBackground" Color="#101F18" />
+            <SolidColorBrush x:Key="BrushSuccessRowBackground" Color="#0D1A14" />
+            <SolidColorBrush x:Key="BrushSuccessRowBorder" Color="#2A4A37" />
+            <SolidColorBrush x:Key="BrushSuccessBadgeBackground" Color="#10271C" />
+            <SolidColorBrush x:Key="BrushSuccessChipBackground" Color="#15251B" />
+            <SolidColorBrush x:Key="BrushWarning" Color="#D29922" />
+            <SolidColorBrush x:Key="BrushWarningText" Color="#E3B341" />
+            <SolidColorBrush x:Key="BrushWarningBackground" Color="#2A2111" />
+            <SolidColorBrush x:Key="BrushWarningBorder" Color="#9E6A03" />
+            <SolidColorBrush x:Key="BrushWarningDeep" Color="#6E5200" />
+            <SolidColorBrush x:Key="BrushInfoBackground" Color="#122033" />
+            <SolidColorBrush x:Key="BrushInfoBorder" Color="#284567" />
+            <SolidColorBrush x:Key="BrushInfoText" Color="#A8D1F7" />
+            <SolidColorBrush x:Key="BrushAccentSoftBackground" Color="#132A43" />
+            <SolidColorBrush x:Key="BrushAccentSoftBorder" Color="#2F5D8A" />
+            <SolidColorBrush x:Key="BrushTabFocusBackground" Color="#1B2430" />
+
             <Style x:Key="KeyboardFocusVisualStyle">
                 <Setter Property="Control.Template">
                     <Setter.Value>
