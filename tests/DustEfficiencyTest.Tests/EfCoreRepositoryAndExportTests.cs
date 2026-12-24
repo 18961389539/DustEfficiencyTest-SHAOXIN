@@ -630,15 +630,15 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         Assert.DoesNotContain("触发", detailHeaders);
         Assert.DoesNotContain("电子秤 (串口)", detailHeaders);
 
-        // PDF 中的功率曲线：每个周期一条折线（polyline）+ 数据点标记，图例与坐标轴标题齐全
+        // PDF 中的移动阻力曲线：每个周期一条折线（polyline）+ 数据点标记，图例与坐标轴标题齐全
         var validSamples = samples.Where(s => s.IsInPositionRange).ToList();
-        var chartSvg = PdfReportBuilder.BuildPowerChartSvg(validSamples);
+        var chartSvg = PdfReportBuilder.BuildResistanceChartSvg(validSamples);
         Assert.Contains("<svg", chartSvg);
-        Assert.Contains("功率曲线（W）", chartSvg);
+        Assert.Contains("移动阻力曲线（N）", chartSvg);
         Assert.Contains("位置（mm）", chartSvg);
-        Assert.Contains("周期1功率", chartSvg);
-        Assert.Contains("周期2功率", chartSvg);
-        Assert.DoesNotContain("周期3功率", chartSvg);
+        Assert.Contains("周期1移动阻力", chartSvg);
+        Assert.Contains("周期2移动阻力", chartSvg);
+        Assert.DoesNotContain("周期3移动阻力", chartSvg);
         Assert.Contains("<polyline", chartSvg);
 
         // 大量采样点：多页 + 跨页表格 + 全部 6 个周期都出现在图表图例中
@@ -665,13 +665,13 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         Assert.True(manyBytes.Length > bytes.Length);
 
         // 6 个周期的图表：图例包含周期 1~6
-        var manyChartSvg = PdfReportBuilder.BuildPowerChartSvg(manySamples);
+        var manyChartSvg = PdfReportBuilder.BuildResistanceChartSvg(manySamples);
         for (var cycle = 1; cycle <= 6; cycle++)
         {
-            Assert.Contains($"周期{cycle}功率", manyChartSvg);
+            Assert.Contains($"周期{cycle}移动阻力", manyChartSvg);
         }
 
-        Assert.DoesNotContain("周期7功率", manyChartSvg);
+        Assert.DoesNotContain("周期7移动阻力", manyChartSvg);
     }
 
     [Fact]
@@ -785,16 +785,18 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         Assert.Equal("周期：10", report.Cell("AL13").GetString());
         Assert.Equal(570.0, report.Cell("W16").GetValue<double>(), precision: 1);
 
-        // 7) 图表数据源覆盖全部 10 个周期与实际数据区，且不再引用旧范围
+        // 7) 图表为位置-移动阻力，数据源覆盖全部 10 个周期与实际数据区，且不再引用旧范围
         using var zip = System.IO.Compression.ZipFile.OpenRead(xlsxPath);
         var chartEntry = zip.GetEntry("xl/charts/chart1.xml")!;
         using var reader = new StreamReader(chartEntry.Open());
         var chartXml = await reader.ReadToEndAsync();
         Assert.Contains("能效测试_模板缺陷验证!$C$16:$C$41", chartXml);
-        Assert.Contains("能效测试_模板缺陷验证!$D$16:$D$41", chartXml);
+        Assert.Contains("能效测试_模板缺陷验证!$E$16:$E$41", chartXml);
         Assert.Contains("能效测试_模板缺陷验证!$AM$16:$AM$41", chartXml);
-        Assert.Contains("能效测试_模板缺陷验证!$AN$16:$AN$41", chartXml);
-        Assert.Contains("周期10功率", chartXml);
+        Assert.Contains("能效测试_模板缺陷验证!$AO$16:$AO$41", chartXml);
+        Assert.DoesNotContain("能效测试_模板缺陷验证!$D$16:$D$41", chartXml);
+        Assert.DoesNotContain("能效测试_模板缺陷验证!$AN$16:$AN$41", chartXml);
+        Assert.Contains("周期10移动阻力", chartXml);
         Assert.DoesNotContain("$C$16:$C$38", chartXml);
 
         // 8) 打印区域扩展到 AO 列
@@ -806,7 +808,7 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         Assert.True(detail.Column(4).Width > 12);
         Assert.Equal("移动阻力 (D3006)", detail.Cell(1, 10).GetString());
 
-        // 10) 图表坐标轴范围不再写死为 0~700 / 600~2400，而是按实际数据（位置 511~579、功率 101~110）计算
+        // 10) 图表为位置-移动阻力，坐标轴范围不再写死为 0~700 / 600~2400，而是按实际数据（位置 520~611、移动阻力 3.5）计算
         var axisMatches = System.Text.RegularExpressions.Regex.Matches(chartXml, "<c:(min|max) val=\"([^\"]+)\"");
         var axisValues = axisMatches.Cast<System.Text.RegularExpressions.Match>()
             .Select(m => double.Parse(m.Groups[2].Value, System.Globalization.CultureInfo.InvariantCulture))
@@ -814,8 +816,10 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         Assert.DoesNotContain(700d, axisValues);
         Assert.DoesNotContain(2400d, axisValues);
         Assert.Contains(620d, axisValues); // 位置 520~611 → 520~620，步长 20
-        Assert.Contains(120d, axisValues); // 功率 101~110 → 0~120，步长 20
+        Assert.Contains(4d, axisValues); // 移动阻力 3.5 → 0~4，步长 1
         Assert.Contains("<c:majorUnit val=\"20\" />", chartXml);
+        Assert.Contains("<c:majorUnit val=\"1\" />", chartXml);
+        Assert.Contains("周期10移动阻力", chartXml);
 
         // 11) Excel 主表不再残留模板示例数据：只有 10 个周期，第 36~41 行（模板中周期4/5的残留区）为空
         for (var row = 36; row <= 41; row++)
@@ -909,8 +913,8 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         var chartEntry = zip.GetEntry("xl/charts/chart1.xml")!;
         using var reader = new StreamReader(chartEntry.Open());
         var chartXml = await reader.ReadToEndAsync();
-        Assert.Contains("周期11功率", chartXml);
-        Assert.Contains("周期15功率", chartXml);
+        Assert.Contains("周期11移动阻力", chartXml);
+        Assert.Contains("周期15移动阻力", chartXml);
         Assert.Equal(15, System.Text.RegularExpressions.Regex.Matches(chartXml, "<c:ser>").Count);
 
         var printArea = printAreaText(report);

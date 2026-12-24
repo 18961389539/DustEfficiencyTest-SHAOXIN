@@ -20,7 +20,7 @@ internal static class PdfReportBuilder
     };
 
     /// <summary>
-    /// 功率曲线各周期的线条颜色：前 5 个周期沿用 Excel 模板图表的色系（黑/蓝/黄/青/紫），
+    /// 移动阻力曲线各周期的线条颜色：前 5 个周期沿用 Excel 模板图表的色系（黑/蓝/黄/青/紫），
     /// 并适当提高黄色、青色的可读性；周期 6~10 使用扩展色。
     /// </summary>
     private static readonly string[] CycleSeriesColors =
@@ -72,7 +72,7 @@ internal static class PdfReportBuilder
                     ComposeProgramInfo(col, header);
                     ComposeElectricalInfo(col, header);
                     ComposeCyclesSummary(col, energy);
-                    ComposePowerChart(col, validSamples);
+                    ComposeResistanceChart(col, validSamples);
                     ComposeEnergyAndWeighing(col, session, energy, weighingTexts, calculation, titles);
                     ComposeRawDetails(col, validSamples);
                 });
@@ -180,23 +180,23 @@ internal static class PdfReportBuilder
     }
 
     /// <summary>
-    /// 功率曲线图：横轴为位置（mm），纵轴为功率（W），每个周期一条折线并带数据点标记，
-    /// 与 Excel 报表中的散点图（周期N功率）口径一致。使用矢量 SVG 渲染，字体与正文保持一致。
+    /// 移动阻力曲线图：横轴为位置（mm），纵轴为移动阻力（N），每个周期一条折线并带数据点标记，
+    /// 与 Excel 报表中的散点图（周期N移动阻力）口径一致。使用矢量 SVG 渲染，字体与正文保持一致。
     /// </summary>
-    private static void ComposePowerChart(ColumnDescriptor col, IReadOnlyList<MeasurementSample> validSamples)
+    private static void ComposeResistanceChart(ColumnDescriptor col, IReadOnlyList<MeasurementSample> validSamples)
     {
         if (validSamples.Count == 0)
         {
-            SectionTitle(col, "功率曲线：");
+            SectionTitle(col, "移动阻力曲线：");
             col.Item().PaddingBottom(6).Text("无有效采样数据。").FontColor(Colors.Grey.Darken1);
             return;
         }
 
-        var svg = BuildPowerChartSvg(validSamples);
+        var svg = BuildResistanceChartSvg(validSamples);
         // 标题与图表放在同一个不可拆分块中，避免标题落在上一页页尾、图表跑到下一页
         col.Item().ShowEntire().Column(inner =>
         {
-            SectionTitle(inner, "功率曲线：");
+            SectionTitle(inner, "移动阻力曲线：");
             inner.Item().PaddingBottom(8).Svg(svg).FitWidth();
         });
     }
@@ -218,7 +218,7 @@ internal static class PdfReportBuilder
         "功率"
     };
 
-    internal static string BuildPowerChartSvg(IReadOnlyList<MeasurementSample> validSamples)
+    internal static string BuildResistanceChartSvg(IReadOnlyList<MeasurementSample> validSamples)
     {
         var fontFamily = ResolvedFont.Value;
         var series = validSamples
@@ -229,7 +229,7 @@ internal static class PdfReportBuilder
                 CycleNumber = g.Key,
                 Color = CycleSeriesColors[index % CycleSeriesColors.Length],
                 Points = g.OrderBy(p => p.SampleIndex)
-                    .Select(p => (X: (double)p.Distance, Y: (double)p.Power))
+                    .Select(p => (X: (double)p.Distance, Y: (double)p.Pressure))
                     .ToList()
             })
             .Where(s => s.Points.Count > 0)
@@ -276,7 +276,7 @@ internal static class PdfReportBuilder
         // 标题
         sb.Append("<text x=\"").Append(F2(left + plotWidth / 2))
           .Append("\" y=\"20\" text-anchor=\"middle\" font-family=\"").Append(EscapeSvg(fontFamily))
-          .Append("\" font-size=\"15\" font-weight=\"bold\" fill=\"#000000\">功率曲线（W）</text>");
+          .Append("\" font-size=\"15\" font-weight=\"bold\" fill=\"#000000\">移动阻力曲线（N）</text>");
 
         // 网格线与 Y 轴刻度
         for (var v = yMinNice; v <= yMaxNice + yStep * 0.1; v += yStep)
@@ -314,7 +314,7 @@ internal static class PdfReportBuilder
         sb.Append("<text x=\"18\" y=\"").Append(F2(top + plotHeight / 2))
           .Append("\" text-anchor=\"middle\" font-family=\"").Append(EscapeSvg(fontFamily))
           .Append("\" font-size=\"12.5\" fill=\"#000000\" transform=\"rotate(-90 18 ")
-          .Append(F2(top + plotHeight / 2)).Append(")\">功率（W）</text>");
+          .Append(F2(top + plotHeight / 2)).Append(")\">移动阻力（N）</text>");
 
         // 数据系列
         for (var i = 0; i < series.Count; i++)
@@ -366,7 +366,7 @@ internal static class PdfReportBuilder
             AppendMarker(sb, i, x + 14, legendY, s.Color);
             sb.Append("<text x=\"").Append(F2(x + 36)).Append("\" y=\"").Append(F2(legendY + 4))
               .Append("\" font-family=\"").Append(EscapeSvg(fontFamily))
-              .Append("\" font-size=\"11.5\" fill=\"#000000\">周期").Append(s.CycleNumber).Append("功率</text>");
+              .Append("\" font-size=\"11.5\" fill=\"#000000\">周期").Append(s.CycleNumber).Append("移动阻力</text>");
         }
 
         sb.Append("</svg>");

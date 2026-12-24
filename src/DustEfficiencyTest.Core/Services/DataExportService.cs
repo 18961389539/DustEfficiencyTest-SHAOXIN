@@ -525,14 +525,15 @@ public sealed partial class DataExportService
     }
 
     /// <summary>
-    /// 图表数据源原本固定为 C/D、G/H、K/L、O/P、S/T 的第 16~38 行（前 5 个周期的位置与功率列），
-    /// 周期 6~10 的列不在内、且行范围超出实际数据区（16~41 行）。
-    /// 这里：
-    /// 1) 把已有 5 个系列的范围改为 C/D、G/H、K/L、O/P、S/T 的第 16~41 行；
-    /// 2) 为周期 6~10（若有数据）按同样样式复制并追加 5 个系列，系列名「周期N功率」；
+    /// 图表为「位置 (mm) - 移动阻力 (N)」散点折线图，每个周期一条曲线。
+    /// 模板中的图表原本引用的是每个周期的位置列与功率列（C/D、G/H、K/L、O/P、S/T 的第 16~38 行），
+    /// 且周期 6~10 的列不在内、行范围也超出实际数据区（16~41 行）。这里：
+    /// 1) 把已有 5 个系列的 X 范围改为位置列、Y 范围改为移动阻力列（第 16~41 行）；
+    /// 2) 为周期 6~10（若有数据）按同样样式复制并追加 5 个系列，系列名「周期N移动阻力」；
     /// 3) 实际周期少于 5 时移除多余系列，避免引用空数据；
-    /// 4) 坐标轴范围原样写死为 位置 0~700、功率 600~2400，会把真实数据裁掉，
-    ///    这里改为按实际数据范围取整得到的范围与刻度。
+    /// 4) 坐标轴范围原样写死为 位置 0~700、纵轴 600~2400，会把真实数据裁掉，
+    ///    这里改为按实际数据范围取整得到的范围与刻度；
+    /// 5) 图表旁的纵轴文字由「功率（W）」改为「移动阻力（N）」。
     /// </summary>
     private static void UpdateChartRanges(
         WorkbookPart workbookPart,
@@ -597,7 +598,7 @@ public sealed partial class DataExportService
                 series.GetFirstChild<DocumentFormat.OpenXml.Drawing.Charts.SeriesText>()?.Remove();
                 series.InsertAfter(
                     new DocumentFormat.OpenXml.Drawing.Charts.SeriesText(
-                        new DocumentFormat.OpenXml.Drawing.Charts.NumericValue($"周期{i + 1}功率")),
+                        new DocumentFormat.OpenXml.Drawing.Charts.NumericValue($"周期{i + 1}移动阻力")),
                     series.GetFirstChild<DocumentFormat.OpenXml.Drawing.Charts.Order>());
                 scatterChart.AppendChild(series);
             }
@@ -615,6 +616,32 @@ public sealed partial class DataExportService
                 orderElement.Val = (uint)i;
             }
 
+            // 模板前 5 个系列的标题是「周期N功率」，统一改为「周期N移动阻力」（与新增系列一致）
+            var seriesText = series.GetFirstChild<DocumentFormat.OpenXml.Drawing.Charts.SeriesText>();
+            if (seriesText is not null)
+            {
+                seriesText.Remove();
+                var orderAnchor = series.GetFirstChild<DocumentFormat.OpenXml.Drawing.Charts.Order>();
+                var newSeriesText = new DocumentFormat.OpenXml.Drawing.Charts.SeriesText(
+                    new DocumentFormat.OpenXml.Drawing.Charts.NumericValue($"周期{i + 1}移动阻力"));
+                if (orderAnchor is not null)
+                {
+                    series.InsertAfter(newSeriesText, orderAnchor);
+                }
+                else
+                {
+                    var indexAnchor = series.GetFirstChild<DocumentFormat.OpenXml.Drawing.Charts.Index>();
+                    if (indexAnchor is not null)
+                    {
+                        series.InsertAfter(newSeriesText, indexAnchor);
+                    }
+                    else
+                    {
+                        series.PrependChild(newSeriesText);
+                    }
+                }
+            }
+
             var xFormula = series.GetFirstChild<DocumentFormat.OpenXml.Drawing.Charts.XValues>()?.NumberReference?.Formula;
             var yFormula = series.GetFirstChild<DocumentFormat.OpenXml.Drawing.Charts.YValues>()?.NumberReference?.Formula;
             if (xFormula is null || yFormula is null)
@@ -623,9 +650,9 @@ public sealed partial class DataExportService
             }
 
             var posCol = ColumnFromNumber(TemplateFirstCycleColumnIndex + i * CycleColumnSpan + PositionColumnOffset);
-            var powerCol = ColumnFromNumber(TemplateFirstCycleColumnIndex + i * CycleColumnSpan + PowerColumnOffset);
+            var resistanceCol = ColumnFromNumber(TemplateFirstCycleColumnIndex + i * CycleColumnSpan + PressureColumnOffset);
             xFormula.Text = $"{sheetName}!${posCol}${TemplateCycleRowStart}:${posCol}${maxRow}";
-            yFormula.Text = $"{sheetName}!${powerCol}${TemplateCycleRowStart}:${powerCol}${maxRow}";
+            yFormula.Text = $"{sheetName}!${resistanceCol}${TemplateCycleRowStart}:${resistanceCol}${maxRow}";
         }
 
         for (var i = seriesCount; i < seriesElements.Count; i++)
@@ -634,11 +661,12 @@ public sealed partial class DataExportService
         }
 
         UpdateChartAxes(chartPart, cycleGroups);
+        UpdateChartAxisLabels(chartPart);
     }
 
     /// <summary>
     /// 按实际数据更新图表坐标轴范围：
-    /// 横轴（位置，底部）取数据的最小~最大值，纵轴（功率，左侧）取 0~最大值，
+    /// 横轴（位置，底部）取数据的最小~最大值，纵轴（移动阻力，左侧）取 0~最大值，
     /// 并重新计算主要刻度间距（模板中写死的 0~700 / 600~2400 会裁掉或用不到大部分区域）。
     /// </summary>
     private static void UpdateChartAxes(
@@ -651,14 +679,17 @@ public sealed partial class DataExportService
         }
 
         var positions = cycles.SelectMany(c => c.CurvePoints.Select(p => (double)p.Distance)).ToList();
-        var powers = cycles.SelectMany(c => c.CurvePoints.Select(p => (double)p.Power)).ToList();
+        var resistances = cycles.SelectMany(c => c.CurvePoints.Select(p => (double)p.Pressure)).ToList();
         if (positions.Count == 0)
         {
             return;
         }
 
         var (xMin, xMax, xStep) = ComputeAxisRange(positions.Min(), positions.Max(), targetTicks: 8);
-        var (yMin, yMax, yStep) = ComputeAxisRange(Math.Min(0, powers.Min()), Math.Max(0, powers.Max()), targetTicks: 6);
+        var (yMin, yMax, yStep) = ComputeAxisRange(
+            Math.Min(0, resistances.Min()),
+            Math.Max(0, resistances.Max()),
+            targetTicks: 6);
 
         var valueAxes = chartPart.ChartSpace
             .Descendants<DocumentFormat.OpenXml.Drawing.Charts.ValueAxis>()
@@ -698,6 +729,53 @@ public sealed partial class DataExportService
             if (minorUnit is not null)
             {
                 minorUnit.Val = step / 5d;
+            }
+        }
+    }
+
+    /// <summary>
+    /// 模板图表旁的纵轴说明文字是「功率（W）」，改为「移动阻力（N）」。
+    /// 文字位于 drawing 的文本框（xdr:sp），且被拆成多个 run（如「功率（」+「W」+「）」），
+    /// 这里按段落拼接后的完整文本重写第一个 run，其余 run 清空。
+    /// </summary>
+    private static void UpdateChartAxisLabels(ChartPart chartPart)
+    {
+        var drawingPart = chartPart.GetParentParts().OfType<DrawingsPart>().FirstOrDefault();
+        if (drawingPart?.WorksheetDrawing is null)
+        {
+            return;
+        }
+
+        foreach (var paragraph in drawingPart.WorksheetDrawing.Descendants<DocumentFormat.OpenXml.Drawing.Paragraph>())
+        {
+            var runs = paragraph.Elements<DocumentFormat.OpenXml.Drawing.Run>().ToList();
+            if (runs.Count == 0)
+            {
+                continue;
+            }
+
+            var combined = string.Concat(runs.Select(r => r.Text?.Text ?? string.Empty));
+            if (combined.Length == 0)
+            {
+                continue;
+            }
+
+            var replaced = combined
+                .Replace("功率（W）", "移动阻力（N）")
+                .Replace("功率(W)", "移动阻力(N)")
+                .Replace("功率（", "移动阻力（")
+                .Replace("功率(", "移动阻力(")
+                .Replace("W）", "N）")
+                .Replace("W)", "N)");
+            if (string.Equals(replaced, combined, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            runs[0].Text = new DocumentFormat.OpenXml.Drawing.Text(replaced);
+            for (var i = 1; i < runs.Count; i++)
+            {
+                runs[i].Text = new DocumentFormat.OpenXml.Drawing.Text(string.Empty);
             }
         }
     }
