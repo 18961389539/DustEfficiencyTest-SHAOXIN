@@ -25,6 +25,15 @@ public sealed class BoolToVisibilityConverter : IValueConverter
         value is Visibility.Visible;
 }
 
+public sealed class PlotFillButtonTextConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture) =>
+        string.Equals(value as string, parameter as string, StringComparison.Ordinal) ? "恢复" : "填充";
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) =>
+        Binding.DoNothing;
+}
+
 public sealed class ValidationErrorToBrushConverter : IValueConverter
 {
     private static readonly SolidColorBrush NormalBrush = CreateFrozen("#30363D");

@@ -39,6 +39,51 @@ public sealed class MainViewModelTests : IDisposable
         Assert.Equal(expectedColumns, columns);
     }
 
+    [Theory]
+    [InlineData("Pressure", "Pressure", "恢复")]
+    [InlineData("Voltage", "Pressure", "填充")]
+    [InlineData(null, "Power", "填充")]
+    public void PlotFillButtonTextConverter_ReflectsExpandedState(
+        string? expandedPlotKey,
+        string plotKey,
+        string expectedText)
+    {
+        var converter = new PlotFillButtonTextConverter();
+
+        var text = converter.Convert(expandedPlotKey!, typeof(string), plotKey, CultureInfo.InvariantCulture);
+
+        Assert.Equal(expectedText, text);
+    }
+
+    [Fact]
+    public async Task ViewModel_TogglePlotFillCommand_ExpandsAndRestoresSinglePlot()
+    {
+        var factory = new TestDbContextFactory(_dbPath);
+        var repo = new TestDataRepository(factory);
+        var acq = new DataAcquisitionService(useSim => useSim ? new SimulatedPlcClient() : new NModbusTcpClient());
+        var export = new DataExportService();
+        var dialog = new FakeDialogService();
+        var dispatcher = new InlineDispatcherService();
+
+        await using var vm = new MainViewModel(acq, repo, export, dialog, dispatcher);
+        Assert.Null(vm.ExpandedPlotKey);
+        Assert.False(vm.IsAnyPlotExpanded);
+
+        vm.TogglePlotFillCommand.Execute(MainViewModel.VoltagePlotKey);
+        Assert.Equal(MainViewModel.VoltagePlotKey, vm.ExpandedPlotKey);
+        Assert.True(vm.IsVoltagePlotExpanded);
+        Assert.True(vm.IsAnyPlotExpanded);
+        Assert.False(vm.IsPressurePlotExpanded);
+
+        vm.TogglePlotFillCommand.Execute(MainViewModel.CurrentPlotKey);
+        Assert.True(vm.IsCurrentPlotExpanded);
+        Assert.False(vm.IsVoltagePlotExpanded);
+
+        vm.TogglePlotFillCommand.Execute(MainViewModel.CurrentPlotKey);
+        Assert.Null(vm.ExpandedPlotKey);
+        Assert.False(vm.IsAnyPlotExpanded);
+    }
+
     [Fact]
     public async Task ViewModel_SimulatorLifecycle_UpdatesFourCurvesAndSavesHistory()
     {

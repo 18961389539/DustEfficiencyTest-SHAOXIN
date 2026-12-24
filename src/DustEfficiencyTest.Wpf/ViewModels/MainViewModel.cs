@@ -107,6 +107,36 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     public PlotModel CurrentPlotModel { get; }
     public PlotModel PowerPlotModel { get; }
 
+    public const string PressurePlotKey = "Pressure";
+    public const string VoltagePlotKey = "Voltage";
+    public const string CurrentPlotKey = "Current";
+    public const string PowerPlotKey = "Power";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsPressurePlotExpanded))]
+    [NotifyPropertyChangedFor(nameof(IsVoltagePlotExpanded))]
+    [NotifyPropertyChangedFor(nameof(IsCurrentPlotExpanded))]
+    [NotifyPropertyChangedFor(nameof(IsPowerPlotExpanded))]
+    [NotifyPropertyChangedFor(nameof(IsAnyPlotExpanded))]
+    private string? _expandedPlotKey;
+
+    public bool IsPressurePlotExpanded => ExpandedPlotKey == PressurePlotKey;
+    public bool IsVoltagePlotExpanded => ExpandedPlotKey == VoltagePlotKey;
+    public bool IsCurrentPlotExpanded => ExpandedPlotKey == CurrentPlotKey;
+    public bool IsPowerPlotExpanded => ExpandedPlotKey == PowerPlotKey;
+    public bool IsAnyPlotExpanded => ExpandedPlotKey is not null;
+
+    [RelayCommand]
+    private void TogglePlotFill(string? plotKey)
+    {
+        if (string.IsNullOrEmpty(plotKey))
+        {
+            return;
+        }
+
+        ExpandedPlotKey = ExpandedPlotKey == plotKey ? null : plotKey;
+    }
+
     public AddressChannelViewModel TriggerChannel { get; }
     public AddressChannelViewModel CycleCountChannel { get; }
     public AddressChannelViewModel DistanceChannel { get; }
@@ -2219,27 +2249,34 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
                 2);
             var source = $"串口 {_scaleReader.ActivePortName ?? ScalePortName}";
 
-            _suppressWeightSourceUpdate = true;
-            try
+            // 串口读取的续体运行在线程池线程上，界面绑定集合（日志等）必须在调度程序线程更新。
+            await _dispatcher.InvokeAsync(() =>
             {
-                applyValue(weight);
-                applySource(source);
-            }
-            finally
-            {
-                _suppressWeightSourceUpdate = false;
-            }
+                _suppressWeightSourceUpdate = true;
+                try
+                {
+                    applyValue(weight);
+                    applySource(source);
+                }
+                finally
+                {
+                    _suppressWeightSourceUpdate = false;
+                }
 
-            SetStatusMessage(
-                $"{stepLabel}已记录: {weight:F2} g（有效灰尘 {EffectiveDustWeight:F2} g，吸尘率 {DustAbilityPercent:F2}%）",
-                UiMessageSeverity.Info);
-            AppendLog($"[称重] {stepLabel}: {weight:F2} g");
+                SetStatusMessage(
+                    $"{stepLabel}已记录: {weight:F2} g（有效灰尘 {EffectiveDustWeight:F2} g，吸尘率 {DustAbilityPercent:F2}%）",
+                    UiMessageSeverity.Info);
+                AppendLog($"[称重] {stepLabel}: {weight:F2} g");
+            }).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
-            SetStatusMessage($"{stepLabel}读取失败: {ex.Message}", UiMessageSeverity.Error);
-            AppendLog($"[称重] {stepLabel}失败: {ex.Message}", UiMessageSeverity.Error);
-            _dialogService.ShowError("串口称重失败", $"{stepLabel}读取电子秤串口失败: {ex.Message}");
+            await _dispatcher.InvokeAsync(() =>
+            {
+                SetStatusMessage($"{stepLabel}读取失败: {ex.Message}", UiMessageSeverity.Error);
+                AppendLog($"[称重] {stepLabel}失败: {ex.Message}", UiMessageSeverity.Error);
+                _dialogService.ShowError("串口称重失败", $"{stepLabel}读取电子秤串口失败: {ex.Message}");
+            }).ConfigureAwait(false);
         }
     }
 

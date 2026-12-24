@@ -12,6 +12,7 @@
 
             <conv:InverseBooleanConverter x:Key="InverseBooleanConverter" />
             <conv:BoolToVisibilityConverter x:Key="BoolToVisibilityConverter" />
+            <conv:PlotFillButtonTextConverter x:Key="PlotFillButtonTextConverter" />
             <conv:ValidationErrorToBrushConverter x:Key="ValidationErrorToBrushConverter" />
             <conv:WindowWidthToMetricColumnsConverter x:Key="WindowWidthToMetricColumnsConverter" />
             <conv:ValuesEqualConverter x:Key="ValuesEqualConverter" />
