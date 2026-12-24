@@ -55,6 +55,12 @@ public sealed class WpfDialogService : IDialogService
             FileName = defaultFileName,
             AddExtension = true
         };
+        var defaultDirectory = DustEfficiencyTest.Core.Models.ReportOutputDefaults.DefaultDirectory;
+        if (!string.IsNullOrWhiteSpace(defaultDirectory) && Directory.Exists(defaultDirectory))
+        {
+            dialog.InitialDirectory = defaultDirectory;
+        }
+
         return dialog.ShowDialog() == true ? dialog.FileName : null;
     }
 

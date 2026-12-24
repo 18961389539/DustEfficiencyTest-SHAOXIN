@@ -1369,7 +1369,7 @@
                                 Style="{StaticResource PrimaryButtonStyle}"
                                 Padding="10,7"
                                 AutomationProperties.AcceleratorKey="Ctrl+E"
-                                ToolTip="自动编号、保存到 Reports 目录并打开 Excel 报表 (Ctrl+E)" />
+                                ToolTip="自动编号、保存到默认导出目录（桌面）并打开 Excel 报表 (Ctrl+E)" />
                         <Button Grid.Column="2"
                                 Content="导出 CSV"
                                 Command="{Binding ExportCsvCommand}"

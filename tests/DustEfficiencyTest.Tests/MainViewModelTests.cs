@@ -332,6 +332,27 @@ public sealed class MainViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task ViewModel_DefaultReportOutputDirectory_IsDesktop()
+    {
+        var factory = new TestDbContextFactory(_dbPath);
+        var repo = new TestDataRepository(factory);
+        var acq = new DataAcquisitionService(_ => new SimulatedPlcClient());
+        var dialog = new FakeDialogService();
+        await using var vm = new MainViewModel(acq, repo, new DataExportService(), dialog, new InlineDispatcherService());
+        await vm.InitializeAsync();
+
+        var desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+        Assert.Equal(desktop, ReportOutputDefaults.DefaultDirectory);
+        Assert.Equal(desktop, vm.ReportOutputDirectory);
+
+        // 报表输出目录留空时，浏览框的初始目录与校验提示都仍指向桌面
+        vm.ReportOutputDirectory = "   ";
+        Assert.True(vm.HasReportOutputValidationError);
+        vm.BrowseReportOutputDirectoryCommand.Execute(null);
+        Assert.Equal(desktop, dialog.LastFolderBrowserInitialDirectory);
+    }
+
+    [Fact]
     public async Task ViewModel_CurveDisplay_FiltersPointsStrictlyBetweenStartAndEndPosition()
     {
         var factory = new TestDbContextFactory(_dbPath);
@@ -849,7 +870,12 @@ public sealed class MainViewModelTests : IDisposable
         dialog.SavePathToReturn = batchCsv;
         await historyVm.BatchExportCsvCommand.ExecuteAsync(null);
         Assert.True(File.Exists(batchCsv));
-        Assert.Equal(1206, File.ReadAllLines(batchCsv).Length);
+        var batchLines = File.ReadAllLines(batchCsv);
+        Assert.Equal(1206, batchLines.Length);
+        Assert.Equal(
+            "记录名称,开始时间,模式,序号,采集次数,触发,距离,起始位置,结束位置,压力,电压,电流,功率,电子秤,施加灰尘重量（g）,尘桶净重（g）,吸尘后尘桶重量（g）",
+            batchLines[0]);
+        Assert.Equal(17, batchLines[1].Split(',').Length);
         Assert.Contains("已批量导出 2 条记录、共 1205 个有效区间内采样点", historyVm.StatusMessage);
 
         var summaryCsv = Path.Combine(_tempDir, "summary.csv");
@@ -2046,6 +2072,7 @@ public sealed class MainViewModelTests : IDisposable
         public string? SavePathToReturn { get; set; }
         public string? OpenPathToReturn { get; set; }
         public string? FolderPathToReturn { get; set; }
+        public string? LastFolderBrowserInitialDirectory { get; private set; }
         public string? OpenedFilePath { get; private set; }
         public object? SettingsDataContext { get; private set; }
         public int HistoryDataOpenCount { get; private set; }
@@ -2055,7 +2082,11 @@ public sealed class MainViewModelTests : IDisposable
         public void ShowHistoryData() => HistoryDataOpenCount++;
         public string? ShowSaveFileDialog(string title, string filter, string defaultFileName) => SavePathToReturn;
         public string? ShowOpenFileDialog(string title, string filter) => OpenPathToReturn;
-        public string? ShowFolderBrowserDialog(string title, string? initialDirectory = null) => FolderPathToReturn;
+        public string? ShowFolderBrowserDialog(string title, string? initialDirectory = null)
+        {
+            LastFolderBrowserInitialDirectory = initialDirectory;
+            return FolderPathToReturn;
+        }
         public void OpenFile(string filePath) => OpenedFilePath = filePath;
         public void ShowInfo(string title, string message) { }
         public List<(string Title, string Message)> Errors { get; } = new();

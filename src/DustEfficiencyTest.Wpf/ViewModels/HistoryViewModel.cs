@@ -7,6 +7,7 @@ using System.Windows.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using DustEfficiencyTest.Core.Models;
+using DustEfficiencyTest.Core.Services;
 using DustEfficiencyTest.Data.Repositories;
 using DustEfficiencyTest.Wpf.Services;
 using OxyPlot;
@@ -1070,13 +1071,19 @@ public sealed partial class HistoryViewModel : ObservableObject, IDisposable
         try
         {
             var sb = new StringBuilder();
-            sb.AppendLine("记录名称,开始时间,模式,序号,采集次数,触发,距离,起始位置,结束位置,压力,电压,电流,功率,电子秤");
+            var defaultWeighingTitles = DataExportService.GetWeighingTitles(TestMode.Carpet);
+            sb.Append("记录名称,开始时间,模式,序号,采集次数,触发,距离,起始位置,结束位置,压力,电压,电流,功率,电子秤,")
+              .Append(defaultWeighingTitles.Step1Title).Append(',')
+              .Append(defaultWeighingTitles.Step2Title).Append(',')
+              .Append(defaultWeighingTitles.Step3Title)
+              .AppendLine();
             var totalSamples = 0;
             foreach (var session in sessions)
             {
                 var (_, samples) = await _repository.GetSessionSamplesAsync(session.Id).ConfigureAwait(false);
                 var validSamples = samples.Where(sample => sample.IsInPositionRange).ToList();
                 totalSamples += validSamples.Count;
+                var weighingTexts = DataExportService.ResolveWeighingTexts(session, samples);
                 foreach (var s in validSamples)
                 {
                     sb.Append(CsvEscape(session.SessionName)).Append(',')
@@ -1092,7 +1099,10 @@ public sealed partial class HistoryViewModel : ObservableObject, IDisposable
                       .Append(s.Voltage.ToString("F4", CultureInfo.InvariantCulture)).Append(',')
                       .Append(s.Current.ToString("F4", CultureInfo.InvariantCulture)).Append(',')
                       .Append(s.Power.ToString("F4", CultureInfo.InvariantCulture)).Append(',')
-                      .Append(s.ScaleWeight.ToString("F4", CultureInfo.InvariantCulture))
+                      .Append(s.ScaleWeight.ToString("F4", CultureInfo.InvariantCulture)).Append(',')
+                      .Append(weighingTexts[0]).Append(',')
+                      .Append(weighingTexts[1]).Append(',')
+                      .Append(weighingTexts[2])
                       .AppendLine();
                 }
             }

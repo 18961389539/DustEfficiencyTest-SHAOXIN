@@ -51,7 +51,10 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         Assert.Equal("COM2", defaultSettings.ScalePortName);
         Assert.Equal(9600, defaultSettings.ScaleBaudRate);
         Assert.Equal(500, defaultSettings.ScaleCaptureMilliseconds);
-        Assert.Equal("Reports", defaultSettings.ReportOutputDirectory);
+        Assert.Equal(ReportOutputDefaults.DefaultDirectory, defaultSettings.ReportOutputDirectory);
+        Assert.Equal(
+            Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+            defaultSettings.ReportOutputDirectory);
         Assert.True(defaultSettings.OpenReportAfterExport);
 
         defaultSettings.DistanceAddress = "D3020";
@@ -142,9 +145,11 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         var csvLines = await File.ReadAllLinesAsync(csvPath);
         Assert.Equal(3, csvLines.Length);
         Assert.DoesNotContain(csvLines, line => line.StartsWith("#"));
-        Assert.Equal("触发,距离,起始位置,结束位置,压力,电压,电流,功率,电子秤(串口)", csvLines[0]);
-        Assert.Equal("1,50,20,400,110.2500,220.0000,8.5000,1.8700,11.2000", csvLines[1]);
-        Assert.Equal("1,100,20,400,130.7500,222.0000,9.0000,2.0000,12.6000", csvLines[2]);
+        Assert.Equal(
+            "触发,距离,起始位置,结束位置,压力,电压,电流,功率,电子秤(串口),施加灰尘重量（g）,尘桶净重（g）,吸尘后尘桶重量（g）",
+            csvLines[0]);
+        Assert.Equal("1,50,20,400,110.2500,220.0000,8.5000,1.8700,11.2000,0.00,11.20,12.60", csvLines[1]);
+        Assert.Equal("1,100,20,400,130.7500,222.0000,9.0000,2.0000,12.6000,0.00,11.20,12.60", csvLines[2]);
 
         var xlsxPath = Path.Combine(_tempDir, "export.xlsx");
         await exportService.ExportToExcelAsync(xlsxPath, session, samples);
@@ -405,7 +410,10 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         Assert.Equal(TestMode.Carpet, upgradedSettings.TestMode);
         Assert.Equal(280f, upgradedSettings.BrushWidthMillimeters);
         Assert.Equal("COM2", upgradedSettings.ScalePortName);
-        Assert.Equal("Reports", upgradedSettings.ReportOutputDirectory);
+        Assert.Equal(ReportOutputDefaults.DefaultDirectory, upgradedSettings.ReportOutputDirectory);
+        Assert.Equal(
+            Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+            upgradedSettings.ReportOutputDirectory);
         Assert.NotNull(upgradedSession);
         Assert.Equal(1, upgradedSession.TargetCycleCount);
         Assert.Equal(1, upgradedSession.CompletedCycleCount);
@@ -535,6 +543,31 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         Assert.Equal(1.41, reportSheet.Cell("D47").GetValue<double>(), precision: 2);
         Assert.Equal(407.80, reportSheet.Cell("H47").GetValue<double>(), precision: 2);
         Assert.Equal(409.22, reportSheet.Cell("L47").GetValue<double>(), precision: 2);
+    }
+
+    [Fact]
+    public async Task Repository_MigratesLegacyReportsDefaultToDesktop_ButKeepsCustomDirectory()
+    {
+        var factory = new TestDbContextFactory(_dbPath);
+        var repo = new TestDataRepository(factory);
+        await repo.EnsureInitializedAsync();
+
+        var settings = await repo.GetOrCreateSettingsAsync();
+        // 模拟旧版本保存下来的默认值（相对路径 Reports）
+        settings.ReportOutputDirectory = ReportOutputDefaults.LegacyDefaultDirectory;
+        await repo.SaveSettingsAsync(settings);
+
+        await repo.EnsureInitializedAsync();
+        var migrated = await repo.GetOrCreateSettingsAsync();
+        Assert.Equal(ReportOutputDefaults.DefaultDirectory, migrated.ReportOutputDirectory);
+
+        // 用户自定义的目录不被迁移覆盖
+        migrated.ReportOutputDirectory = _tempDir;
+        await repo.SaveSettingsAsync(migrated);
+
+        await repo.EnsureInitializedAsync();
+        var customized = await repo.GetOrCreateSettingsAsync();
+        Assert.Equal(_tempDir, customized.ReportOutputDirectory);
     }
 
     public void Dispose()

@@ -203,7 +203,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     private int _scaleCaptureMilliseconds = 500;
 
     [ObservableProperty]
-    private string _reportOutputDirectory = "Reports";
+    private string _reportOutputDirectory = ReportOutputDefaults.DefaultDirectory;
 
     [ObservableProperty]
     private string _reportTemplateFileName = "Report.xlsx";
@@ -602,7 +602,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             ? string.Empty
             : $"单次读取超时必须在 {AcquisitionLimits.ScaleCaptureMillisecondsMin:0}～{AcquisitionLimits.ScaleCaptureMillisecondsMax:0} ms 之间。";
     public string ReportOutputValidationMessage => string.IsNullOrWhiteSpace(ReportOutputDirectory)
-        ? "请填写报表输出目录；也可使用 Reports 之类的相对路径。"
+        ? "请填写报表输出目录；默认为桌面，也可使用相对路径（以程序目录为基准）。"
         : string.Empty;
     public string ReportTemplateValidationMessage
     {
@@ -2742,7 +2742,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     private string ResolveReportOutputDirectory()
     {
         var path = string.IsNullOrWhiteSpace(ReportOutputDirectory)
-            ? "Reports"
+            ? ReportOutputDefaults.DefaultDirectory
             : ReportOutputDirectory.Trim();
         return Path.IsPathRooted(path)
             ? path

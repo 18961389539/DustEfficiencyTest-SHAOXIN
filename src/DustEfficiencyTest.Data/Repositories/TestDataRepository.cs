@@ -263,6 +263,23 @@ public sealed class TestDataRepository : ITestDataRepository
             await EnsureColumnAsync(connection, "PlcConfigs", "ReportTemplateFileName", "TEXT NOT NULL DEFAULT 'Report.xlsx'", cancellationToken);
             await EnsureColumnAsync(connection, "PlcConfigs", "OpenReportAfterExport", "INTEGER NOT NULL DEFAULT 1", cancellationToken);
 
+            var defaultReportOutputDirectory = ReportOutputDefaults.DefaultDirectory;
+            if (!string.IsNullOrWhiteSpace(defaultReportOutputDirectory))
+            {
+                await using var migrateReportOutputCommand = connection.CreateCommand();
+                migrateReportOutputCommand.CommandText = """
+                    UPDATE "PlcConfigs"
+                    SET "ReportOutputDirectory" = $defaultDirectory
+                    WHERE "ReportOutputDirectory" IS NULL
+                       OR LOWER(TRIM("ReportOutputDirectory")) IN ('', 'reports')
+                    """;
+                var defaultDirectoryParameter = migrateReportOutputCommand.CreateParameter();
+                defaultDirectoryParameter.ParameterName = "$defaultDirectory";
+                defaultDirectoryParameter.Value = defaultReportOutputDirectory;
+                migrateReportOutputCommand.Parameters.Add(defaultDirectoryParameter);
+                await migrateReportOutputCommand.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            }
+
             await EnsureColumnAsync(connection, "TestSessions", "CycleCountAddress", "TEXT NOT NULL DEFAULT 'D3000'", cancellationToken);
             await EnsureColumnAsync(connection, "TestSessions", "TargetCycleCount", "INTEGER NOT NULL DEFAULT 1", cancellationToken);
             await EnsureColumnAsync(connection, "TestSessions", "CompletedCycleCount", "INTEGER NOT NULL DEFAULT 0", cancellationToken);

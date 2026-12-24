@@ -233,7 +233,7 @@
                                             <TextBox x:Name="ReportOutputDirectoryTextBox"
                                                      Grid.Column="0"
                                                      Text="{Binding ReportOutputDirectory, UpdateSourceTrigger=PropertyChanged}"
-                                                     mah:TextBoxHelper.Watermark="Reports（支持绝对路径）"
+                                                     mah:TextBoxHelper.Watermark="桌面（支持绝对路径）"
                                                      Style="{StaticResource DarkTextBoxStyle}"
                                                      BorderBrush="{Binding HasReportOutputValidationError, Converter={StaticResource ValidationErrorToBrushConverter}}"
                                                      Height="32"

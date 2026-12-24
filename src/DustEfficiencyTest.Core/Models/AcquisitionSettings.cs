@@ -65,7 +65,7 @@ public sealed class AcquisitionSettings
     public int ScaleBaudRate { get; set; } = 9600;
     public int ScaleCaptureMilliseconds { get; set; } = 500;
 
-    public string ReportOutputDirectory { get; set; } = "Reports";
+    public string ReportOutputDirectory { get; set; } = ReportOutputDefaults.DefaultDirectory;
     public string ReportTemplateFileName { get; set; } = "Report.xlsx";
     public bool OpenReportAfterExport { get; set; } = true;
 

@@ -21,8 +21,15 @@ public sealed class DataExportService
         CancellationToken cancellationToken = default)
     {
         var validSamples = samples.Where(s => s.IsInPositionRange).ToList();
-        var sb = new StringBuilder(64 + validSamples.Count * 96);
-        sb.AppendLine("触发,距离,起始位置,结束位置,压力,电压,电流,功率,电子秤(串口)");
+        var (_, step1Title, step2Title, step3Title, _) = GetWeighingTitles(session.TestMode);
+        var weighingTexts = ResolveWeighingTexts(session, samples);
+
+        var sb = new StringBuilder(128 + validSamples.Count * 128);
+        sb.Append("触发,距离,起始位置,结束位置,压力,电压,电流,功率,电子秤(串口),")
+          .Append(step1Title).Append(',')
+          .Append(step2Title).Append(',')
+          .Append(step3Title)
+          .AppendLine();
 
         foreach (var s in validSamples)
         {
@@ -35,7 +42,10 @@ public sealed class DataExportService
               .Append(s.Voltage.ToString("F4", CultureInfo.InvariantCulture)).Append(',')
               .Append(s.Current.ToString("F4", CultureInfo.InvariantCulture)).Append(',')
               .Append(s.Power.ToString("F4", CultureInfo.InvariantCulture)).Append(',')
-              .Append(s.ScaleWeight.ToString("F4", CultureInfo.InvariantCulture))
+              .Append(s.ScaleWeight.ToString("F4", CultureInfo.InvariantCulture)).Append(',')
+              .Append(weighingTexts[0]).Append(',')
+              .Append(weighingTexts[1]).Append(',')
+              .Append(weighingTexts[2])
               .AppendLine();
         }
 
@@ -361,28 +371,8 @@ public sealed class DataExportService
         writer.SetCell("T47", calculation.DustAbilityPercent.ToString("F2", CultureInfo.InvariantCulture));
     }
 
-    private static (float DustWeight, float BinEmpty, float BinAfter) ResolveWeighingResults(
-        TestSessionSummary session,
-        IReadOnlyList<MeasurementSample> samples)
-    {
-        var hasManualOrCapturedWeights =
-            Math.Abs(session.DustWeight) > 0.0001f ||
-            Math.Abs(session.BinEmptyWeight) > 0.0001f ||
-            Math.Abs(session.BinAfterWeight) > 0.0001f;
-
-        var dustWeight = hasManualOrCapturedWeights ? session.DustWeight : 0f;
-        var useScaleSamplesFallback =
-            !hasManualOrCapturedWeights && session.TestMode == TestMode.Carpet;
-        var binEmpty = hasManualOrCapturedWeights
-            ? session.BinEmptyWeight
-            : (useScaleSamplesFallback && samples.Count > 0 ? samples[0].ScaleWeight : 0f);
-        var binAfter = hasManualOrCapturedWeights
-            ? session.BinAfterWeight
-            : (useScaleSamplesFallback && samples.Count > 0 ? samples[^1].ScaleWeight : 0f);
-        return (dustWeight, binEmpty, binAfter);
-    }
-
-    private static (
+    /// <summary>按测试模式返回三步称重与除尘率的列标题。</summary>
+    public static (
         string SectionTitle,
         string Step1Title,
         string Step2Title,
@@ -409,6 +399,41 @@ public sealed class DataExportService
             "吸尘率（%）")
     };
 
+    /// <summary>把三次称重结果格式化为 CSV 单元格文本（F2）。</summary>
+    public static string[] ResolveWeighingTexts(
+        TestSessionSummary session,
+        IReadOnlyList<MeasurementSample> samples)
+    {
+        var (dustWeight, binEmpty, binAfter) = ResolveWeighingResults(session, samples);
+        return new[]
+        {
+            dustWeight.ToString("F2", CultureInfo.InvariantCulture),
+            binEmpty.ToString("F2", CultureInfo.InvariantCulture),
+            binAfter.ToString("F2", CultureInfo.InvariantCulture)
+        };
+    }
+
+    private static (float DustWeight, float BinEmpty, float BinAfter) ResolveWeighingResults(
+        TestSessionSummary session,
+        IReadOnlyList<MeasurementSample> samples)
+    {
+        var hasManualOrCapturedWeights =
+            Math.Abs(session.DustWeight) > 0.0001f ||
+            Math.Abs(session.BinEmptyWeight) > 0.0001f ||
+            Math.Abs(session.BinAfterWeight) > 0.0001f;
+
+        var dustWeight = hasManualOrCapturedWeights ? session.DustWeight : 0f;
+        var useScaleSamplesFallback =
+            !hasManualOrCapturedWeights && session.TestMode == TestMode.Carpet;
+        var binEmpty = hasManualOrCapturedWeights
+            ? session.BinEmptyWeight
+            : (useScaleSamplesFallback && samples.Count > 0 ? samples[0].ScaleWeight : 0f);
+        var binAfter = hasManualOrCapturedWeights
+            ? session.BinAfterWeight
+            : (useScaleSamplesFallback && samples.Count > 0 ? samples[^1].ScaleWeight : 0f);
+        return (dustWeight, binEmpty, binAfter);
+    }
+
     private static void FillRawDetailsSheet(
         WorksheetPart worksheetPart,
         TestSessionSummary session,
@@ -420,13 +445,7 @@ public sealed class DataExportService
         var writer = new WorksheetWriter(worksheetPart);
 
         var (_, step1Title, step2Title, step3Title, _) = GetWeighingTitles(session.TestMode);
-        var (dustWeight, binEmpty, binAfter) = ResolveWeighingResults(session, samples);
-        var weighingTexts = new[]
-        {
-            dustWeight.ToString("F2", CultureInfo.InvariantCulture),
-            binEmpty.ToString("F2", CultureInfo.InvariantCulture),
-            binAfter.ToString("F2", CultureInfo.InvariantCulture)
-        };
+        var weighingTexts = ResolveWeighingTexts(session, samples);
 
         var headers = new[]
         {
