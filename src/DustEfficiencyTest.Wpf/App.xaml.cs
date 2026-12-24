@@ -1,5 +1,7 @@
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Interop;
 using DustEfficiencyTest.Core.Modbus;
 using DustEfficiencyTest.Core.Services;
 using DustEfficiencyTest.Data;
@@ -14,10 +16,20 @@ namespace DustEfficiencyTest.Wpf;
 public partial class App : Application
 {
     private ServiceProvider? _serviceProvider;
+    private SingleInstanceGuard? _singleInstanceGuard;
 
     protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+
+        _singleInstanceGuard = new SingleInstanceGuard();
+        _singleInstanceGuard.ActivationRequested += OnActivationRequested;
+        if (!_singleInstanceGuard.TryAcquire())
+        {
+            // 已有实例在运行，激活其窗口后直接退出当前进程
+            Shutdown(0);
+            return;
+        }
 
         var services = new ServiceCollection();
         ConfigureServices(services);
@@ -51,7 +63,52 @@ public partial class App : Application
             await _serviceProvider.DisposeAsync();
         }
 
+        if (_singleInstanceGuard is not null)
+        {
+            _singleInstanceGuard.ActivationRequested -= OnActivationRequested;
+            _singleInstanceGuard.Dispose();
+            _singleInstanceGuard = null;
+        }
+
         base.OnExit(e);
+    }
+
+    private void OnActivationRequested(object? sender, EventArgs e)
+    {
+        Dispatcher.InvokeAsync(ActivateMainWindow);
+    }
+
+    private void ActivateMainWindow()
+    {
+        var window = Windows.OfType<Window>().FirstOrDefault(item => item == MainWindow)
+                     ?? Windows.OfType<Window>().FirstOrDefault(item => item.IsVisible);
+        if (window is null)
+        {
+            return;
+        }
+
+        try
+        {
+            if (window.WindowState == WindowState.Minimized)
+            {
+                window.WindowState = WindowState.Normal;
+            }
+
+            if (!window.IsVisible)
+            {
+                window.Show();
+            }
+
+            window.Activate();
+
+            var handle = new WindowInteropHelper(window).EnsureHandle();
+            NativeMethods.ShowWindow(handle, SW_RESTORE);
+            NativeMethods.SetForegroundWindow(handle);
+        }
+        catch (InvalidOperationException)
+        {
+            // 窗口正在关闭，忽略本次激活
+        }
     }
 
     private static void ConfigureServices(IServiceCollection services)
@@ -72,6 +129,17 @@ public partial class App : Application
         services.AddSingleton<MainWindow>();
         services.AddTransient<HistoryViewModel>();
         services.AddTransient<HistoryWindow>();
+    }
+
+    private const int SW_RESTORE = 9;
+
+    private static class NativeMethods
+    {
+        [DllImport("user32.dll")]
+        public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+        [DllImport("user32.dll")]
+        public static extern bool SetForegroundWindow(IntPtr hWnd);
     }
 }
 
