@@ -1,0 +1,777 @@
+<mah:MetroWindow x:Class="DustEfficiencyTest.Wpf.HistoryWindow"
+                 xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                 xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                 xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+                 xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+                 xmlns:mah="http://metro.mahapps.com/winfx/xaml/controls"
+                 xmlns:oxy="http://oxyplot.org/wpf"
+                 xmlns:vm="clr-namespace:DustEfficiencyTest.Wpf.ViewModels"
+        mc:Ignorable="d"
+        d:DataContext="{d:DesignInstance Type=vm:HistoryViewModel}"
+        Title="历史数据 - 全部测试记录"
+        Icon="Assets/AppIcon.ico"
+        GlowBrush="{StaticResource BrushAccentDeep}"
+        NonActiveGlowBrush="{StaticResource BrushBorder}"
+        WindowTitleBrush="{StaticResource BrushSurfaceDark}"
+        TitleCharacterCasing="Normal"
+        Height="860"
+        Width="1360"
+        MinHeight="680"
+        MinWidth="1080"
+        WindowStartupLocation="CenterOwner"
+        Background="{StaticResource BrushBackground}"
+        Foreground="{StaticResource BrushTextPrimary}"
+        FontFamily="Microsoft YaHei UI, Microsoft YaHei, Segoe UI"
+        ShowInTaskbar="False"
+        PreviewKeyDown="OnPreviewKeyDown">
+
+    <Window.Resources>
+        <Style x:Key="DetailLabelStyle" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{StaticResource BrushTextMuted}" />
+            <Setter Property="FontSize" Value="10" />
+            <Setter Property="Margin" Value="0,0,0,2" />
+        </Style>
+        <Style x:Key="FilterLabelStyle" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{StaticResource BrushTextMuted}" />
+            <Setter Property="FontSize" Value="10" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style x:Key="HistoryGridHeaderStyle" TargetType="DataGridColumnHeader">
+            <Setter Property="Background" Value="#21262D" />
+            <Setter Property="Foreground" Value="{StaticResource BrushTextMuted}" />
+            <Setter Property="Padding" Value="6,4" />
+            <Setter Property="BorderBrush" Value="{StaticResource BrushBorder}" />
+            <Setter Property="BorderThickness" Value="0,0,1,1" />
+        </Style>
+    </Window.Resources>
+
+    <mah:MetroWindow.InputBindings>
+        <KeyBinding Key="F5" Command="{Binding RefreshCommand}" />
+        <KeyBinding Key="L" Modifiers="Control" Command="{Binding LoadSelectedSessionCommand}" />
+        <KeyBinding Key="E" Modifiers="Control" Command="{Binding ExportSelectedCsvCommand}" />
+        <KeyBinding Key="E" Modifiers="Control+Shift" Command="{Binding ExportSelectedExcelCommand}" />
+        <KeyBinding Key="Delete" Modifiers="Control" Command="{Binding DeleteSelectedSessionCommand}" />
+    </mah:MetroWindow.InputBindings>
+
+    <Grid Margin="14,10,14,10">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="8" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="8" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="8" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="8" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- Header -->
+        <Border Grid.Row="0"
+                Background="{StaticResource BrushSurface}"
+                BorderBrush="{StaticResource BrushBorder}"
+                BorderThickness="1"
+                CornerRadius="8"
+                Padding="14,10">
+            <DockPanel LastChildFill="False">
+                <StackPanel DockPanel.Dock="Left" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Text="历史数据"
+                                   FontSize="18"
+                                   FontWeight="Bold"
+                                   Foreground="{StaticResource BrushTextPrimary}" />
+                        <Border Background="{StaticResource BrushAccentSoftBackground}"
+                                BorderBrush="{StaticResource BrushAccentSoftBorder}"
+                                BorderThickness="1"
+                                CornerRadius="10"
+                                Padding="8,2"
+                                Margin="10,0,0,0"
+                                VerticalAlignment="Center">
+                            <TextBlock Text="{Binding ResultCountText, Mode=OneWay}"
+                                       Foreground="{StaticResource BrushInfoText}"
+                                       FontSize="11"
+                                       FontWeight="SemiBold" />
+                        </Border>
+                        <Border Background="{StaticResource BrushSuccessBadgeBackground}"
+                                BorderBrush="{StaticResource BrushSuccessRowBorder}"
+                                BorderThickness="1"
+                                CornerRadius="10"
+                                Padding="8,2"
+                                Margin="6,0,0,0"
+                                VerticalAlignment="Center"
+                                Visibility="{Binding HasBatchSelection, Converter={StaticResource BoolToVisibilityConverter}}">
+                            <TextBlock Text="{Binding SelectionCountText, Mode=OneWay}"
+                                       Foreground="{StaticResource BrushSuccessText}"
+                                       FontSize="11"
+                                       FontWeight="SemiBold" />
+                        </Border>
+                    </StackPanel>
+                    <TextBlock Text="完整展示全部历史测试记录；主界面仅显示最近 10 条。支持多选、统计汇总与趋势对比。"
+                               FontSize="11"
+                               Foreground="{StaticResource BrushTextMuted}"
+                               Margin="0,4,0,0" />
+                </StackPanel>
+
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Content="{Binding RefreshButtonText, Mode=OneWay}"
+                            Command="{Binding RefreshCommand}"
+                            Style="{StaticResource PrimaryButtonStyle}"
+                            Margin="0,0,8,0"
+                            AutomationProperties.AcceleratorKey="F5"
+                            ToolTip="重新读取数据库中的全部历史记录 (F5)" />
+                    <Button Content="查看主曲线"
+                            Click="OnActivateMainClick"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            Margin="0,0,8,0"
+                            ToolTip="切换到主界面查看已加载的曲线" />
+                    <Button Content="关闭"
+                            Click="OnCloseClick"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            MinWidth="72"
+                            AutomationProperties.AcceleratorKey="Esc"
+                            ToolTip="关闭历史数据页面 (Esc)" />
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <!-- Filters -->
+        <Border Grid.Row="2"
+                Background="{StaticResource BrushSurface}"
+                BorderBrush="{StaticResource BrushBorder}"
+                BorderThickness="1"
+                CornerRadius="8"
+                Padding="10,8">
+            <StackPanel>
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="8" />
+                        <ColumnDefinition Width="118" />
+                        <ColumnDefinition Width="8" />
+                        <ColumnDefinition Width="118" />
+                        <ColumnDefinition Width="8" />
+                        <ColumnDefinition Width="146" />
+                        <ColumnDefinition Width="8" />
+                        <ColumnDefinition Width="72" />
+                    </Grid.ColumnDefinitions>
+                    <TextBox Grid.Column="0"
+                             Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
+                             mah:TextBoxHelper.Watermark="搜索记录名或开始时间"
+                             mah:TextBoxHelper.ClearTextButton="True"
+                             Style="{StaticResource DarkTextBoxStyle}"
+                             Height="30"
+                             VerticalContentAlignment="Center" />
+                    <ComboBox Grid.Column="2"
+                              ItemsSource="{Binding DateFilterOptions}"
+                              SelectedItem="{Binding SelectedDateFilter}"
+                              Style="{StaticResource StandardComboBoxStyle}"
+                              ToolTip="按测试日期快捷筛选" />
+                    <ComboBox Grid.Column="4"
+                              ItemsSource="{Binding ModeFilterOptions}"
+                              SelectedItem="{Binding SelectedModeFilter}"
+                              Style="{StaticResource StandardComboBoxStyle}"
+                              ToolTip="按测试模式筛选" />
+                    <ComboBox Grid.Column="6"
+                              ItemsSource="{Binding SortOptions}"
+                              SelectedItem="{Binding SelectedSortOrder}"
+                              Style="{StaticResource StandardComboBoxStyle}"
+                              ToolTip="统一控制列表排序（点击列头也可排序并自动同步此处）" />
+                    <Button Grid.Column="8"
+                            Content="重置"
+                            Command="{Binding ResetFiltersCommand}"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            MinHeight="30"
+                            Padding="6,3"
+                            ToolTip="清空全部筛选与排序条件" />
+                </Grid>
+
+                <Grid Margin="0,8,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="132" />
+                        <ColumnDefinition Width="6" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="132" />
+                        <ColumnDefinition Width="16" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="78" />
+                        <ColumnDefinition Width="6" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="78" />
+                        <ColumnDefinition Width="16" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="开始日期" Style="{StaticResource FilterLabelStyle}" Margin="0,0,4,0" />
+                    <DatePicker Grid.Column="1"
+                                SelectedDate="{Binding CustomStartDate}"
+                                Height="28"
+                                VerticalContentAlignment="Center"
+                                ToolTip="自定义起始日期（含当日），留空不限" />
+                    <TextBlock Grid.Column="3" Text="结束日期" Style="{StaticResource FilterLabelStyle}" Margin="0,0,4,0" />
+                    <DatePicker Grid.Column="4"
+                                SelectedDate="{Binding CustomEndDate}"
+                                Height="28"
+                                VerticalContentAlignment="Center"
+                                ToolTip="自定义结束日期（含当日），留空不限" />
+                    <TextBlock Grid.Column="6" Text="除尘能力" Style="{StaticResource FilterLabelStyle}" Margin="0,0,4,0" />
+                    <TextBox Grid.Column="7"
+                             Text="{Binding MinDustAbilityText, UpdateSourceTrigger=PropertyChanged}"
+                             mah:TextBoxHelper.Watermark="最小 %"
+                             Style="{StaticResource DarkTextBoxStyle}"
+                             MinHeight="28"
+                             Height="28"
+                             Padding="4,2"
+                             FontSize="11"
+                             ToolTip="最低除尘能力 (%)" />
+                    <TextBlock Grid.Column="9" Text="~" Style="{StaticResource FilterLabelStyle}" HorizontalAlignment="Center" />
+                    <TextBox Grid.Column="10"
+                             Text="{Binding MaxDustAbilityText, UpdateSourceTrigger=PropertyChanged}"
+                             mah:TextBoxHelper.Watermark="最大 %"
+                             Style="{StaticResource DarkTextBoxStyle}"
+                             MinHeight="28"
+                             Height="28"
+                             Padding="4,2"
+                             FontSize="11"
+                             ToolTip="最高除尘能力 (%)" />
+                    <CheckBox Grid.Column="12"
+                              Content="仅显示有采样点"
+                              IsChecked="{Binding OnlyWithSamples}"
+                              Foreground="{StaticResource BrushTextSecondary}"
+                              FontSize="11"
+                              VerticalAlignment="Center"
+                              Margin="0,0,8,0" />
+                    <Button Grid.Column="14"
+                            Content="导出筛选清单"
+                            Command="{Binding ExportFilteredSummaryCsvCommand}"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            MinHeight="28"
+                            Padding="8,3"
+                            FontSize="11"
+                            ToolTip="将当前筛选出的记录汇总导出为 CSV" />
+                </Grid>
+
+                <TextBlock Text="{Binding FilterValidationText, Mode=OneWay}"
+                           Foreground="{StaticResource BrushWarningText}"
+                           FontSize="10"
+                           Margin="0,5,0,0"
+                           Visibility="{Binding HasFilterValidationWarning, Converter={StaticResource BoolToVisibilityConverter}}" />
+            </StackPanel>
+        </Border>
+
+        <!-- Statistics -->
+        <Border Grid.Row="4"
+                Background="{StaticResource BrushInfoBackground}"
+                BorderBrush="{StaticResource BrushInfoBorder}"
+                BorderThickness="1"
+                CornerRadius="6"
+                Padding="10,6">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column="0"
+                           Text="{Binding StatisticsText, Mode=OneWay}"
+                           Foreground="{StaticResource BrushInfoText}"
+                           FontSize="11"
+                           FontWeight="SemiBold"
+                           VerticalAlignment="Center"
+                           TextTrimming="CharacterEllipsis" />
+                <TextBlock Grid.Column="1"
+                           Text="{Binding ModeBreakdownText, Mode=OneWay}"
+                           Foreground="{StaticResource BrushTextMuted}"
+                           FontSize="11"
+                           VerticalAlignment="Center"
+                           Margin="12,0,0,0" />
+            </Grid>
+        </Border>
+
+        <!-- Main Content -->
+        <Grid Grid.Row="6">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="620*" />
+                <ColumnDefinition Width="10" />
+                <ColumnDefinition Width="400*" MinWidth="340" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Left: All Sessions -->
+            <Border Grid.Column="0"
+                    Background="{StaticResource BrushSurface}"
+                    BorderBrush="{StaticResource BrushBorder}"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="10">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="8" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+                    <DockPanel Grid.Row="0" LastChildFill="False">
+                        <TextBlock DockPanel.Dock="Left"
+                                   Text="全部测试批次（可按 Ctrl 多选；点击列头排序）"
+                                   FontSize="13"
+                                   FontWeight="Bold"
+                                   Foreground="{StaticResource BrushTextPrimary}" />
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button Content="全选"
+                                    Click="OnSelectAllClick"
+                                    Style="{StaticResource SecondaryButtonStyle}"
+                                    MinHeight="22"
+                                    Padding="6,1"
+                                    FontSize="10"
+                                    Margin="0,0,4,0"
+                                    ToolTip="选中当前筛选出的全部记录" />
+                            <Button Content="清空选择"
+                                    Click="OnClearSelectionClick"
+                                    Style="{StaticResource SecondaryButtonStyle}"
+                                    MinHeight="22"
+                                    Padding="6,1"
+                                    FontSize="10"
+                                    Margin="0,0,8,0"
+                                    ToolTip="清空多选" />
+                            <TextBlock Text="{Binding ResultCountText, Mode=OneWay}"
+                                       FontSize="11"
+                                       Foreground="{StaticResource BrushTextMuted}"
+                                       VerticalAlignment="Center" />
+                        </StackPanel>
+                    </DockPanel>
+                    <DataGrid x:Name="SessionsGrid"
+                              Grid.Row="2"
+                              ItemsSource="{Binding VisibleSessions}"
+                              SelectedItem="{Binding SelectedSession, Mode=TwoWay}"
+                              SelectionChanged="OnSessionsSelectionChanged"
+                              Sorting="OnSessionsSorting"
+                              MouseDoubleClick="OnSessionsMouseDoubleClick"
+                              AutoGenerateColumns="False"
+                              IsReadOnly="True"
+                              CanUserAddRows="False"
+                              CanUserSortColumns="True"
+                              SelectionMode="Extended"
+                              HeadersVisibility="Column"
+                              Background="{StaticResource BrushSurfaceDark}"
+                              Foreground="{StaticResource BrushTextPrimary}"
+                              RowBackground="{StaticResource BrushSurfaceDark}"
+                              AlternatingRowBackground="{StaticResource BrushRowSurface}"
+                              BorderBrush="{StaticResource BrushBorder}"
+                              GridLinesVisibility="Horizontal"
+                              HorizontalGridLinesBrush="{StaticResource BrushBorder}"
+                              FontSize="11"
+                              RowHeight="28">
+                        <DataGrid.ColumnHeaderStyle>
+                            <Style BasedOn="{StaticResource HistoryGridHeaderStyle}" TargetType="DataGridColumnHeader" />
+                        </DataGrid.ColumnHeaderStyle>
+                        <DataGrid.ContextMenu>
+                            <ContextMenu>
+                                <MenuItem Header="加载曲线 (Ctrl+L)"
+                                          Command="{Binding Source={x:Reference SessionsGrid}, Path=DataContext.LoadSelectedSessionCommand}" />
+                                <MenuItem Header="导出 CSV"
+                                          Command="{Binding Source={x:Reference SessionsGrid}, Path=DataContext.ExportSelectedCsvCommand}" />
+                                <MenuItem Header="导出 Excel 报表"
+                                          Command="{Binding Source={x:Reference SessionsGrid}, Path=DataContext.ExportSelectedExcelCommand}" />
+                                <Separator />
+                                <MenuItem Header="计入标准评定"
+                                          Command="{Binding Source={x:Reference SessionsGrid}, Path=DataContext.AddSelectedTrialCommand}" />
+                                <MenuItem Header="删除记录 (Ctrl+Delete)"
+                                          Command="{Binding Source={x:Reference SessionsGrid}, Path=DataContext.DeleteSelectedSessionCommand}" />
+                            </ContextMenu>
+                        </DataGrid.ContextMenu>
+                        <DataGrid.Columns>
+                            <DataGridTemplateColumn Header="曲线" Width="38" CanUserSort="False">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="●"
+                                                   FontSize="12"
+                                                   HorizontalAlignment="Center"
+                                                   VerticalAlignment="Center"
+                                                   Foreground="{StaticResource BrushSuccessText}"
+                                                   ToolTip="当前已加载到主界面曲线">
+                                            <TextBlock.Visibility>
+                                                <MultiBinding Converter="{StaticResource ValuesEqualVisibilityConverter}">
+                                                    <Binding Path="Id" />
+                                                    <Binding Path="DataContext.LoadedSessionId"
+                                                             RelativeSource="{RelativeSource AncestorType=DataGrid}" />
+                                                </MultiBinding>
+                                            </TextBlock.Visibility>
+                                        </TextBlock>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                            <DataGridTextColumn Header="记录名称" Binding="{Binding SessionName}" SortMemberPath="SessionName" Width="*" MinWidth="140" />
+                            <DataGridTextColumn Header="开始时间" Binding="{Binding StartTime, StringFormat=yyyy-MM-dd HH:mm:ss}" SortMemberPath="StartTime" Width="140" />
+                            <DataGridTextColumn Header="模式" Binding="{Binding TestMode, Converter={StaticResource TestModeToTextConverter}}" Width="80" />
+                            <DataGridTextColumn Header="完成次数" Width="70">
+                                <DataGridTextColumn.Binding>
+                                    <MultiBinding StringFormat="{}{0}/{1}">
+                                        <Binding Path="CompletedCycleCount" />
+                                        <Binding Path="TargetCycleCount" />
+                                    </MultiBinding>
+                                </DataGridTextColumn.Binding>
+                            </DataGridTextColumn>
+                            <DataGridTextColumn Header="采样点" Binding="{Binding SampleCount}" SortMemberPath="SampleCount" Width="60" />
+                            <DataGridTextColumn Header="撒灰量 (g)" Binding="{Binding InitialDustWeight, StringFormat=F2}" SortMemberPath="InitialDustWeight" Width="76" />
+                            <DataGridTextColumn Header="除尘能力 (%)" Binding="{Binding DustAbilityPercent, StringFormat=F2}" SortMemberPath="DustAbilityPercent" Width="86" />
+                        </DataGrid.Columns>
+                    </DataGrid>
+                    <TextBlock Grid.Row="2"
+                               Text="没有匹配的历史记录"
+                               Foreground="{StaticResource BrushTextMuted}"
+                               FontSize="12"
+                               HorizontalAlignment="Center"
+                               VerticalAlignment="Center"
+                               IsHitTestVisible="False"
+                               Visibility="{Binding HasNoVisibleSessions, Converter={StaticResource BoolToVisibilityConverter}}" />
+                </Grid>
+            </Border>
+
+            <!-- Right: Selected Session Details, Samples & Trend -->
+            <Border Grid.Column="2"
+                    Background="{StaticResource BrushSurface}"
+                    BorderBrush="{StaticResource BrushBorder}"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="10">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="8" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="8" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <DockPanel Grid.Row="0" LastChildFill="False">
+                        <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="记录详情"
+                                       FontSize="13"
+                                       FontWeight="Bold"
+                                       Foreground="{StaticResource BrushTextPrimary}" />
+                            <Border Background="{StaticResource BrushSuccessBadgeBackground}"
+                                    BorderBrush="{StaticResource BrushSuccessRowBorder}"
+                                    BorderThickness="1"
+                                    CornerRadius="8"
+                                    Padding="6,1"
+                                    Margin="8,0,0,0"
+                                    Visibility="{Binding IsCurrentSessionLoadedInMain, Converter={StaticResource BoolToVisibilityConverter}}">
+                                <TextBlock Text="当前主界面曲线"
+                                           FontSize="10"
+                                           Foreground="{StaticResource BrushSuccessText}" />
+                            </Border>
+                        </StackPanel>
+                        <TextBlock DockPanel.Dock="Right"
+                                   Text="{Binding SampleCountText, Mode=OneWay}"
+                                   FontSize="10"
+                                   Foreground="{StaticResource BrushTextMuted}"
+                                   VerticalAlignment="Center" />
+                    </DockPanel>
+
+                    <Border Grid.Row="2"
+                            Background="{StaticResource BrushSurfaceDark}"
+                            BorderBrush="{StaticResource BrushBorder}"
+                            BorderThickness="1"
+                            CornerRadius="6"
+                            Padding="10,8">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="12" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="16" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="12" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="12" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="12" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+
+                            <TextBlock Grid.Row="0" Grid.ColumnSpan="3"
+                                       Text="{Binding SelectedSessionSummaryText, Mode=OneWay}"
+                                       Foreground="{StaticResource BrushAccent}"
+                                       FontSize="12"
+                                       FontWeight="SemiBold"
+                                       TextTrimming="CharacterEllipsis"
+                                       ToolTip="{Binding SelectedSessionSummaryText, Mode=OneWay}" />
+
+                            <StackPanel Grid.Row="2" Grid.Column="0">
+                                <TextBlock Text="PLC / 采样间隔" Style="{StaticResource DetailLabelStyle}" />
+                                <TextBlock FontSize="11" Foreground="{StaticResource BrushTextPrimary}">
+                                    <Run Text="{Binding SelectedSession.PlcIp, Mode=OneWay}" />
+                                    <Run Text=":" />
+                                    <Run Text="{Binding SelectedSession.PlcPort, Mode=OneWay}" />
+                                    <Run Text="  ·  " />
+                                    <Run Text="{Binding SelectedSession.SampleIntervalMs, Mode=OneWay}" />
+                                    <Run Text=" ms" />
+                                </TextBlock>
+                            </StackPanel>
+                            <StackPanel Grid.Row="2" Grid.Column="2">
+                                <TextBlock Text="结束时间" Style="{StaticResource DetailLabelStyle}" />
+                                <TextBlock Text="{Binding SelectedSession.EndTime, StringFormat=yyyy-MM-dd HH:mm:ss, Mode=OneWay}"
+                                           FontSize="11"
+                                           Foreground="{StaticResource BrushTextPrimary}" />
+                            </StackPanel>
+
+                            <StackPanel Grid.Row="4" Grid.Column="0">
+                                <TextBlock Text="除尘能力" Style="{StaticResource DetailLabelStyle}" />
+                                <TextBlock FontSize="17" FontWeight="Bold" Foreground="{StaticResource BrushAccent}">
+                                    <Run Text="{Binding SelectedSession.DustAbilityPercent, StringFormat=F2, Mode=OneWay}" />
+                                    <Run Text=" %" FontSize="11" />
+                                </TextBlock>
+                                <TextBlock Text="{Binding SelectedSessionDeviationText, Mode=OneWay}"
+                                           Foreground="{Binding SelectedSessionDeviationBrush, Mode=OneWay}"
+                                           FontSize="10"
+                                           Margin="0,1,0,0" />
+                            </StackPanel>
+                            <StackPanel Grid.Row="4" Grid.Column="2">
+                                <TextBlock Text="有效灰尘 / 尘桶称量 (g)" Style="{StaticResource DetailLabelStyle}" />
+                                <TextBlock FontSize="11" Foreground="{StaticResource BrushTextPrimary}">
+                                    <Run Text="{Binding SelectedSession.InitialDustWeight, StringFormat=F2, Mode=OneWay}" />
+                                    <Run Text=" / " />
+                                    <Run Text="{Binding SelectedSession.BinEmptyWeight, StringFormat=F2, Mode=OneWay}" />
+                                    <Run Text=" → " />
+                                    <Run Text="{Binding SelectedSession.BinAfterWeight, StringFormat=F2, Mode=OneWay}" />
+                                </TextBlock>
+                            </StackPanel>
+
+                            <StackPanel Grid.Row="6" Grid.Column="0">
+                                <TextBlock Text="完成次数 / 目标次数" Style="{StaticResource DetailLabelStyle}" />
+                                <TextBlock Text="{Binding SelectedSessionCyclesText, Mode=OneWay}"
+                                           FontSize="11"
+                                           Foreground="{StaticResource BrushTextPrimary}" />
+                            </StackPanel>
+                            <StackPanel Grid.Row="6" Grid.Column="2">
+                                <TextBlock Text="测试耗时" Style="{StaticResource DetailLabelStyle}" />
+                                <TextBlock Text="{Binding SelectedSessionDurationText, Mode=OneWay}"
+                                           FontSize="11"
+                                           Foreground="{StaticResource BrushTextPrimary}" />
+                            </StackPanel>
+
+                            <StackPanel Grid.Row="8" Grid.ColumnSpan="3">
+                                <TextBlock Text="地刷宽度 / 缝隙长度" Style="{StaticResource DetailLabelStyle}" />
+                                <TextBlock FontSize="11" Foreground="{StaticResource BrushTextPrimary}">
+                                    <Run Text="{Binding SelectedSession.BrushWidthMillimeters, StringFormat=F0, Mode=OneWay}" />
+                                    <Run Text=" mm  ·  " />
+                                    <Run Text="{Binding SelectedSession.CreviceLengthMeters, StringFormat=F2, Mode=OneWay}" />
+                                    <Run Text=" m" />
+                                </TextBlock>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
+                    <TabControl Grid.Row="4"
+                                Background="Transparent"
+                                BorderThickness="0"
+                                SelectedIndex="0">
+                        <TabControl.Resources>
+                            <Style TargetType="TabItem">
+                                <Setter Property="Foreground" Value="{StaticResource BrushTextMuted}" />
+                                <Setter Property="FontSize" Value="11" />
+                                <Setter Property="Padding" Value="10,4" />
+                                <Setter Property="Template">
+                                    <Setter.Value>
+                                        <ControlTemplate TargetType="TabItem">
+                                            <Border x:Name="tabBorder"
+                                                    Background="Transparent"
+                                                    BorderBrush="Transparent"
+                                                    BorderThickness="0,0,0,2"
+                                                    Padding="{TemplateBinding Padding}">
+                                                <ContentPresenter ContentSource="Header" HorizontalAlignment="Center" />
+                                            </Border>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsSelected" Value="True">
+                                                    <Setter TargetName="tabBorder" Property="BorderBrush" Value="{StaticResource BrushAccent}" />
+                                                    <Setter Property="Foreground" Value="{StaticResource BrushTextPrimary}" />
+                                                    <Setter Property="FontWeight" Value="SemiBold" />
+                                                </Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </Setter.Value>
+                                </Setter>
+                            </Style>
+                        </TabControl.Resources>
+
+                        <TabItem Header="采样明细">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="*" />
+                                </Grid.RowDefinitions>
+                                <DockPanel Grid.Row="0" LastChildFill="False" Margin="0,2,0,6">
+                                    <CheckBox DockPanel.Dock="Left"
+                                              Content="仅显示有效区间内采样点"
+                                              IsChecked="{Binding OnlyInRangeSamples}"
+                                              Foreground="{StaticResource BrushTextSecondary}"
+                                              FontSize="10"
+                                              VerticalAlignment="Center"
+                                              ToolTip="仅显示距离位于起始位置与结束位置之间的采样点" />
+                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                        <Button Content="首页"
+                                                Command="{Binding FirstSamplePageCommand}"
+                                                Style="{StaticResource SecondaryButtonStyle}"
+                                                MinHeight="24"
+                                                Padding="6,2"
+                                                FontSize="10"
+                                                Margin="0,0,4,0" />
+                                        <Button Content="上一页"
+                                                Command="{Binding PrevSamplePageCommand}"
+                                                Style="{StaticResource SecondaryButtonStyle}"
+                                                MinHeight="24"
+                                                Padding="6,2"
+                                                FontSize="10"
+                                                Margin="0,0,4,0" />
+                                        <Button Content="下一页"
+                                                Command="{Binding NextSamplePageCommand}"
+                                                Style="{StaticResource SecondaryButtonStyle}"
+                                                MinHeight="24"
+                                                Padding="6,2"
+                                                FontSize="10"
+                                                Margin="0,0,4,0" />
+                                        <Button Content="末页"
+                                                Command="{Binding LastSamplePageCommand}"
+                                                Style="{StaticResource SecondaryButtonStyle}"
+                                                MinHeight="24"
+                                                Padding="6,2"
+                                                FontSize="10"
+                                                Margin="0,0,4,0" />
+                                        <Button Content="{Binding ShowAllSamplesButtonText, Mode=OneWay}"
+                                                Command="{Binding ToggleShowAllSamplesCommand}"
+                                                Style="{StaticResource SecondaryButtonStyle}"
+                                                MinHeight="24"
+                                                Padding="6,2"
+                                                FontSize="10" />
+                                    </StackPanel>
+                                </DockPanel>
+                                <DataGrid Grid.Row="1"
+                                          ItemsSource="{Binding SelectedSamples}"
+                                          AutoGenerateColumns="False"
+                                          IsReadOnly="True"
+                                          CanUserAddRows="False"
+                                          HeadersVisibility="Column"
+                                          Background="{StaticResource BrushSurfaceDark}"
+                                          Foreground="{StaticResource BrushTextPrimary}"
+                                          RowBackground="{StaticResource BrushSurfaceDark}"
+                                          AlternatingRowBackground="{StaticResource BrushRowSurface}"
+                                          BorderBrush="{StaticResource BrushBorder}"
+                                          GridLinesVisibility="Horizontal"
+                                          HorizontalGridLinesBrush="{StaticResource BrushBorder}"
+                                          FontSize="10.5"
+                                          RowHeight="24">
+                                    <DataGrid.ColumnHeaderStyle>
+                                        <Style BasedOn="{StaticResource HistoryGridHeaderStyle}" TargetType="DataGridColumnHeader">
+                                            <Setter Property="Padding" Value="4,3" />
+                                        </Style>
+                                    </DataGrid.ColumnHeaderStyle>
+                                    <DataGrid.Columns>
+                                        <DataGridTextColumn Header="#" Binding="{Binding SampleIndex}" Width="38" />
+                                        <DataGridTextColumn Header="次" Binding="{Binding CycleNumber}" Width="30" />
+                                        <DataGridTextColumn Header="触发" Binding="{Binding TriggerValue}" Width="36" />
+                                        <DataGridTextColumn Header="距离" Binding="{Binding Distance}" Width="50" />
+                                        <DataGridTextColumn Header="起止位置" Width="66">
+                                            <DataGridTextColumn.Binding>
+                                                <MultiBinding StringFormat="{}{0}~{1}">
+                                                    <Binding Path="StartPosition" />
+                                                    <Binding Path="EndPosition" />
+                                                </MultiBinding>
+                                            </DataGridTextColumn.Binding>
+                                        </DataGridTextColumn>
+                                        <DataGridTextColumn Header="耗时(ms)" Binding="{Binding ElapsedMs, StringFormat=F0}" Width="52" />
+                                        <DataGridTextColumn Header="压力" Binding="{Binding Pressure, StringFormat=F2}" Width="52" />
+                                        <DataGridTextColumn Header="电压" Binding="{Binding Voltage, StringFormat=F2}" Width="52" />
+                                        <DataGridTextColumn Header="电流" Binding="{Binding Current, StringFormat=F2}" Width="52" />
+                                        <DataGridTextColumn Header="功率" Binding="{Binding Power, StringFormat=F2}" Width="52" />
+                                        <DataGridTextColumn Header="电子秤" Binding="{Binding ScaleWeight, StringFormat=F2}" Width="56" />
+                                    </DataGrid.Columns>
+                                </DataGrid>
+                            </Grid>
+                        </TabItem>
+
+                        <TabItem Header="趋势对比">
+                            <Border Background="{StaticResource BrushSurfaceDark}"
+                                    BorderBrush="{StaticResource BrushBorder}"
+                                    BorderThickness="1"
+                                    CornerRadius="6"
+                                    Padding="4">
+                                <oxy:PlotView Model="{Binding TrendPlotModel, Mode=OneWay}"
+                                              Background="{StaticResource BrushSurfaceDark}"
+                                              MouseLeftButtonUp="OnTrendMouseLeftButtonUp" />
+                            </Border>
+                        </TabItem>
+                    </TabControl>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <!-- Footer: Status & Actions -->
+        <Border Grid.Row="8"
+                Background="{StaticResource BrushSurface}"
+                BorderBrush="{StaticResource BrushBorder}"
+                BorderThickness="1"
+                CornerRadius="8"
+                Padding="10,8">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="6" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <TextBlock Grid.Row="0"
+                           Text="{Binding StatusMessage, Mode=OneWay}"
+                           Foreground="{Binding StatusSeverity, Converter={StaticResource UiMessageSeverityToBrushConverter}, Mode=OneWay}"
+                           FontSize="11"
+                           TextTrimming="CharacterEllipsis" />
+                <WrapPanel Grid.Row="2" HorizontalAlignment="Right" Orientation="Horizontal">
+                    <StackPanel Orientation="Horizontal"
+                                Margin="0,0,8,3"
+                                Visibility="{Binding HasBatchSelection, Converter={StaticResource BoolToVisibilityConverter}}">
+                        <Button Content="批量导出明细"
+                                Command="{Binding BatchExportCsvCommand}"
+                                Style="{StaticResource SecondaryButtonStyle}"
+                                Margin="0,0,6,0"
+                                ToolTip="将多选记录的采样明细合并导出为一个 CSV 文件" />
+                        <Button Content="批量计入评定"
+                                Command="{Binding BatchAddTrialsCommand}"
+                                Style="{StaticResource SecondaryButtonStyle}"
+                                Margin="0,0,6,0"
+                                ToolTip="将多选记录依次计入标准多轮试验汇总" />
+                        <Button Content="批量删除"
+                                Command="{Binding BatchDeleteCommand}"
+                                Style="{StaticResource DangerButtonStyle}"
+                                ToolTip="一次确认后删除全部选中记录及采样点" />
+                        <Border Width="1" Background="{StaticResource BrushBorder}" Margin="10,2" />
+                    </StackPanel>
+                    <Button Content="加载曲线"
+                            Command="{Binding LoadSelectedSessionCommand}"
+                            Style="{StaticResource PrimaryButtonStyle}"
+                            Margin="0,0,6,3"
+                            ToolTip="将选中记录加载到主界面曲线 (Ctrl+L)" />
+                    <Button Content="导出 CSV"
+                            Command="{Binding ExportSelectedCsvCommand}"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            Margin="0,0,6,3"
+                            ToolTip="导出选中历史记录为 CSV (Ctrl+E)" />
+                    <Button Content="导出 Excel"
+                            Command="{Binding ExportSelectedExcelCommand}"
+                            Style="{StaticResource SuccessButtonStyle}"
+                            Margin="0,0,6,3"
+                            ToolTip="导出选中历史记录到 Excel 模板报表 (Ctrl+Shift+E)" />
+                    <Button Content="计入标准评定"
+                            Command="{Binding AddSelectedTrialCommand}"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            Margin="0,0,6,3"
+                            ToolTip="将选中记录的除尘能力计入多轮试验汇总" />
+                    <Button Content="删除"
+                            Command="{Binding DeleteSelectedSessionCommand}"
+                            Style="{StaticResource DangerButtonStyle}"
+                            Margin="0,0,0,3"
+                            ToolTip="删除选中历史记录及全部采样点 (Ctrl+Delete)" />
+                </WrapPanel>
+            </Grid>
+        </Border>
+    </Grid>
+</mah:MetroWindow>

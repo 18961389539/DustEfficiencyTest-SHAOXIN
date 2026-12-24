@@ -94,9 +94,9 @@ public sealed class SimulatedPlcClient : IPlcClient
 
     public void SetCycleCount(int cycleCount)
     {
-        if (cycleCount < 1)
+        if (cycleCount < 0)
         {
-            throw new ArgumentOutOfRangeException(nameof(cycleCount), "模拟PLC的采集次数必须大于 0。");
+            throw new ArgumentOutOfRangeException(nameof(cycleCount), "模拟PLC的采集次数不能为负数。");
         }
 
         _cycleCount = cycleCount;

@@ -388,6 +388,91 @@ public sealed class MainViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task ViewModel_ClearsExistingCurves_WhenPlcCycleCountBecomesZero()
+    {
+        var factory = new TestDbContextFactory(_dbPath);
+        var repo = new TestDataRepository(factory);
+        var acq = new DataAcquisitionService(useSim => useSim ? new SimulatedPlcClient() : new NModbusTcpClient());
+        var export = new DataExportService();
+        var dialog = new FakeDialogService();
+        var dispatcher = new InlineDispatcherService();
+
+        await using var vm = new MainViewModel(acq, repo, export, dialog, dispatcher);
+        await vm.InitializeAsync();
+        vm.SampleIntervalMs = 25;
+        vm.UseSimulator = true;
+        await vm.SaveAndApplyConfigCommand.ExecuteAsync(null);
+        await WaitUntilAsync(() => vm.AcquisitionState == AcquisitionState.MonitoringTrigger, TimeSpan.FromSeconds(5));
+
+        vm.SimTriggerOnCommand.Execute(null);
+        await WaitUntilAsync(() => vm.ActiveCurveCount == 1, TimeSpan.FromSeconds(3));
+        vm.SimNextCycleCommand.Execute(null);
+        await WaitUntilAsync(() => vm.ActiveCurveCount == 2, TimeSpan.FromSeconds(3));
+        Assert.Equal(2, vm.PressurePlotModel.Series.Count);
+
+        vm.SimTriggerOffCommand.Execute(null);
+        await WaitUntilAsync(
+            () => vm.AcquisitionState == AcquisitionState.MonitoringTrigger && vm.HistorySessions.Count == 1,
+            TimeSpan.FromSeconds(3));
+        Assert.Equal(2, vm.ActiveCurveCount);
+
+        // PLC 次数归零：现有的四条曲线、采样点与计数都应被清除。
+        acq.SetSimulatorCycleCount(0);
+        await WaitUntilAsync(
+            () => vm.ActiveCurveCount == 0 && vm.PressurePlotModel.Series.Count == 0,
+            TimeSpan.FromSeconds(3));
+
+        Assert.Empty(vm.PressurePlotModel.Series);
+        Assert.Empty(vm.VoltagePlotModel.Series);
+        Assert.Empty(vm.CurrentPlotModel.Series);
+        Assert.Empty(vm.PowerPlotModel.Series);
+        Assert.Equal(0, vm.CollectedSampleCount);
+        Assert.Equal(0, vm.TargetCycleCount);
+        Assert.Equal(0, vm.CompletedCycleCount);
+        Assert.Contains("采集次数为 0", vm.StatusMessage);
+    }
+
+    [Fact]
+    public async Task ViewModel_LiveMetricCards_RefreshWhileIdleMonitoring_WithoutAddingCurves()
+    {
+        var factory = new TestDbContextFactory(_dbPath);
+        var repo = new TestDataRepository(factory);
+        var acq = new DataAcquisitionService(useSim => useSim ? new SimulatedPlcClient() : new NModbusTcpClient());
+        var export = new DataExportService();
+        var dialog = new FakeDialogService();
+        var dispatcher = new InlineDispatcherService();
+
+        await using var vm = new MainViewModel(acq, repo, export, dialog, dispatcher);
+        await vm.InitializeAsync();
+        vm.SampleIntervalMs = 20;
+        vm.UseSimulator = true;
+        await vm.SaveAndApplyConfigCommand.ExecuteAsync(null);
+
+        // 未触发采集时，6 个读数卡片也应随每次轮询实时刷新
+        await WaitUntilAsync(
+            () => vm.AcquisitionState == AcquisitionState.MonitoringTrigger
+                && vm.LatestPressure > 0
+                && vm.LatestVoltage > 0
+                && vm.LatestCurrent > 0
+                && vm.LatestPower > 0,
+            TimeSpan.FromSeconds(5));
+
+        Assert.Equal(20, vm.LatestStartPosition);
+        Assert.Equal(440, vm.LatestEndPosition);
+        Assert.InRange(vm.LatestDistance, 20, 440);
+        Assert.Equal(0, vm.ActiveCurveCount);
+        Assert.Empty(vm.RecentSamples);
+        Assert.Equal(0, vm.CollectedSampleCount);
+        Assert.Empty(vm.PressurePlotModel.Series);
+
+        // 触发后曲线和采样点才开始产生
+        vm.SimTriggerOnCommand.Execute(null);
+        await WaitUntilAsync(
+            () => vm.ActiveCurveCount == 1 && vm.RecentSamples.Count > 0,
+            TimeSpan.FromSeconds(3));
+    }
+
+    [Fact]
     public async Task ViewModel_AutoReconnect_RecoversWithoutModalErrorWhenPlcComesOnline()
     {
         var factory = new TestDbContextFactory(_dbPath);
@@ -465,6 +550,545 @@ public sealed class MainViewModelTests : IDisposable
         Assert.Null(vm.SelectedHistorySession);
         Assert.False(vm.HasSelectedHistorySelection);
         Assert.Equal(recentSession.Id, vm.LoadedHistorySessionId);
+    }
+
+    [Fact]
+    public async Task ViewModel_MainHistoryLimitsToRecentTen_WhileHistoryPageShowsAll()
+    {
+        var factory = new TestDbContextFactory(_dbPath);
+        var repo = new TestDataRepository(factory);
+        var acq = new DataAcquisitionService(_ => new SimulatedPlcClient());
+        var export = new DataExportService();
+        var dialog = new FakeDialogService();
+        var dispatcher = new InlineDispatcherService();
+
+        await using var vm = new MainViewModel(acq, repo, export, dialog, dispatcher);
+        await vm.InitializeAsync();
+        var settings = await repo.GetOrCreateSettingsAsync();
+        var baseTime = DateTime.Now.AddDays(-20);
+
+        var created = new List<TestSessionSummary>();
+        for (var i = 0; i < 15; i++)
+        {
+            var start = baseTime.AddDays(i).AddHours(1);
+            var session = await repo.CreateSessionAsync(start, settings, 1, 10, 400, 408);
+            await repo.CompleteSessionAsync(session.Id, start.AddMinutes(5), 2, 1, 1);
+            created.Add(session);
+        }
+
+        var oldest = created[0];
+        await repo.AddMeasurementBatchAsync(oldest.Id,
+        [
+            new MeasurementSample(0, oldest.StartTime, 0, 1, 100, 10f, 20f, 1f, 20f),
+            new MeasurementSample(1, oldest.StartTime.AddMilliseconds(100), 100, 1, 200, 12f, 21f, 1.1f, 23f)
+        ]);
+
+        await vm.RefreshHistoryCommand.ExecuteAsync(null);
+
+        Assert.Equal(10, vm.VisibleHistorySessions.Count);
+        Assert.Equal("10/10 条", vm.HistoryResultCountText);
+        Assert.True(vm.HasMoreHistoryThanMainLimit);
+        Assert.Equal(created[14].Id, vm.VisibleHistorySessions[0].Id);
+        Assert.Equal(created[5].Id, vm.VisibleHistorySessions[9].Id);
+
+        vm.SelectedHistorySortOrder = "最早优先";
+        Assert.Equal(created[5].Id, vm.VisibleHistorySessions[0].Id);
+        vm.SelectedHistorySortOrder = "最新优先";
+        vm.HistorySearchText = oldest.SessionName;
+        Assert.Empty(vm.VisibleHistorySessions);
+        vm.HistorySearchText = string.Empty;
+
+        vm.OpenHistoryDataCommand.Execute(null);
+        Assert.Equal(1, dialog.HistoryDataOpenCount);
+
+        using var historyVm = new HistoryViewModel(repo, vm, dialog, dispatcher);
+        await historyVm.InitializeAsync();
+        Assert.Equal(15, historyVm.AllSessions.Count);
+        Assert.Equal(15, historyVm.VisibleSessions.Count);
+
+        historyVm.SearchText = oldest.SessionName;
+        Assert.Single(historyVm.VisibleSessions);
+        historyVm.SelectedSession = historyVm.VisibleSessions[0];
+        await WaitUntilAsync(() => historyVm.SelectedSamples.Count == 2, TimeSpan.FromSeconds(3));
+
+        await historyVm.LoadSelectedSessionCommand.ExecuteAsync(null);
+        Assert.Equal(oldest.Id, vm.LoadedHistorySessionId);
+
+        historyVm.AddSelectedTrialCommand.Execute(null);
+        Assert.Single(vm.EvaluationTrials);
+
+        await historyVm.DeleteSelectedSessionCommand.ExecuteAsync(null);
+        Assert.Equal(14, historyVm.AllSessions.Count);
+        Assert.Equal(10, vm.VisibleHistorySessions.Count);
+        Assert.Null(vm.LoadedHistorySessionId);
+    }
+
+    [Fact]
+    public async Task HistoryViewModel_FiltersStatisticsAndSorting_WorkOnAllSessions()
+    {
+        var factory = new TestDbContextFactory(_dbPath);
+        var repo = new TestDataRepository(factory);
+        var acq = new DataAcquisitionService(_ => new SimulatedPlcClient());
+        var export = new DataExportService();
+        var dialog = new FakeDialogService();
+        var dispatcher = new InlineDispatcherService();
+
+        await using var vm = new MainViewModel(acq, repo, export, dialog, dispatcher);
+        await vm.InitializeAsync();
+        var settings = await repo.GetOrCreateSettingsAsync();
+
+        var carpetHigh = await CreateHistorySessionAsync(repo, settings, new DateTime(2026, 11, 1, 10, 0, 0), TestMode.Carpet, 408);
+        var hardFloorLow = await CreateHistorySessionAsync(repo, settings, new DateTime(2026, 12, 10, 10, 0, 0), TestMode.HardFloor, 404);
+        var creviceMid = await CreateHistorySessionAsync(repo, settings, new DateTime(2026, 12, 20, 10, 0, 0), TestMode.FloorCrevice, 406);
+        var carpetLowMid = await CreateHistorySessionAsync(repo, settings, new DateTime(2026, 12, 24, 10, 0, 0), TestMode.Carpet, 405);
+
+        await repo.AddMeasurementBatchAsync(carpetHigh.Id,
+        [
+            new MeasurementSample(0, carpetHigh.StartTime, 0, 1, 100, 10f, 20f, 1f, 20f),
+            new MeasurementSample(1, carpetHigh.StartTime.AddMilliseconds(100), 100, 1, 200, 12f, 21f, 1.1f, 23f)
+        ]);
+
+        using var historyVm = new HistoryViewModel(repo, vm, dialog, dispatcher);
+        await historyVm.InitializeAsync();
+
+        Assert.Equal(4, historyVm.AllSessions.Count);
+        Assert.Contains("共 4 条", historyVm.StatisticsText);
+        Assert.Contains("平均除尘能力", historyVm.StatisticsText);
+        Assert.Contains("中位", historyVm.StatisticsText);
+        Assert.Contains("地毯 2 · 硬地板 1 · 地板缝 1", historyVm.ModeBreakdownText);
+        // 3 条模式趋势线 + 1 条平均参考线
+        Assert.Equal(4, historyVm.TrendPlotModel!.Series.Count);
+
+        historyVm.CustomStartDate = new DateTime(2026, 12, 10);
+        Assert.Equal(3, historyVm.VisibleSessions.Count);
+        historyVm.CustomEndDate = new DateTime(2026, 12, 20);
+        Assert.Equal(2, historyVm.VisibleSessions.Count);
+        Assert.Contains(hardFloorLow.Id, historyVm.VisibleSessions.Select(item => item.Id));
+        Assert.Contains(creviceMid.Id, historyVm.VisibleSessions.Select(item => item.Id));
+
+        historyVm.SelectedModeFilter = "地毯模式";
+        Assert.Empty(historyVm.VisibleSessions);
+        historyVm.ResetFiltersCommand.Execute(null);
+        Assert.Equal(4, historyVm.VisibleSessions.Count);
+
+        historyVm.OnlyWithSamples = true;
+        Assert.Single(historyVm.VisibleSessions);
+        Assert.Equal(carpetHigh.Id, historyVm.VisibleSessions[0].Id);
+        historyVm.ResetFiltersCommand.Execute(null);
+
+        historyVm.SelectedSortOrder = "除尘能力高→低";
+        Assert.Equal(carpetHigh.Id, historyVm.VisibleSessions[0].Id);
+        Assert.Equal(creviceMid.Id, historyVm.VisibleSessions[^1].Id);
+
+        historyVm.MinDustAbilityText = "60";
+        historyVm.MaxDustAbilityText = "80";
+        Assert.Equal(2, historyVm.VisibleSessions.Count);
+        Assert.Equal(2, historyVm.FilteredCount);
+        Assert.Equal(2, historyVm.FilteredSampleCount);
+        Assert.True(historyVm.MaxDustAbility >= 79.9 && historyVm.MaxDustAbility <= 80.1);
+        Assert.True(historyVm.MinDustAbility >= 59.9 && historyVm.MinDustAbility <= 60.1);
+
+        historyVm.ResetFiltersCommand.Execute(null);
+        historyVm.SearchText = carpetLowMid.SessionName;
+        Assert.Single(historyVm.VisibleSessions);
+        Assert.Equal(carpetLowMid.Id, historyVm.VisibleSessions[0].Id);
+        historyVm.ResetFiltersCommand.Execute(null);
+        Assert.Equal(4, historyVm.VisibleSessions.Count);
+
+        historyVm.SearchText = "不存在的记录名";
+        Assert.Empty(historyVm.VisibleSessions);
+        Assert.Equal("当前筛选结果为空", historyVm.StatisticsText);
+        Assert.Empty(historyVm.TrendPlotModel!.Series.OfType<LineSeries>().SelectMany(s => s.Points));
+    }
+
+    [Fact]
+    public async Task HistoryViewModel_CancelDeleteAndCancelExport_ReportCancelledStatus()
+    {
+        var factory = new TestDbContextFactory(_dbPath);
+        var repo = new TestDataRepository(factory);
+        var acq = new DataAcquisitionService(_ => new SimulatedPlcClient());
+        var export = new DataExportService();
+        var dialog = new FakeDialogService();
+        var dispatcher = new InlineDispatcherService();
+
+        await using var vm = new MainViewModel(acq, repo, export, dialog, dispatcher);
+        await vm.InitializeAsync();
+        var settings = await repo.GetOrCreateSettingsAsync();
+        var first = await CreateHistorySessionAsync(repo, settings, new DateTime(2026, 12, 20, 9, 0, 0), TestMode.Carpet, 408);
+        var second = await CreateHistorySessionAsync(repo, settings, new DateTime(2026, 12, 21, 9, 0, 0), TestMode.Carpet, 408);
+        await repo.AddMeasurementBatchAsync(first.Id,
+        [
+            new MeasurementSample(0, first.StartTime, 0, 1, 100, 10f, 20f, 1f, 20f)
+        ]);
+
+        using var historyVm = new HistoryViewModel(repo, vm, dialog, dispatcher);
+        await historyVm.InitializeAsync();
+        historyVm.SelectedSession = historyVm.VisibleSessions.First(item => item.Id == first.Id);
+        await WaitUntilAsync(() => historyVm.SelectedSamples.Count == 1, TimeSpan.FromSeconds(3));
+
+        dialog.ConfirmResult = false;
+        await historyVm.DeleteSelectedSessionCommand.ExecuteAsync(null);
+        Assert.Contains("已取消删除", historyVm.StatusMessage);
+        Assert.Equal(2, historyVm.AllSessions.Count);
+
+        dialog.SavePathToReturn = null;
+        await historyVm.ExportSelectedCsvCommand.ExecuteAsync(null);
+        Assert.Contains("已取消导出", historyVm.StatusMessage);
+
+        historyVm.SyncSelectedSessions(historyVm.VisibleSessions.ToList());
+        var confirmCountBefore = dialog.ConfirmTitles.Count;
+        await historyVm.BatchDeleteCommand.ExecuteAsync(null);
+        Assert.Equal(confirmCountBefore + 1, dialog.ConfirmTitles.Count);
+        Assert.Equal("确认批量删除", dialog.ConfirmTitles[^1]);
+        Assert.Contains("已取消批量删除", historyVm.StatusMessage);
+        Assert.Equal(2, historyVm.AllSessions.Count);
+        Assert.Contains(second.Id, historyVm.AllSessions.Select(item => item.Id));
+    }
+
+    [Fact]
+    public async Task HistoryViewModel_BatchOperationsAndSamplePaging_WorkTogether()
+    {
+        var factory = new TestDbContextFactory(_dbPath);
+        var repo = new TestDataRepository(factory);
+        var acq = new DataAcquisitionService(_ => new SimulatedPlcClient());
+        var export = new DataExportService();
+        var dialog = new FakeDialogService();
+        var dispatcher = new InlineDispatcherService();
+
+        await using var vm = new MainViewModel(acq, repo, export, dialog, dispatcher);
+        await vm.InitializeAsync();
+        var settings = await repo.GetOrCreateSettingsAsync();
+        var first = await CreateHistorySessionAsync(repo, settings, new DateTime(2026, 12, 20, 9, 0, 0), TestMode.Carpet, 408);
+        var second = await CreateHistorySessionAsync(repo, settings, new DateTime(2026, 12, 21, 9, 0, 0), TestMode.Carpet, 406);
+        var third = await CreateHistorySessionAsync(repo, settings, new DateTime(2026, 12, 22, 9, 0, 0), TestMode.Carpet, 405);
+
+        var manySamples = Enumerable.Range(0, 1200)
+            .Select(i => new MeasurementSample(i, first.StartTime.AddMilliseconds(i), i, 1, 100, 10f, 20f, 1f, 20f))
+            .ToList();
+        await repo.AddMeasurementBatchAsync(first.Id, manySamples);
+        await repo.AddMeasurementBatchAsync(second.Id,
+        [
+            new MeasurementSample(0, second.StartTime, 0, 1, 100, 10f, 20f, 1f, 20f),
+            new MeasurementSample(1, second.StartTime.AddMilliseconds(100), 100, 1, 200, 12f, 21f, 1.1f, 23f),
+            new MeasurementSample(2, second.StartTime.AddMilliseconds(200), 200, 1, 300, 14f, 22f, 1.2f, 26f),
+            new MeasurementSample(3, second.StartTime.AddMilliseconds(300), 300, 1, 400, 16f, 23f, 1.3f, 29f),
+            new MeasurementSample(4, second.StartTime.AddMilliseconds(400), 400, 1, 500, 18f, 24f, 1.4f, 32f)
+        ]);
+
+        using var historyVm = new HistoryViewModel(repo, vm, dialog, dispatcher);
+        await historyVm.InitializeAsync();
+        historyVm.SelectedSession = historyVm.VisibleSessions.First(item => item.Id == first.Id);
+        await WaitUntilAsync(() => historyVm.SelectedSamples.Count == 200, TimeSpan.FromSeconds(5));
+
+        Assert.Equal(3, historyVm.SamplePageCount);
+        Assert.Equal(3, historyVm.SamplePageNumber);
+        Assert.False(historyVm.CanNextSamplePage);
+        Assert.True(historyVm.CanPreviousSamplePage);
+
+        historyVm.PrevSamplePageCommand.Execute(null);
+        Assert.Equal(500, historyVm.SelectedSamples.Count);
+        Assert.Equal(2, historyVm.SamplePageNumber);
+
+        historyVm.ToggleShowAllSamplesCommand.Execute(null);
+        Assert.Equal(1200, historyVm.SelectedSamples.Count);
+        Assert.Equal("恢复分页", historyVm.ShowAllSamplesButtonText);
+
+        var selected = historyVm.VisibleSessions.Where(item => item.Id == first.Id || item.Id == second.Id).ToList();
+        historyVm.SyncSelectedSessions(selected);
+        Assert.True(historyVm.HasBatchSelection);
+
+        historyVm.BatchAddTrialsCommand.Execute(null);
+        Assert.Equal(2, vm.EvaluationTrials.Count);
+
+        var batchCsv = Path.Combine(_tempDir, "batch.csv");
+        dialog.SavePathToReturn = batchCsv;
+        await historyVm.BatchExportCsvCommand.ExecuteAsync(null);
+        Assert.True(File.Exists(batchCsv));
+        Assert.Equal(1206, File.ReadAllLines(batchCsv).Length);
+        Assert.Contains("已批量导出 2 条记录、共 1205 个采样点", historyVm.StatusMessage);
+
+        var summaryCsv = Path.Combine(_tempDir, "summary.csv");
+        dialog.SavePathToReturn = summaryCsv;
+        await historyVm.ExportFilteredSummaryCsvCommand.ExecuteAsync(null);
+        Assert.True(File.Exists(summaryCsv));
+        Assert.Equal(4, File.ReadAllLines(summaryCsv).Length);
+
+        dialog.ConfirmResult = true;
+        var confirmCountBefore = dialog.ConfirmTitles.Count;
+        await historyVm.BatchDeleteCommand.ExecuteAsync(null);
+        Assert.Equal(confirmCountBefore + 1, dialog.ConfirmTitles.Count);
+        Assert.Equal("确认批量删除", dialog.ConfirmTitles[^1]);
+        Assert.Single(historyVm.AllSessions);
+        Assert.Equal(third.Id, historyVm.AllSessions[0].Id);
+        Assert.Contains("已批量删除 2 条", historyVm.StatusMessage);
+    }
+
+    [Fact]
+    public async Task HistoryViewModel_Refresh_PreservesSelectionAndSamples()
+    {
+        var factory = new TestDbContextFactory(_dbPath);
+        var repo = new TestDataRepository(factory);
+        var acq = new DataAcquisitionService(_ => new SimulatedPlcClient());
+        var export = new DataExportService();
+        var dialog = new FakeDialogService();
+        var dispatcher = new InlineDispatcherService();
+
+        await using var vm = new MainViewModel(acq, repo, export, dialog, dispatcher);
+        await vm.InitializeAsync();
+        var settings = await repo.GetOrCreateSettingsAsync();
+        var first = await CreateHistorySessionAsync(repo, settings, new DateTime(2026, 12, 20, 9, 0, 0), TestMode.Carpet, 408);
+        await CreateHistorySessionAsync(repo, settings, new DateTime(2026, 12, 21, 9, 0, 0), TestMode.Carpet, 405);
+        await repo.AddMeasurementBatchAsync(first.Id,
+        [
+            new MeasurementSample(0, first.StartTime, 0, 1, 100, 10f, 20f, 1f, 20f),
+            new MeasurementSample(1, first.StartTime.AddMilliseconds(100), 100, 1, 200, 12f, 21f, 1.1f, 23f)
+        ]);
+
+        using var historyVm = new HistoryViewModel(repo, vm, dialog, dispatcher);
+        await historyVm.InitializeAsync();
+        historyVm.SelectedSession = historyVm.VisibleSessions.First(item => item.Id == first.Id);
+        await WaitUntilAsync(() => historyVm.SelectedSamples.Count == 2, TimeSpan.FromSeconds(3));
+
+        await historyVm.RefreshCommand.ExecuteAsync(null);
+
+        Assert.Equal(first.Id, historyVm.SelectedSession?.Id);
+        Assert.Equal(2, historyVm.SelectedSamples.Count);
+        Assert.Contains("已读取全部历史记录", historyVm.StatusMessage);
+    }
+
+    [Fact]
+    public async Task HistoryViewModel_ColumnSortingMedianAndLoadedMarkers_StayInSync()
+    {
+        var factory = new TestDbContextFactory(_dbPath);
+        var repo = new TestDataRepository(factory);
+        var acq = new DataAcquisitionService(_ => new SimulatedPlcClient());
+        var export = new DataExportService();
+        var dialog = new FakeDialogService();
+        var dispatcher = new InlineDispatcherService();
+
+        await using var vm = new MainViewModel(acq, repo, export, dialog, dispatcher);
+        await vm.InitializeAsync();
+        var settings = await repo.GetOrCreateSettingsAsync();
+        var high = await CreateHistorySessionAsync(repo, settings, new DateTime(2026, 12, 20, 9, 0, 0), TestMode.Carpet, 408);
+        var mid = await CreateHistorySessionAsync(repo, settings, new DateTime(2026, 12, 21, 9, 0, 0), TestMode.HardFloor, 406);
+        var low = await CreateHistorySessionAsync(repo, settings, new DateTime(2026, 12, 22, 9, 0, 0), TestMode.FloorCrevice, 404);
+
+        using var historyVm = new HistoryViewModel(repo, vm, dialog, dispatcher);
+        await historyVm.InitializeAsync();
+
+        Assert.Contains("中位", historyVm.StatisticsText);
+        Assert.True(historyVm.MedianDustAbility > historyVm.MinDustAbility
+                    && historyVm.MedianDustAbility < historyVm.MaxDustAbility);
+        Assert.Contains(historyVm.TrendPlotModel!.Series,
+            series => series.Title.StartsWith("平均", StringComparison.Ordinal));
+        Assert.Contains(historyVm.TrendPlotModel.Series.OfType<LineSeries>(),
+            series => series.Tag is int[] ids && ids.Contains(high.Id));
+
+        // 列头排序与下拉框双向联动，重复点击同列切换升/降序
+        historyVm.ApplyColumnSort("DustAbilityPercent");
+        Assert.Equal("除尘能力高→低", historyVm.SelectedSortOrder);
+        Assert.Equal(high.Id, historyVm.VisibleSessions[0].Id);
+        historyVm.ApplyColumnSort("DustAbilityPercent");
+        Assert.Equal("除尘能力低→高", historyVm.SelectedSortOrder);
+        Assert.Equal(low.Id, historyVm.VisibleSessions[0].Id);
+        historyVm.ApplyColumnSort("StartTime");
+        Assert.Equal("最新优先", historyVm.SelectedSortOrder);
+        historyVm.ApplyColumnSort("SampleCount");
+        Assert.Equal("采样点多→少", historyVm.SelectedSortOrder);
+        historyVm.ApplyColumnSort("SessionName");
+        Assert.Equal("名称 A→Z", historyVm.SelectedSortOrder);
+
+        // 单选不显示批量工具条，多选才显示
+        historyVm.SyncSelectedSessions([historyVm.VisibleSessions[0]]);
+        Assert.False(historyVm.HasBatchSelection);
+        historyVm.SyncSelectedSessions(historyVm.VisibleSessions.Take(2));
+        Assert.True(historyVm.HasBatchSelection);
+
+        // 趋势点定位 & 主界面曲线加载标记
+        var navigatedIds = new List<int>();
+        historyVm.SessionNavigateRequested += (_, id) => navigatedIds.Add(id);
+        Assert.True(historyVm.SelectSessionById(mid.Id));
+        Assert.Equal(mid.Id, navigatedIds[^1]);
+        Assert.False(historyVm.SelectSessionById(-1));
+
+        Assert.True(await vm.LoadHistorySessionByIdAsync(mid.Id));
+        Assert.Equal(mid.Id, historyVm.LoadedSessionId);
+        Assert.True(historyVm.IsCurrentSessionLoadedInMain);
+        historyVm.SelectSessionById(high.Id);
+        Assert.False(historyVm.IsCurrentSessionLoadedInMain);
+    }
+
+    [Fact]
+    public async Task HistoryViewModel_StaleSampleLoad_IsDiscardedAfterRapidSelectionChanges()
+    {
+        var factory = new TestDbContextFactory(_dbPath);
+        var repo = new TestDataRepository(factory);
+        var gatedRepo = new GatedSampleRepository(repo);
+        var acq = new DataAcquisitionService(_ => new SimulatedPlcClient());
+        var export = new DataExportService();
+        var dialog = new FakeDialogService();
+        var dispatcher = new InlineDispatcherService();
+
+        await using var vm = new MainViewModel(acq, gatedRepo, export, dialog, dispatcher);
+        await vm.InitializeAsync();
+        var settings = await repo.GetOrCreateSettingsAsync();
+        var first = await CreateHistorySessionAsync(repo, settings, new DateTime(2026, 12, 20, 9, 0, 0), TestMode.Carpet, 408);
+        var second = await CreateHistorySessionAsync(repo, settings, new DateTime(2026, 12, 21, 9, 0, 0), TestMode.Carpet, 406);
+
+        await repo.AddMeasurementBatchAsync(first.Id,
+        [
+            new MeasurementSample(0, first.StartTime, 0, 1, 100, 10f, 20f, 1f, 20f),
+            new MeasurementSample(1, first.StartTime.AddMilliseconds(100), 100, 1, 200, 12f, 21f, 1.1f, 23f),
+            new MeasurementSample(2, first.StartTime.AddMilliseconds(200), 200, 1, 300, 14f, 22f, 1.2f, 26f)
+        ]);
+        await repo.AddMeasurementBatchAsync(second.Id,
+            Enumerable.Range(0, 5)
+                .Select(i => new MeasurementSample(i, second.StartTime.AddMilliseconds(i), i, 1, 100, 10f, 20f, 1f, 20f))
+                .ToList());
+
+        using var historyVm = new HistoryViewModel(gatedRepo, vm, dialog, dispatcher);
+        await historyVm.InitializeAsync();
+        var firstItem = historyVm.VisibleSessions.First(item => item.Id == first.Id);
+        var secondItem = historyVm.VisibleSessions.First(item => item.Id == second.Id);
+
+        // 第一次读取 second 时暂停在旧快照上，模拟慢查询返回过期数据
+        gatedRepo.GateSessionId = second.Id;
+        gatedRepo.Gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        historyVm.SelectedSession = secondItem;
+        await gatedRepo.GateEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        await repo.AddMeasurementBatchAsync(second.Id,
+            Enumerable.Range(5, 2)
+                .Select(i => new MeasurementSample(i, second.StartTime.AddMilliseconds(i), i, 1, 100, 10f, 20f, 1f, 20f))
+                .ToList());
+
+        historyVm.SelectedSession = firstItem;
+        await WaitUntilAsync(() => historyVm.SelectedSamples.Count == 3, TimeSpan.FromSeconds(3));
+
+        historyVm.SelectedSession = secondItem;
+        await WaitUntilAsync(() => historyVm.SelectedSamples.Count == 7, TimeSpan.FromSeconds(3));
+
+        // 放行旧查询，不能覆盖最新的 7 个采样点
+        gatedRepo.Gate.SetResult();
+        await Task.Delay(80);
+        Assert.Equal(second.Id, historyVm.SelectedSession?.Id);
+        Assert.Equal(7, historyVm.SelectedSamples.Count);
+    }
+
+    [Fact]
+    public async Task HistoryViewModel_SampleRangeFilterAndPageJump_WorkTogether()
+    {
+        var factory = new TestDbContextFactory(_dbPath);
+        var repo = new TestDataRepository(factory);
+        var acq = new DataAcquisitionService(_ => new SimulatedPlcClient());
+        var export = new DataExportService();
+        var dialog = new FakeDialogService();
+        var dispatcher = new InlineDispatcherService();
+
+        await using var vm = new MainViewModel(acq, repo, export, dialog, dispatcher);
+        await vm.InitializeAsync();
+        var settings = await repo.GetOrCreateSettingsAsync();
+        var session = await CreateHistorySessionAsync(repo, settings, new DateTime(2026, 12, 22, 9, 0, 0), TestMode.Carpet, 406);
+
+        // 1200 点中隔点位于 20~440 有效区间内，共 600 点
+        var samples = Enumerable.Range(0, 1200)
+            .Select(i => new MeasurementSample(
+                i, session.StartTime.AddMilliseconds(i), i, 1,
+                i % 2 == 0 ? 100 : 10, 10f, 20f, 1f, 20f,
+                StartPosition: 20, EndPosition: 440))
+            .ToList();
+        await repo.AddMeasurementBatchAsync(session.Id, samples);
+
+        using var historyVm = new HistoryViewModel(repo, vm, dialog, dispatcher);
+        await historyVm.InitializeAsync();
+        historyVm.SelectedSession = historyVm.VisibleSessions[0];
+        await WaitUntilAsync(() => historyVm.SelectedSamples.Count == 200, TimeSpan.FromSeconds(5));
+
+        Assert.Equal(3, historyVm.SamplePageCount);
+        Assert.Equal(3, historyVm.SamplePageNumber);
+        historyVm.FirstSamplePageCommand.Execute(null);
+        Assert.Equal(1, historyVm.SamplePageNumber);
+        Assert.Equal(500, historyVm.SelectedSamples.Count);
+        historyVm.LastSamplePageCommand.Execute(null);
+        Assert.Equal(3, historyVm.SamplePageNumber);
+        Assert.Equal(200, historyVm.SelectedSamples.Count);
+
+        historyVm.OnlyInRangeSamples = true;
+        Assert.Equal(2, historyVm.SamplePageCount);
+        Assert.Equal(2, historyVm.SamplePageNumber);
+        Assert.Equal(100, historyVm.SelectedSamples.Count);
+        Assert.All(historyVm.SelectedSamples, sample => Assert.True(sample.IsInPositionRange));
+        Assert.Contains("有效区间内 600 点", historyVm.SampleCountText);
+
+        historyVm.OnlyInRangeSamples = false;
+        Assert.Equal(3, historyVm.SamplePageCount);
+        Assert.Equal(200, historyVm.SelectedSamples.Count);
+    }
+
+    [Fact]
+    public async Task HistoryViewModel_FilterValidationDeviationAndSelectAll_ReportCorrectState()
+    {
+        var factory = new TestDbContextFactory(_dbPath);
+        var repo = new TestDataRepository(factory);
+        var acq = new DataAcquisitionService(_ => new SimulatedPlcClient());
+        var export = new DataExportService();
+        var dialog = new FakeDialogService();
+        var dispatcher = new InlineDispatcherService();
+
+        await using var vm = new MainViewModel(acq, repo, export, dialog, dispatcher);
+        await vm.InitializeAsync();
+        var settings = await repo.GetOrCreateSettingsAsync();
+        var high = await CreateHistorySessionAsync(repo, settings, new DateTime(2026, 12, 20, 9, 0, 0), TestMode.Carpet, 408);
+        var mid = await CreateHistorySessionAsync(repo, settings, new DateTime(2026, 12, 21, 9, 0, 0), TestMode.Carpet, 406);
+        var low = await CreateHistorySessionAsync(repo, settings, new DateTime(2026, 12, 22, 9, 0, 0), TestMode.Carpet, 404);
+
+        using var historyVm = new HistoryViewModel(repo, vm, dialog, dispatcher);
+        await historyVm.InitializeAsync();
+
+        historyVm.SelectSessionById(high.Id);
+        Assert.StartsWith("+", historyVm.SelectedSessionDeviationText);
+        Assert.True(historyVm.SelectedSessionDeviationIsPositive);
+        historyVm.SelectSessionById(low.Id);
+        Assert.StartsWith("-", historyVm.SelectedSessionDeviationText);
+        Assert.False(historyVm.SelectedSessionDeviationIsPositive);
+        historyVm.SelectSessionById(mid.Id);
+
+        historyVm.MinDustAbilityText = "abc";
+        Assert.True(historyVm.HasFilterValidationWarning);
+        Assert.Contains("最小除尘能力", historyVm.FilterValidationText);
+        historyVm.MinDustAbilityText = string.Empty;
+        historyVm.CustomStartDate = new DateTime(2026, 12, 25);
+        historyVm.CustomEndDate = new DateTime(2026, 12, 20);
+        Assert.Contains("开始日期晚于结束日期", historyVm.FilterValidationText);
+        historyVm.ResetFiltersCommand.Execute(null);
+
+        historyVm.SelectAllVisibleSessions();
+        Assert.True(historyVm.HasBatchSelection);
+        Assert.Equal(historyVm.VisibleSessions.Count, historyVm.SelectedSessions.Count);
+        historyVm.ClearSelectedSessions();
+        Assert.False(historyVm.HasBatchSelection);
+        Assert.Empty(historyVm.SelectedSessions);
+
+        historyVm.OnlyInRangeSamples = true;
+        historyVm.ResetFiltersCommand.Execute(null);
+        Assert.False(historyVm.HasFilterValidationWarning);
+        Assert.False(historyVm.OnlyInRangeSamples);
+        Assert.Equal(3, historyVm.VisibleSessions.Count);
+    }
+
+    private static async Task<TestSessionSummary> CreateHistorySessionAsync(
+        TestDataRepository repo,
+        AcquisitionSettings settings,
+        DateTime startTime,
+        TestMode mode,
+        float binAfterWeight)
+    {
+        var modeSettings = settings.Clone();
+        modeSettings.TestMode = mode;
+        var session = await repo.CreateSessionAsync(
+            startTime, modeSettings, 1, 10, 400, binAfterWeight);
+        await repo.CompleteSessionAsync(session.Id, startTime.AddMinutes(5), 0, 1, 1);
+        return session;
     }
 
     [Fact]
@@ -1257,6 +1881,70 @@ public sealed class MainViewModelTests : IDisposable
         }
     }
 
+    /// <summary>包装真实仓储，仅在首次读取指定记录时暂停在旧快照上，用于验证过期采样加载被丢弃。</summary>
+    private sealed class GatedSampleRepository(ITestDataRepository inner) : ITestDataRepository
+    {
+        private int _gatedSessionCallCount;
+
+        public int? GateSessionId { get; set; }
+        public TaskCompletionSource? Gate { get; set; }
+        public TaskCompletionSource GateEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task EnsureInitializedAsync(CancellationToken cancellationToken = default) =>
+            inner.EnsureInitializedAsync(cancellationToken);
+
+        public Task<AcquisitionSettings> GetOrCreateSettingsAsync(CancellationToken cancellationToken = default) =>
+            inner.GetOrCreateSettingsAsync(cancellationToken);
+
+        public Task SaveSettingsAsync(AcquisitionSettings settings, CancellationToken cancellationToken = default) =>
+            inner.SaveSettingsAsync(settings, cancellationToken);
+
+        public Task<TestSessionSummary> CreateSessionAsync(
+            DateTime startTime, AcquisitionSettings settings, int targetCycleCount = 1,
+            float dustWeight = 0, float binEmptyWeight = 0, float binAfterWeight = 0,
+            CancellationToken cancellationToken = default) =>
+            inner.CreateSessionAsync(startTime, settings, targetCycleCount, dustWeight,
+                binEmptyWeight, binAfterWeight, cancellationToken);
+
+        public Task UpdateSessionWeightsAsync(
+            int sessionId, float dustWeight, float binEmptyWeight, float binAfterWeight,
+            CancellationToken cancellationToken = default) =>
+            inner.UpdateSessionWeightsAsync(sessionId, dustWeight, binEmptyWeight, binAfterWeight, cancellationToken);
+
+        public Task CompleteSessionAsync(
+            int sessionId, DateTime endTime, int sampleCount, int completedCycleCount = 1,
+            int targetCycleCount = 1, CancellationToken cancellationToken = default) =>
+            inner.CompleteSessionAsync(sessionId, endTime, sampleCount, completedCycleCount,
+                targetCycleCount, cancellationToken);
+
+        public Task ReopenSessionAsync(int sessionId, int targetCycleCount, CancellationToken cancellationToken = default) =>
+            inner.ReopenSessionAsync(sessionId, targetCycleCount, cancellationToken);
+
+        public Task AddMeasurementBatchAsync(
+            int sessionId, IReadOnlyList<MeasurementSample> samples, CancellationToken cancellationToken = default) =>
+            inner.AddMeasurementBatchAsync(sessionId, samples, cancellationToken);
+
+        public Task<IReadOnlyList<TestSessionSummary>> GetRecentSessionsAsync(
+            int maxCount = 50, CancellationToken cancellationToken = default) =>
+            inner.GetRecentSessionsAsync(maxCount, cancellationToken);
+
+        public async Task<(TestSessionSummary? Session, IReadOnlyList<MeasurementSample> Samples)> GetSessionSamplesAsync(
+            int sessionId, CancellationToken cancellationToken = default)
+        {
+            var result = await inner.GetSessionSamplesAsync(sessionId, cancellationToken);
+            if (sessionId == GateSessionId && Gate is not null && Interlocked.Increment(ref _gatedSessionCallCount) == 1)
+            {
+                GateEntered.TrySetResult();
+                await Gate.Task;
+            }
+
+            return result;
+        }
+
+        public Task DeleteSessionAsync(int sessionId, CancellationToken cancellationToken = default) =>
+            inner.DeleteSessionAsync(sessionId, cancellationToken);
+    }
+
     private sealed class FakeDialogService : IDialogService
     {
         public string? SavePathToReturn { get; set; }
@@ -1264,9 +1952,11 @@ public sealed class MainViewModelTests : IDisposable
         public string? FolderPathToReturn { get; set; }
         public string? OpenedFilePath { get; private set; }
         public object? SettingsDataContext { get; private set; }
+        public int HistoryDataOpenCount { get; private set; }
         public bool ConfirmResult { get; set; } = true;
         public List<string> ConfirmTitles { get; } = new();
         public void ShowSettings(object dataContext) => SettingsDataContext = dataContext;
+        public void ShowHistoryData() => HistoryDataOpenCount++;
         public string? ShowSaveFileDialog(string title, string filter, string defaultFileName) => SavePathToReturn;
         public string? ShowOpenFileDialog(string title, string filter) => OpenPathToReturn;
         public string? ShowFolderBrowserDialog(string title, string? initialDirectory = null) => FolderPathToReturn;

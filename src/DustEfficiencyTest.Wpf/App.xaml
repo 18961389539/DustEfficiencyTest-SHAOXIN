@@ -15,8 +15,10 @@
             <conv:ValidationErrorToBrushConverter x:Key="ValidationErrorToBrushConverter" />
             <conv:WindowWidthToMetricColumnsConverter x:Key="WindowWidthToMetricColumnsConverter" />
             <conv:ValuesEqualConverter x:Key="ValuesEqualConverter" />
+            <conv:ValuesEqualVisibilityConverter x:Key="ValuesEqualVisibilityConverter" />
             <conv:UiMessageSeverityToTextConverter x:Key="UiMessageSeverityToTextConverter" />
             <conv:UiMessageSeverityToBrushConverter x:Key="UiMessageSeverityToBrushConverter" />
+            <conv:TestModeToTextConverter x:Key="TestModeToTextConverter" />
             <conv:AcquisitionStateToTextConverter x:Key="AcquisitionStateToTextConverter" />
             <conv:AcquisitionStateToBrushConverter x:Key="AcquisitionStateToBrushConverter" />
 

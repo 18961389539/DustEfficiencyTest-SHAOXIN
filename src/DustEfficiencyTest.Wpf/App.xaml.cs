@@ -70,6 +70,8 @@ public partial class App : Application
         services.AddSingleton<IDispatcherService, WpfDispatcherService>();
         services.AddSingleton<MainViewModel>();
         services.AddSingleton<MainWindow>();
+        services.AddTransient<HistoryViewModel>();
+        services.AddTransient<HistoryWindow>();
     }
 }
 

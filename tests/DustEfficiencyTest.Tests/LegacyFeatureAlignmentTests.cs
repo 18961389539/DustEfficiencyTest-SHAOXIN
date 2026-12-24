@@ -145,6 +145,17 @@ public sealed class LegacyFeatureAlignmentTests : IDisposable
         Assert.Equal(expected, parsed.Value, precision: 2);
     }
 
+    [Theory]
+    [InlineData("S   199.974g \r", 199.974f)]
+    [InlineData("U   100.250g \r", 100.250f)]
+    [InlineData("S   -  12.500g \r", -12.500f)]
+    public void SerialScaleReader_ParsesD07StabilityResponse(string raw, float expected)
+    {
+        var parsed = SerialScaleReader.ParseWeight(raw);
+        Assert.NotNull(parsed);
+        Assert.Equal(expected, parsed.Value, precision: 3);
+    }
+
     [Fact]
     public async Task ExcelExport_WritesHardFloorResultsAndLabels()
     {

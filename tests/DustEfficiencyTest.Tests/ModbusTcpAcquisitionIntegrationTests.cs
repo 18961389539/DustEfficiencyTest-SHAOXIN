@@ -268,6 +268,363 @@ public sealed class ModbusTcpAcquisitionIntegrationTests
         }
     }
 
+    [Fact]
+    public async Task Acquisition_CycleCountResetToZero_RequestsCurveClearAndStartsFreshSession()
+    {
+        var client = new MutablePlcClient { Trigger = 1, CycleCount = 1 };
+        await using var service = new DataAcquisitionService(_ => client);
+        var sessionStarts = 0;
+        var sessionCompleted = 0;
+        var idleResets = 0;
+        var samples = new List<MeasurementSample>();
+
+        service.SessionStarted += (_, _) => Interlocked.Increment(ref sessionStarts);
+        service.SessionCompleted += (_, _) => Interlocked.Increment(ref sessionCompleted);
+        service.CycleCountReset += (_, _) => Interlocked.Increment(ref idleResets);
+        service.SampleReceived += (_, sample) =>
+        {
+            lock (samples)
+            {
+                samples.Add(sample);
+            }
+        };
+
+        var settings = new AcquisitionSettings
+        {
+            IpAddress = "127.0.0.1",
+            SampleIntervalMs = 25
+        };
+
+        await service.ConnectAsync(settings);
+        service.StartMonitoring();
+
+        await WaitUntilAsync(
+            () =>
+            {
+                lock (samples)
+                {
+                    return samples.Count >= 2;
+                }
+            },
+            TimeSpan.FromSeconds(2));
+        Assert.Equal(1, sessionStarts);
+
+        // Active acquisition: resetting the PLC cycle count to 0 clears old curves and starts a new session.
+        client.CycleCount = 0;
+        await WaitUntilAsync(() => Volatile.Read(ref sessionStarts) == 2, TimeSpan.FromSeconds(2));
+        Assert.Equal(1, Volatile.Read(ref sessionCompleted));
+
+        // Staying at 0 must not keep clearing/recreating sessions on every poll.
+        await Task.Delay(150);
+        Assert.Equal(2, Volatile.Read(ref sessionStarts));
+        Assert.Equal(0, Volatile.Read(ref idleResets));
+
+        // Stop the trigger; old curves remain on screen until PLC count resets to 0 while idle.
+        client.Trigger = 0;
+        await WaitUntilAsync(() => service.State == AcquisitionState.MonitoringTrigger, TimeSpan.FromSeconds(2));
+        client.CycleCount = 1;
+        await Task.Delay(80);
+
+        client.CycleCount = 0;
+        await WaitUntilAsync(() => Volatile.Read(ref idleResets) == 1, TimeSpan.FromSeconds(2));
+        await Task.Delay(150);
+        Assert.Equal(1, Volatile.Read(ref idleResets));
+
+        // After a new test, resetting the count to 0 while idle clears the curves again.
+        client.CycleCount = 2;
+        client.Trigger = 1;
+        await WaitUntilAsync(() => Volatile.Read(ref sessionStarts) == 3, TimeSpan.FromSeconds(2));
+        client.Trigger = 0;
+        await WaitUntilAsync(
+            () => service.State == AcquisitionState.MonitoringTrigger && Volatile.Read(ref sessionCompleted) == 3,
+            TimeSpan.FromSeconds(2));
+        client.CycleCount = 0;
+        await WaitUntilAsync(() => Volatile.Read(ref idleResets) == 2, TimeSpan.FromSeconds(2));
+        await Task.Delay(150);
+        Assert.Equal(2, Volatile.Read(ref idleResets));
+    }
+
+    [Fact]
+    public async Task Acquisition_ReadsAllChannelsInSingleBatchEveryPoll()
+    {
+        var client = new RecordingPlcClient { Trigger = 0, CycleCount = 1 };
+        await using var service = new DataAcquisitionService(_ => client);
+        var samples = new List<MeasurementSample>();
+        service.SampleReceived += (_, sample) =>
+        {
+            lock (samples)
+            {
+                samples.Add(sample);
+            }
+        };
+
+        var settings = new AcquisitionSettings
+        {
+            IpAddress = "127.0.0.1",
+            SampleIntervalMs = 25
+        };
+
+        await service.ConnectAsync(settings);
+        service.StartMonitoring();
+
+        // 空闲等待阶段也应每轮读取全部通道
+        await WaitUntilAsync(() => client.ReadCount >= 2, TimeSpan.FromSeconds(2));
+
+        client.Trigger = 1;
+        await WaitUntilAsync(
+            () =>
+            {
+                lock (samples)
+                {
+                    return samples.Count >= 2;
+                }
+            },
+            TimeSpan.FromSeconds(2));
+        client.Trigger = 0;
+        await WaitUntilAsync(() => service.State == AcquisitionState.MonitoringTrigger, TimeSpan.FromSeconds(2));
+
+        List<(ushort Start, ushort Count)> reads;
+        lock (client.Reads)
+        {
+            reads = client.Reads.ToList();
+        }
+
+        Assert.NotEmpty(reads);
+        // 默认地址 D3000~D3019 连续，触发值 D3002 也并入同一批，每轮仅 1 条 FC03 请求
+        Assert.All(reads, r =>
+        {
+            Assert.Equal((ushort)3000, r.Start);
+            Assert.Equal((ushort)20, r.Count);
+        });
+        Assert.Equal(0, client.CoilReadCount);
+
+        lock (samples)
+        {
+            var sample = samples[0];
+            Assert.Equal(1, sample.CycleNumber);
+            Assert.Equal(1, sample.TriggerValue);
+            Assert.Equal(100, sample.Distance);
+            Assert.Equal(120f, sample.Pressure, 2);
+            Assert.Equal(220f, sample.Voltage, 2);
+            Assert.Equal(8f, sample.Current, 2);
+            Assert.Equal(1800f, sample.Power, 2);
+            Assert.Equal(20, sample.StartPosition);
+            Assert.Equal(500, sample.EndPosition);
+        }
+    }
+
+    private sealed class RecordingPlcClient : IPlcClient
+    {
+        private int _trigger;
+        private int _cycleCount = 1;
+
+        public List<(ushort Start, ushort Count)> Reads { get; } = new();
+        public int CoilReadCount { get; private set; }
+
+        public int ReadCount
+        {
+            get
+            {
+                lock (Reads)
+                {
+                    return Reads.Count;
+                }
+            }
+        }
+
+        public int Trigger
+        {
+            get => Volatile.Read(ref _trigger);
+            set => Volatile.Write(ref _trigger, value);
+        }
+
+        public int CycleCount
+        {
+            get => Volatile.Read(ref _cycleCount);
+            set => Volatile.Write(ref _cycleCount, value);
+        }
+
+        public bool IsConnected { get; private set; }
+
+        public Task ConnectAsync(string ipAddress, int port, CancellationToken cancellationToken = default)
+        {
+            IsConnected = true;
+            return Task.CompletedTask;
+        }
+
+        public Task DisconnectAsync()
+        {
+            IsConnected = false;
+            return Task.CompletedTask;
+        }
+
+        public Task<ushort[]> ReadHoldingRegistersAsync(
+            byte slaveId,
+            ushort startAddress,
+            ushort numberOfPoints,
+            CancellationToken cancellationToken = default)
+        {
+            lock (Reads)
+            {
+                Reads.Add((startAddress, numberOfPoints));
+            }
+
+            var result = new ushort[numberOfPoints];
+
+            void Set(ushort addr, ushort value)
+            {
+                var offset = addr - startAddress;
+                if (offset >= 0 && offset < numberOfPoints)
+                {
+                    result[offset] = value;
+                }
+            }
+
+            void SetInt32(ushort addr, int value)
+            {
+                var (r0, r1) = RegisterValueDecoder.EncodeInt32(value, ByteOrder32.CDAB);
+                Set(addr, r0);
+                Set((ushort)(addr + 1), r1);
+            }
+
+            void SetFloat32(ushort addr, float value)
+            {
+                var (r0, r1) = RegisterValueDecoder.EncodeFloat32(value, ByteOrder32.CDAB);
+                Set(addr, r0);
+                Set((ushort)(addr + 1), r1);
+            }
+
+            SetInt32(3000, CycleCount);
+            SetInt32(3002, Trigger);
+            SetInt32(3004, 100);
+            SetFloat32(3006, 120f);
+            SetFloat32(3008, 220f);
+            SetFloat32(3010, 8f);
+            SetFloat32(3012, 1800f);
+            SetInt32(3016, 20);
+            SetInt32(3018, 500);
+            return Task.FromResult(result);
+        }
+
+        public Task<bool[]> ReadCoilsAsync(
+            byte slaveId,
+            ushort startAddress,
+            ushort numberOfPoints,
+            CancellationToken cancellationToken = default)
+        {
+            CoilReadCount++;
+            return Task.FromResult(new bool[numberOfPoints]);
+        }
+
+        public Task WriteSingleRegisterAsync(
+            byte slaveId,
+            ushort registerAddress,
+            ushort value,
+            CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
+
+        public ValueTask DisposeAsync()
+        {
+            IsConnected = false;
+            return ValueTask.CompletedTask;
+        }
+    }
+
+    private sealed class MutablePlcClient : IPlcClient
+    {
+        private int _trigger;
+        private int _cycleCount = 1;
+
+        public int Trigger
+        {
+            get => Volatile.Read(ref _trigger);
+            set => Volatile.Write(ref _trigger, value);
+        }
+
+        public int CycleCount
+        {
+            get => Volatile.Read(ref _cycleCount);
+            set => Volatile.Write(ref _cycleCount, value);
+        }
+
+        public bool IsConnected { get; private set; }
+
+        public Task ConnectAsync(string ipAddress, int port, CancellationToken cancellationToken = default)
+        {
+            IsConnected = true;
+            return Task.CompletedTask;
+        }
+
+        public Task DisconnectAsync()
+        {
+            IsConnected = false;
+            return Task.CompletedTask;
+        }
+
+        public Task<ushort[]> ReadHoldingRegistersAsync(
+            byte slaveId,
+            ushort startAddress,
+            ushort numberOfPoints,
+            CancellationToken cancellationToken = default)
+        {
+            var result = new ushort[numberOfPoints];
+
+            void Set(ushort addr, ushort value)
+            {
+                var offset = addr - startAddress;
+                if (offset >= 0 && offset < numberOfPoints)
+                {
+                    result[offset] = value;
+                }
+            }
+
+            void SetInt32(ushort addr, int value)
+            {
+                var (r0, r1) = RegisterValueDecoder.EncodeInt32(value, ByteOrder32.CDAB);
+                Set(addr, r0);
+                Set((ushort)(addr + 1), r1);
+            }
+
+            void SetFloat32(ushort addr, float value)
+            {
+                var (r0, r1) = RegisterValueDecoder.EncodeFloat32(value, ByteOrder32.CDAB);
+                Set(addr, r0);
+                Set((ushort)(addr + 1), r1);
+            }
+
+            SetInt32(3000, CycleCount);
+            SetInt32(3002, Trigger);
+            SetInt32(3004, 100);
+            SetFloat32(3006, 120f);
+            SetFloat32(3008, 220f);
+            SetFloat32(3010, 8f);
+            SetFloat32(3012, 1800f);
+            SetInt32(3016, 20);
+            SetInt32(3018, 500);
+            return Task.FromResult(result);
+        }
+
+        public Task<bool[]> ReadCoilsAsync(
+            byte slaveId,
+            ushort startAddress,
+            ushort numberOfPoints,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(new bool[numberOfPoints]);
+
+        public Task WriteSingleRegisterAsync(
+            byte slaveId,
+            ushort registerAddress,
+            ushort value,
+            CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
+
+        public ValueTask DisposeAsync()
+        {
+            IsConnected = false;
+            return ValueTask.CompletedTask;
+        }
+    }
+
     private static void WriteInt32(DefaultSlaveDataStore store, ushort address, int value, ByteOrder32 order)
     {
         var (r0, r1) = RegisterValueDecoder.EncodeInt32(value, order);

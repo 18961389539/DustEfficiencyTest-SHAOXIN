@@ -22,6 +22,7 @@ namespace DustEfficiencyTest.Wpf.ViewModels;
 public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 {
     private const int ReconnectDelaySeconds = 2;
+    public const int MainHistoryMaxDisplayCount = 10;
 
     private static readonly OxyColor[] CycleColors =
     {
@@ -96,6 +97,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     private bool _isSettingsDialogOpen;
     private bool _isSynchronizingPlotAxes;
     private bool _isDisposed;
+    private int _displayResetVersion;
 
     public PlotModel PressurePlotModel { get; }
     public PlotModel VoltagePlotModel { get; }
@@ -127,6 +129,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     public ObservableCollection<string> AvailableScalePorts { get; } = new();
     public ObservableCollection<int> ScaleBaudRateOptions { get; } = new(StandardScaleBaudRates);
     public event EventHandler? SettingsSavedAndCloseRequested;
+    public event EventHandler? HistoryChanged;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ConnectionTargetText))]
@@ -637,7 +640,11 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         : string.Empty;
     public bool HasSelectedHistorySelection => SelectedHistorySession is not null;
     public bool HasNoVisibleHistorySessions => VisibleHistorySessions.Count == 0;
-    public string HistoryResultCountText => $"{VisibleHistorySessions.Count}/{HistorySessions.Count} 条";
+    public string HistoryResultCountText =>
+        $"{VisibleHistorySessions.Count}/{Math.Min(HistorySessions.Count, MainHistoryMaxDisplayCount)} 条";
+    public bool HasMoreHistoryThanMainLimit => HistorySessions.Count > MainHistoryMaxDisplayCount;
+    public string MainHistoryLimitHintText =>
+        $"主页仅显示最近 {MainHistoryMaxDisplayCount} 条记录（当前共 {HistorySessions.Count} 条），点击“全部历史数据”查看完整列表。";
     public string HistoryRefreshButtonText => IsRefreshingHistory ? "刷新中..." : "刷新记录";
     public string ActivityLogResultCountText => $"{VisibleActivityLogs.Count}/{ActivityLogs.Count} 条";
 
@@ -860,12 +867,14 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
         _acquisitionService.StateChanged += OnAcquisitionStateChanged;
         _acquisitionService.TriggerValueUpdated += OnTriggerValueUpdated;
+        _acquisitionService.LiveReadingsReceived += OnLiveReadingsReceived;
         _acquisitionService.SessionStarted += OnSessionStarted;
         _acquisitionService.SessionResumed += OnSessionResumed;
         _acquisitionService.CycleStarted += OnCycleStarted;
         _acquisitionService.CycleCompleted += OnCycleCompleted;
         _acquisitionService.SampleReceived += OnSampleReceived;
         _acquisitionService.SessionCompleted += OnSessionCompleted;
+        _acquisitionService.CycleCountReset += OnCycleCountReset;
         _acquisitionService.ErrorOccurred += OnErrorOccurred;
         if (_scaleReader is not null)
         {
@@ -2184,6 +2193,18 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     [RelayCommand]
     private void ClearCharts()
     {
+        var (clearedCurveCount, clearedPointCount) = ClearChartsState();
+        SetStatusMessage(
+            $"已清空曲线视图：{clearedCurveCount} 条曲线，{clearedPointCount} 个采样点",
+            UiMessageSeverity.Info);
+        AppendLog(
+            $"已清空曲线视图，移除 {clearedCurveCount} 条曲线和 {clearedPointCount} 个采样点。",
+            UiMessageSeverity.Info);
+    }
+
+    private (int ClearedCurveCount, int ClearedPointCount) ClearChartsState()
+    {
+        Interlocked.Increment(ref _displayResetVersion);
         var clearedPointCount = _activeSamples.Count;
         var clearedCurveCount = ActiveCurveCount;
         _acquisitionService.ResetSessionTracking();
@@ -2201,12 +2222,21 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         CompletedCycleCount = 0;
         LoadedHistorySessionId = null;
         CurrentSessionTitle = "已清空视图";
-        SetStatusMessage(
-            $"已清空曲线视图：{clearedCurveCount} 条曲线，{clearedPointCount} 个采样点",
-            UiMessageSeverity.Info);
-        AppendLog(
-            $"已清空曲线视图，移除 {clearedCurveCount} 条曲线和 {clearedPointCount} 个采样点。",
-            UiMessageSeverity.Info);
+        return (clearedCurveCount, clearedPointCount);
+    }
+
+    private void OnCycleCountReset(object? sender, EventArgs e)
+    {
+        _dispatcher.Invoke(() =>
+        {
+            var (clearedCurveCount, clearedPointCount) = ClearChartsState();
+            SetStatusMessage(
+                $"PLC 采集次数为 0，已清除现有曲线：{clearedCurveCount} 条曲线，{clearedPointCount} 个采样点",
+                UiMessageSeverity.Info);
+            AppendLog(
+                $"检测到 PLC 采集次数为 0，已清除现有 {clearedCurveCount} 条曲线和 {clearedPointCount} 个采样点。",
+                UiMessageSeverity.Info);
+        });
     }
 
     [RelayCommand(CanExecute = nameof(CanExportCurrent))]
@@ -2249,77 +2279,122 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     private bool CanRefreshHistory() => !IsRefreshingHistory;
 
+    [RelayCommand]
+    private void OpenHistoryData() => _dialogService.ShowHistoryData();
+
     [RelayCommand(CanExecute = nameof(HasSelectedHistory))]
     private async Task LoadHistorySessionAsync()
     {
-        if (SelectedHistorySession is null)
+        if (SelectedHistorySession is not null)
         {
-            return;
+            await LoadHistorySessionByIdAsync(SelectedHistorySession.Id);
         }
+    }
 
-        var (session, samples) = await _repository.GetSessionSamplesAsync(SelectedHistorySession.Id);
+    /// <summary>加载历史会话到主界面曲线；返回是否实际加载成功。</summary>
+    public async Task<bool> LoadHistorySessionByIdAsync(int sessionId)
+    {
+        var (session, samples) = await _repository.GetSessionSamplesAsync(sessionId);
         if (session is null)
         {
-            return;
+            return false;
         }
 
         LoadSamplesIntoCharts(session, samples);
         LoadedHistorySessionId = session.Id;
         SetStatusMessage($"已加载历史记录: {session.SessionName} ({samples.Count} 点)", UiMessageSeverity.Info);
         AppendLog($"已加载历史测试 [{session.SessionName}]，共 {samples.Count} 个数据点。");
+        return true;
     }
 
     [RelayCommand(CanExecute = nameof(HasSelectedHistory))]
     private async Task ExportHistoryCsvAsync()
     {
-        if (SelectedHistorySession is null)
+        if (SelectedHistorySession is not null)
         {
-            return;
-        }
-
-        var (session, samples) = await _repository.GetSessionSamplesAsync(SelectedHistorySession.Id);
-        if (session is not null)
-        {
-            await ExportSessionInternalAsync(session, samples, isExcel: false);
+            await ExportHistorySessionByIdAsync(SelectedHistorySession.Id, isExcel: false);
         }
     }
 
     [RelayCommand(CanExecute = nameof(HasSelectedHistory))]
     private async Task ExportHistoryExcelAsync()
     {
-        if (SelectedHistorySession is null)
+        if (SelectedHistorySession is not null)
         {
-            return;
+            await ExportHistorySessionByIdAsync(SelectedHistorySession.Id, isExcel: true);
         }
+    }
 
-        var (session, samples) = await _repository.GetSessionSamplesAsync(SelectedHistorySession.Id);
-        if (session is not null)
-        {
-            await ExportSessionInternalAsync(session, samples, isExcel: true);
-        }
+    /// <summary>导出历史会话；返回是否实际完成导出（取消或失败返回 false）。</summary>
+    public async Task<bool> ExportHistorySessionByIdAsync(int sessionId, bool isExcel)
+    {
+        var (session, samples) = await _repository.GetSessionSamplesAsync(sessionId);
+        return session is not null
+            && await ExportSessionInternalAsync(session, samples, isExcel);
     }
 
     [RelayCommand(CanExecute = nameof(HasSelectedHistory))]
     private async Task DeleteHistorySessionAsync()
     {
-        if (SelectedHistorySession is null)
+        if (SelectedHistorySession is not null)
         {
-            return;
+            await DeleteHistorySessionByIdAsync(
+                SelectedHistorySession.Id,
+                SelectedHistorySession.SessionName);
+        }
+    }
+
+    /// <summary>删除单条历史会话；返回是否经用户确认并完成删除。</summary>
+    public async Task<bool> DeleteHistorySessionByIdAsync(int sessionId, string? sessionName = null)
+    {
+        if (!_dialogService.Confirm(
+                "确认删除",
+                $"确定要删除历史测试“{sessionName ?? $"ID={sessionId}"}”及其所有采集点吗？"))
+        {
+            return false;
         }
 
-        if (!_dialogService.Confirm("确认删除", $"确定要删除历史测试“{SelectedHistorySession.SessionName}”及其所有采集点吗？"))
-        {
-            return;
-        }
-
-        var id = SelectedHistorySession.Id;
-        if (LoadedHistorySessionId == id)
+        if (LoadedHistorySessionId == sessionId)
         {
             LoadedHistorySessionId = null;
         }
-        await _repository.DeleteSessionAsync(id);
+
+        await _repository.DeleteSessionAsync(sessionId);
         await RefreshHistoryCoreAsync();
-        AppendLog($"已删除历史测试记录 (ID={id})。");
+        AppendLog($"已删除历史测试记录 (ID={sessionId})。");
+        return true;
+    }
+
+    /// <summary>批量删除历史会话，仅弹出一次确认框；返回实际删除的条数。</summary>
+    public async Task<int> DeleteHistorySessionsAsync(IReadOnlyList<int> sessionIds)
+    {
+        var ids = sessionIds.Distinct().ToList();
+        if (ids.Count == 0)
+        {
+            return 0;
+        }
+
+        var caption = ids.Count == 1 ? "ID=" + ids[0] : $"共 {ids.Count} 条记录";
+        if (!_dialogService.Confirm(
+                "确认批量删除",
+                $"确定要删除历史测试（{caption}）及其所有采集点吗？此操作不可撤销。"))
+        {
+            return 0;
+        }
+
+        foreach (var id in ids)
+        {
+            if (LoadedHistorySessionId == id)
+            {
+                LoadedHistorySessionId = null;
+            }
+
+            await _repository.DeleteSessionAsync(id);
+        }
+
+        await RefreshHistoryCoreAsync();
+        AppendLog($"已批量删除 {ids.Count} 条历史测试记录。");
+        return ids.Count;
     }
 
     [RelayCommand(CanExecute = nameof(CanAddCurrentTrial))]
@@ -2345,21 +2420,24 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     [RelayCommand(CanExecute = nameof(HasSelectedHistory))]
     private void AddSelectedHistoryTrial()
     {
-        if (SelectedHistorySession is null)
+        if (SelectedHistorySession is not null)
         {
-            return;
+            AddHistoryTrial(SelectedHistorySession);
         }
+    }
 
-        if (SelectedHistorySession.TestMode != TestMode)
+    public void AddHistoryTrial(TestSessionSummary session)
+    {
+        if (session.TestMode != TestMode)
         {
-            TestMode = SelectedHistorySession.TestMode;
+            TestMode = session.TestMode;
         }
 
         EvaluationTrials.Add(new EvaluationTrialItem(
             Index: EvaluationTrials.Count + 1,
-            SourceName: SelectedHistorySession.SessionName,
-            Mode: SelectedHistorySession.TestMode,
-            DustAbilityPercent: SelectedHistorySession.DustAbilityPercent));
+            SourceName: session.SessionName,
+            Mode: session.TestMode,
+            DustAbilityPercent: session.DustAbilityPercent));
         NotifyMultiTrialChanged();
     }
 
@@ -2380,7 +2458,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     private bool HasSelectedHistory() => SelectedHistorySession is not null;
 
-    private async Task ExportSessionInternalAsync(
+    private async Task<bool> ExportSessionInternalAsync(
         TestSessionSummary? session,
         IReadOnlyList<MeasurementSample> samples,
         bool isExcel)
@@ -2388,7 +2466,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         if (samples.Count == 0)
         {
             _dialogService.ShowInfo("提示", "当前没有可导出的数据。");
-            return;
+            return false;
         }
 
         var summary = ApplyCurrentProfileToSummary(
@@ -2408,7 +2486,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
                 $"{summary.SessionName}.csv");
             if (string.IsNullOrWhiteSpace(filePath))
             {
-                return;
+                return false;
             }
         }
 
@@ -2453,10 +2531,13 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
                     "导出成功",
                     $"成功导出 {samples.Count} 条测试数据！\n路径: {filePath}");
             }
+
+            return true;
         }
         catch (Exception ex)
         {
             _dialogService.ShowError("导出失败", $"导出文件时发生错误: {ex.Message}");
+            return false;
         }
     }
 
@@ -2569,10 +2650,36 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         });
     }
 
+    private void OnLiveReadingsReceived(object? sender, LiveReadingsEventArgs e)
+    {
+        _dispatcher.Invoke(() =>
+        {
+            // 待机监听时也实时刷新主页 6 个参数卡片；曲线、采样点与统计仍只在 SampleReceived 中更新。
+            if (LoadedHistorySessionId is not null)
+            {
+                return;
+            }
+
+            LatestDistance = e.Distance;
+            LatestPressure = e.Pressure;
+            LatestVoltage = e.Voltage;
+            LatestCurrent = e.Current;
+            LatestPower = e.Power;
+            LatestStartPosition = e.StartPosition;
+            LatestEndPosition = e.EndPosition;
+            LatestInPositionRange = e.IsInPositionRange;
+            if (_scaleReader?.LatestWeight is { } weight && weight > 0f)
+            {
+                LatestScaleWeight = weight;
+            }
+        });
+    }
+
     private void OnSessionStarted(object? sender, AcquisitionSessionStartedEventArgs e)
     {
         _dispatcher.Invoke(() =>
         {
+            Interlocked.Increment(ref _displayResetVersion);
             _activeSamples.Clear();
             RecentSamples.Clear();
             ClearPlotData();
@@ -2769,10 +2876,11 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     private void OnSessionCompleted(object? sender, AcquisitionSessionCompletedEventArgs e)
     {
-        QueuePersistence(() => HandleSessionCompletedAsync(e));
+        var resetVersion = Volatile.Read(ref _displayResetVersion);
+        QueuePersistence(() => HandleSessionCompletedAsync(e, resetVersion));
     }
 
-    private async Task HandleSessionCompletedAsync(AcquisitionSessionCompletedEventArgs e)
+    private async Task HandleSessionCompletedAsync(AcquisitionSessionCompletedEventArgs e, int resetVersion)
     {
         try
         {
@@ -2809,6 +2917,12 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             await RefreshHistoryCoreAsync().ConfigureAwait(false);
             _dispatcher.Invoke(() =>
             {
+                if (Volatile.Read(ref _displayResetVersion) != resetVersion)
+                {
+                    // 曲线已在会话保存期间被清空（例如 PLC 次数归零），不再回填旧会话计数。
+                    return;
+                }
+
                 CompletedCycleCount = e.CompletedCycleCount;
                 TargetCycleCount = e.TargetCycleCount;
                 SetStatusMessage(
@@ -2845,12 +2959,17 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
                 HistorySessions.Add(item);
             }
             RebuildVisibleHistorySessions();
+            HistoryChanged?.Invoke(this, EventArgs.Empty);
         }).ConfigureAwait(false);
     }
 
     private void RebuildVisibleHistorySessions()
     {
-        IEnumerable<TestSessionSummary> items = HistorySessions;
+        // 主页只展示最近 10 条历史记录，搜索/日期筛选/排序均在这 10 条内进行；
+        // 完整历史记录通过独立的“历史数据”页面查看。
+        IEnumerable<TestSessionSummary> items = HistorySessions
+            .OrderByDescending(item => item.StartTime)
+            .Take(MainHistoryMaxDisplayCount);
         var searchText = HistorySearchText.Trim();
         if (!string.IsNullOrWhiteSpace(searchText))
         {
@@ -2885,6 +3004,8 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             : null;
         OnPropertyChanged(nameof(HasNoVisibleHistorySessions));
         OnPropertyChanged(nameof(HistoryResultCountText));
+        OnPropertyChanged(nameof(HasMoreHistoryThanMainLimit));
+        OnPropertyChanged(nameof(MainHistoryLimitHintText));
     }
 
     private void LoadSamplesIntoCharts(TestSessionSummary session, IReadOnlyList<MeasurementSample> samples)

@@ -65,6 +65,23 @@ public sealed record PlcReadbackResult(
     int EndPosition,
     IReadOnlyDictionary<string, PlcChannelReadback> ChannelReadbacks);
 
+/// <summary>
+/// 每个轮询周期读取到的实时数值，无论当前是否处于采集周期内都会发布，
+/// 供主页参数卡片实时刷新使用（不产生曲线采样点）。
+/// </summary>
+public sealed class LiveReadingsEventArgs : EventArgs
+{
+    public DateTime Timestamp { get; init; }
+    public int Distance { get; init; }
+    public float Pressure { get; init; }
+    public float Voltage { get; init; }
+    public float Current { get; init; }
+    public float Power { get; init; }
+    public int StartPosition { get; init; }
+    public int EndPosition { get; init; }
+    public bool IsInPositionRange => Distance > StartPosition && Distance < EndPosition;
+}
+
 public sealed class DataAcquisitionService : IAsyncDisposable
 {
     private readonly Func<bool, IPlcClient> _clientFactory;
@@ -82,12 +99,14 @@ public sealed class DataAcquisitionService : IAsyncDisposable
 
     public event EventHandler<AcquisitionState>? StateChanged;
     public event EventHandler<int>? TriggerValueUpdated;
+    public event EventHandler<LiveReadingsEventArgs>? LiveReadingsReceived;
     public event EventHandler<AcquisitionSessionStartedEventArgs>? SessionStarted;
     public event EventHandler<AcquisitionSessionStartedEventArgs>? SessionResumed;
     public event EventHandler<AcquisitionCycleStartedEventArgs>? CycleStarted;
     public event EventHandler<AcquisitionCycleCompletedEventArgs>? CycleCompleted;
     public event EventHandler<MeasurementSample>? SampleReceived;
     public event EventHandler<AcquisitionSessionCompletedEventArgs>? SessionCompleted;
+    public event EventHandler? CycleCountReset;
     public event EventHandler<string>? ErrorOccurred;
 
     public DataAcquisitionService(Func<bool, IPlcClient> clientFactory)
@@ -347,10 +366,10 @@ public sealed class DataAcquisitionService : IAsyncDisposable
         await client.ConnectAsync(settings.IpAddress, settings.Port, cancellationToken).ConfigureAwait(false);
 
         var channelReadbacks = new Dictionary<string, PlcChannelReadback>(StringComparer.Ordinal);
-        var trigger = await ReadTriggerAsync(client, settings, cancellationToken, channelReadbacks).ConfigureAwait(false);
-        var reading = await ReadMeasurementReadingAsync(client, settings, cancellationToken, channelReadbacks).ConfigureAwait(false);
+        var snapshot = await ReadAllChannelsAsync(client, settings, cancellationToken, channelReadbacks).ConfigureAwait(false);
+        var reading = snapshot.Reading;
         return new PlcReadbackResult(
-            trigger,
+            snapshot.TriggerValue,
             Math.Max(1, reading.RawCycleCount),
             reading.Distance,
             reading.Pressure,
@@ -422,6 +441,7 @@ public sealed class DataAcquisitionService : IAsyncDisposable
         var currentCycleNumber = 0;
         var lastEffectiveCycle = 0;
         var samplesInCycle = 0;
+        var zeroCycleLatched = false;
         var trackedGeneration = Volatile.Read(ref _sessionGeneration);
         var sessionStopwatch = new Stopwatch();
         var cycleStopwatch = new Stopwatch();
@@ -447,17 +467,36 @@ public sealed class DataAcquisitionService : IAsyncDisposable
                         trackedGeneration = currentGeneration;
                         hasExistingSession = false;
                         lastEffectiveCycle = 0;
+                        zeroCycleLatched = false;
                     }
 
-                    var triggerValue = await ReadTriggerAsync(client, cfg, ct).ConfigureAwait(false);
+                    // 每个采样周期都一次性读取全部通道（触发值、采集次数及全部测量量），
+                    // 使状态判断与样本数据来自同一份 PLC 寄存器快照。
+                    var snapshot = await ReadAllChannelsAsync(client, cfg, ct).ConfigureAwait(false);
+                    var triggerValue = snapshot.TriggerValue;
+                    var reading = snapshot.Reading;
+                    var readAt = DateTime.Now;
                     TriggerValueUpdated?.Invoke(this, triggerValue);
+                    LiveReadingsReceived?.Invoke(this, new LiveReadingsEventArgs
+                    {
+                        Timestamp = readAt,
+                        Distance = reading.Distance,
+                        Pressure = reading.Pressure,
+                        Voltage = reading.Voltage,
+                        Current = reading.Current,
+                        Power = reading.Power,
+                        StartPosition = reading.StartPosition,
+                        EndPosition = reading.EndPosition
+                    });
 
                     if (!cycleActive && triggerValue == cfg.TriggerStartValue)
                     {
-                        var rawCycle = await ReadCycleCountAsync(client, cfg, ct).ConfigureAwait(false);
-                        var effectiveCycle = rawCycle <= 0 ? 1 : rawCycle;
+                        var rawCycle = reading.RawCycleCount;
+                        var isZeroCycle = rawCycle <= 0;
+                        var effectiveCycle = isZeroCycle ? 1 : rawCycle;
+                        zeroCycleLatched = isZeroCycle;
 
-                        if (!hasExistingSession || effectiveCycle <= lastEffectiveCycle)
+                        if (isZeroCycle || !hasExistingSession || effectiveCycle <= lastEffectiveCycle)
                         {
                             hasExistingSession = true;
                             sessionActive = true;
@@ -527,35 +566,42 @@ public sealed class DataAcquisitionService : IAsyncDisposable
                         SetState(AcquisitionState.MonitoringTrigger);
                         continue;
                     }
+                    else if (!cycleActive)
+                    {
+                        // Idle: keep watching the cycle count so that resetting it to 0 on the PLC
+                        // clears any curves still displayed from the previous test.
+                        var rawCycle = reading.RawCycleCount;
+                        if (rawCycle <= 0)
+                        {
+                            if (!zeroCycleLatched)
+                            {
+                                zeroCycleLatched = true;
+                                if (hasExistingSession)
+                                {
+                                    hasExistingSession = false;
+                                    lastEffectiveCycle = 0;
+                                    totalSampleCount = 0;
+                                    cyclesInSession = 0;
+                                    currentCycleNumber = 0;
+                                    samplesInCycle = 0;
+                                    CycleCountReset?.Invoke(this, EventArgs.Empty);
+                                }
+                            }
+                        }
+                        else
+                        {
+                            zeroCycleLatched = false;
+                        }
+                    }
 
                     if (cycleActive)
                     {
-                        var reading = await ReadMeasurementReadingAsync(client, cfg, ct).ConfigureAwait(false);
-                        var effectiveCycle = reading.RawCycleCount <= 0 ? 1 : reading.RawCycleCount;
+                        var isZeroCycle = reading.RawCycleCount <= 0;
+                        var resetByZeroCycle = isZeroCycle && !zeroCycleLatched;
+                        zeroCycleLatched = isZeroCycle;
+                        var effectiveCycle = isZeroCycle ? 1 : reading.RawCycleCount;
 
-                        if (effectiveCycle > lastEffectiveCycle)
-                        {
-                            CycleCompleted?.Invoke(this, new AcquisitionCycleCompletedEventArgs
-                            {
-                                CycleNumber = currentCycleNumber,
-                                TargetCycleCount = currentCycleNumber,
-                                SamplesInCycle = samplesInCycle,
-                                TotalSampleCount = totalSampleCount
-                            });
-
-                            cyclesInSession++;
-                            currentCycleNumber = effectiveCycle;
-                            lastEffectiveCycle = effectiveCycle;
-                            samplesInCycle = 0;
-                            cycleStopwatch.Restart();
-
-                            CycleStarted?.Invoke(this, new AcquisitionCycleStartedEventArgs
-                            {
-                                CycleNumber = currentCycleNumber,
-                                TargetCycleCount = currentCycleNumber
-                            });
-                        }
-                        else if (effectiveCycle < lastEffectiveCycle)
+                        if (resetByZeroCycle || effectiveCycle < lastEffectiveCycle)
                         {
                             CycleCompleted?.Invoke(this, new AcquisitionCycleCompletedEventArgs
                             {
@@ -588,6 +634,28 @@ public sealed class DataAcquisitionService : IAsyncDisposable
                                 SettingsSnapshot = cfg.Clone(),
                                 TargetCycleCount = currentCycleNumber
                             });
+
+                            CycleStarted?.Invoke(this, new AcquisitionCycleStartedEventArgs
+                            {
+                                CycleNumber = currentCycleNumber,
+                                TargetCycleCount = currentCycleNumber
+                            });
+                        }
+                        else if (effectiveCycle > lastEffectiveCycle)
+                        {
+                            CycleCompleted?.Invoke(this, new AcquisitionCycleCompletedEventArgs
+                            {
+                                CycleNumber = currentCycleNumber,
+                                TargetCycleCount = currentCycleNumber,
+                                SamplesInCycle = samplesInCycle,
+                                TotalSampleCount = totalSampleCount
+                            });
+
+                            cyclesInSession++;
+                            currentCycleNumber = effectiveCycle;
+                            lastEffectiveCycle = effectiveCycle;
+                            samplesInCycle = 0;
+                            cycleStopwatch.Restart();
 
                             CycleStarted?.Invoke(this, new AcquisitionCycleStartedEventArgs
                             {
@@ -719,67 +787,62 @@ public sealed class DataAcquisitionService : IAsyncDisposable
         return client;
     }
 
-    private static async Task<int> ReadCycleCountAsync(
-        IPlcClient client,
-        AcquisitionSettings cfg,
-        CancellationToken ct)
-    {
-        var map = XinjeAddressConverter.Convert(cfg.CycleCountAddress, cfg.PlcSeries);
-        var registerCount = XinjeAddressConverter.GetRegisterCount(cfg.CycleCountDataType);
-        var regs = await client.ReadHoldingRegistersAsync(
-            cfg.SlaveId,
-            map.ModbusAddress,
-            registerCount,
-            ct).ConfigureAwait(false);
-        var rawValue = RegisterValueDecoder.DecodeAsDouble(regs, cfg.CycleCountDataType, cfg.ByteOrder);
+    private const int MaxRegistersPerBatch = 100;
 
-        if (!double.IsFinite(rawValue) || rawValue < 0 || rawValue > int.MaxValue)
-        {
-            throw new InvalidOperationException(
-                $"采集次数地址 {cfg.CycleCountAddress} 的值必须为非负整数，当前读取值为 {rawValue}。");
-        }
+    private sealed record PlcChannelSnapshot(
+        int TriggerValue,
+        MeasurementReading Reading,
+        IDictionary<string, PlcChannelReadback>? ChannelReadbacks);
 
-        var rounded = (int)Math.Round(rawValue);
-        if (Math.Abs(rawValue - rounded) > double.Epsilon)
-        {
-            throw new InvalidOperationException(
-                $"采集次数地址 {cfg.CycleCountAddress} 必须返回整数，当前读取值为 {rawValue}。");
-        }
-
-        return rounded;
-    }
-
-    private readonly record struct MeasurementReading(
-        int RawCycleCount,
-        int Distance,
-        float Pressure,
-        float Voltage,
-        float Current,
-        float Power,
-        int StartPosition,
-        int EndPosition);
-
-    private static async Task<MeasurementReading> ReadMeasurementReadingAsync(
+    /// <summary>
+    /// 一次性读取全部通道（触发值、采集次数、距离、压力、电压、电流、功率、起始/结束位置）。
+    /// 保持寄存器通道按 Modbus 地址排序后合并为尽量少的 FC03 批量请求（单批跨度不超过 100 个寄存器）；
+    /// 触发地址为线圈时单独走 FC01 读取。
+    /// </summary>
+    private static async Task<PlcChannelSnapshot> ReadAllChannelsAsync(
         IPlcClient client,
         AcquisitionSettings cfg,
         CancellationToken ct,
         IDictionary<string, PlcChannelReadback>? captured = null)
     {
-        var channels = new[]
+        var triggerMap = XinjeAddressConverter.Convert(cfg.TriggerAddress, cfg.PlcSeries);
+        var isCoilTrigger = triggerMap.Area == ModbusRegisterArea.Coil;
+
+        var triggerValue = 0;
+        if (isCoilTrigger)
         {
-            (Key: PlcReadbackChannelKeys.CycleCount, Map: XinjeAddressConverter.Convert(cfg.CycleCountAddress, cfg.PlcSeries), Type: cfg.CycleCountDataType),
-            (Key: PlcReadbackChannelKeys.Distance, Map: XinjeAddressConverter.Convert(cfg.DistanceAddress, cfg.PlcSeries), Type: cfg.DistanceDataType),
-            (Key: PlcReadbackChannelKeys.Pressure, Map: XinjeAddressConverter.Convert(cfg.PressureAddress, cfg.PlcSeries), Type: cfg.PressureDataType),
-            (Key: PlcReadbackChannelKeys.Voltage, Map: XinjeAddressConverter.Convert(cfg.VoltageAddress, cfg.PlcSeries), Type: cfg.VoltageDataType),
-            (Key: PlcReadbackChannelKeys.Current, Map: XinjeAddressConverter.Convert(cfg.CurrentAddress, cfg.PlcSeries), Type: cfg.CurrentDataType),
-            (Key: PlcReadbackChannelKeys.Power, Map: XinjeAddressConverter.Convert(cfg.PowerAddress, cfg.PlcSeries), Type: cfg.PowerDataType),
-            (Key: PlcReadbackChannelKeys.StartPosition, Map: XinjeAddressConverter.Convert(cfg.StartPositionAddress, cfg.PlcSeries), Type: cfg.StartPositionDataType),
-            (Key: PlcReadbackChannelKeys.EndPosition, Map: XinjeAddressConverter.Convert(cfg.EndPositionAddress, cfg.PlcSeries), Type: cfg.EndPositionDataType)
-        };
+            var coils = await client.ReadCoilsAsync(cfg.SlaveId, triggerMap.ModbusAddress, 1, ct).ConfigureAwait(false);
+            triggerValue = coils[0] ? 1 : 0;
+            if (captured is not null)
+            {
+                captured[PlcReadbackChannelKeys.Trigger] = new PlcChannelReadback(
+                    triggerValue,
+                    coils[0] ? "线圈 ON" : "线圈 OFF",
+                    IsCoil: true);
+            }
+        }
+
+        var channels = new List<(string Key, ushort Start, ushort Count, PlcDataType Type)>();
+        if (!isCoilTrigger)
+        {
+            channels.Add((
+                PlcReadbackChannelKeys.Trigger,
+                triggerMap.ModbusAddress,
+                XinjeAddressConverter.GetRegisterCount(cfg.TriggerDataType),
+                cfg.TriggerDataType));
+        }
+
+        channels.Add((PlcReadbackChannelKeys.CycleCount, XinjeAddressConverter.Convert(cfg.CycleCountAddress, cfg.PlcSeries).ModbusAddress, XinjeAddressConverter.GetRegisterCount(cfg.CycleCountDataType), cfg.CycleCountDataType));
+        channels.Add((PlcReadbackChannelKeys.Distance, XinjeAddressConverter.Convert(cfg.DistanceAddress, cfg.PlcSeries).ModbusAddress, XinjeAddressConverter.GetRegisterCount(cfg.DistanceDataType), cfg.DistanceDataType));
+        channels.Add((PlcReadbackChannelKeys.Pressure, XinjeAddressConverter.Convert(cfg.PressureAddress, cfg.PlcSeries).ModbusAddress, XinjeAddressConverter.GetRegisterCount(cfg.PressureDataType), cfg.PressureDataType));
+        channels.Add((PlcReadbackChannelKeys.Voltage, XinjeAddressConverter.Convert(cfg.VoltageAddress, cfg.PlcSeries).ModbusAddress, XinjeAddressConverter.GetRegisterCount(cfg.VoltageDataType), cfg.VoltageDataType));
+        channels.Add((PlcReadbackChannelKeys.Current, XinjeAddressConverter.Convert(cfg.CurrentAddress, cfg.PlcSeries).ModbusAddress, XinjeAddressConverter.GetRegisterCount(cfg.CurrentDataType), cfg.CurrentDataType));
+        channels.Add((PlcReadbackChannelKeys.Power, XinjeAddressConverter.Convert(cfg.PowerAddress, cfg.PlcSeries).ModbusAddress, XinjeAddressConverter.GetRegisterCount(cfg.PowerDataType), cfg.PowerDataType));
+        channels.Add((PlcReadbackChannelKeys.StartPosition, XinjeAddressConverter.Convert(cfg.StartPositionAddress, cfg.PlcSeries).ModbusAddress, XinjeAddressConverter.GetRegisterCount(cfg.StartPositionDataType), cfg.StartPositionDataType));
+        channels.Add((PlcReadbackChannelKeys.EndPosition, XinjeAddressConverter.Convert(cfg.EndPositionAddress, cfg.PlcSeries).ModbusAddress, XinjeAddressConverter.GetRegisterCount(cfg.EndPositionDataType), cfg.EndPositionDataType));
 
         // Group nearby holding registers into minimal Modbus FC03 reads (max 100 registers per batch)
         var ordered = channels
-            .Select(c => (c.Key, Start: c.Map.ModbusAddress, Count: XinjeAddressConverter.GetRegisterCount(c.Type), c.Type))
             .OrderBy(c => c.Start)
             .ToList();
 
@@ -793,7 +856,7 @@ public sealed class DataAcquisitionService : IAsyncDisposable
             while (j < ordered.Count)
             {
                 var nextEnd = (int)ordered[j].Start + ordered[j].Count;
-                if (nextEnd - batchStart <= 100)
+                if (nextEnd - batchStart <= MaxRegistersPerBatch)
                 {
                     batchEnd = Math.Max(batchEnd, nextEnd);
                     j++;
@@ -832,7 +895,12 @@ public sealed class DataAcquisitionService : IAsyncDisposable
             return value;
         }
 
-        var rawCycleDouble = DecodeChannel("CycleCount");
+        if (!isCoilTrigger)
+        {
+            triggerValue = (int)Math.Round(DecodeChannel(PlcReadbackChannelKeys.Trigger));
+        }
+
+        var rawCycleDouble = DecodeChannel(PlcReadbackChannelKeys.CycleCount);
         if (!double.IsFinite(rawCycleDouble) || rawCycleDouble < 0 || rawCycleDouble > int.MaxValue)
         {
             throw new InvalidOperationException(
@@ -840,15 +908,21 @@ public sealed class DataAcquisitionService : IAsyncDisposable
         }
 
         var rawCycleCount = (int)Math.Round(rawCycleDouble);
-        var distance = (int)Math.Round(DecodeChannel("Distance"));
-        var pressure = (float)DecodeChannel("Pressure");
-        var voltage = (float)DecodeChannel("Voltage");
-        var current = (float)DecodeChannel("Current");
-        var power = (float)DecodeChannel("Power");
-        var startPosition = (int)Math.Round(DecodeChannel("StartPosition"));
-        var endPosition = (int)Math.Round(DecodeChannel("EndPosition"));
+        if (Math.Abs(rawCycleDouble - rawCycleCount) > double.Epsilon)
+        {
+            throw new InvalidOperationException(
+                $"采集次数地址 {cfg.CycleCountAddress} 必须返回整数，当前读取值为 {rawCycleDouble}。");
+        }
 
-        return new MeasurementReading(
+        var distance = (int)Math.Round(DecodeChannel(PlcReadbackChannelKeys.Distance));
+        var pressure = (float)DecodeChannel(PlcReadbackChannelKeys.Pressure);
+        var voltage = (float)DecodeChannel(PlcReadbackChannelKeys.Voltage);
+        var current = (float)DecodeChannel(PlcReadbackChannelKeys.Current);
+        var power = (float)DecodeChannel(PlcReadbackChannelKeys.Power);
+        var startPosition = (int)Math.Round(DecodeChannel(PlcReadbackChannelKeys.StartPosition));
+        var endPosition = (int)Math.Round(DecodeChannel(PlcReadbackChannelKeys.EndPosition));
+
+        var reading = new MeasurementReading(
             RawCycleCount: rawCycleCount,
             Distance: distance,
             Pressure: pressure,
@@ -857,7 +931,19 @@ public sealed class DataAcquisitionService : IAsyncDisposable
             Power: power,
             StartPosition: startPosition,
             EndPosition: endPosition);
+
+        return new PlcChannelSnapshot(triggerValue, reading, captured);
     }
+
+    private readonly record struct MeasurementReading(
+        int RawCycleCount,
+        int Distance,
+        float Pressure,
+        float Voltage,
+        float Current,
+        float Power,
+        int StartPosition,
+        int EndPosition);
 
     private void SetState(AcquisitionState state)
     {

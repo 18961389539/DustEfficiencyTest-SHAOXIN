@@ -139,12 +139,12 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
 
         var csvPath = Path.Combine(_tempDir, "export.csv");
         await exportService.ExportToCsvAsync(csvPath, session, samples);
-        var csvText = await File.ReadAllTextAsync(csvPath);
-        Assert.Contains("采集次数", csvText);
-        Assert.Contains("距离(D3004)", csvText);
-        Assert.Contains("压力(D3006)", csvText);
-        Assert.Contains("电子秤(串口)", csvText);
-        Assert.Contains("110.2500", csvText);
+        var csvLines = await File.ReadAllLinesAsync(csvPath);
+        Assert.Equal(3, csvLines.Length);
+        Assert.DoesNotContain(csvLines, line => line.StartsWith("#"));
+        Assert.Equal("触发,距离,起始位置,结束位置,压力,电压,电流,功率,电子秤(串口)", csvLines[0]);
+        Assert.Equal("1,50,20,400,110.2500,220.0000,8.5000,1.8700,11.2000", csvLines[1]);
+        Assert.Equal("1,100,20,400,130.7500,222.0000,9.0000,2.0000,12.6000", csvLines[2]);
 
         var xlsxPath = Path.Combine(_tempDir, "export.xlsx");
         await exportService.ExportToExcelAsync(xlsxPath, session, samples);

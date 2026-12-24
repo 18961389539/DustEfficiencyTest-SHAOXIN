@@ -21,6 +21,13 @@
         MinWidth="1160"
         WindowStartupLocation="CenterScreen"
         WindowState="Maximized"
+        WindowStyle="None"
+        ResizeMode="CanResize"
+        ShowTitleBar="False"
+        ShowMinButton="False"
+        ShowMaxRestoreButton="False"
+        ShowCloseButton="False"
+        IgnoreTaskbarOnMaximize="False"
         Background="#0D1117"
         Foreground="#E6EDF3"
         FontFamily="Microsoft YaHei UI, Microsoft YaHei, Segoe UI">
@@ -162,10 +169,78 @@
                 </Setter.Value>
             </Setter>
         </Style>
+
+        <Style x:Key="WindowControlButtonStyle" TargetType="Button">
+            <Setter Property="Width" Value="36" />
+            <Setter Property="Height" Value="30" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="#C9D1D9" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="FontFamily" Value="Segoe MDL2 Assets" />
+            <Setter Property="FontSize" Value="10" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Margin" Value="2,0,0,0" />
+            <Setter Property="FocusVisualStyle" Value="{StaticResource KeyboardFocusVisualStyle}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="ChromeBorder"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="4">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="ChromeBorder" Property="Background" Value="#21262D" />
+                                <Setter Property="Foreground" Value="#FFFFFF" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="ChromeBorder" Property="Background" Value="#30363D" />
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="ChromeBorder" Property="BorderBrush" Value="#79C0FF" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="WindowCloseButtonStyle" TargetType="Button" BasedOn="{StaticResource WindowControlButtonStyle}">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="ChromeBorder"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="4">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="ChromeBorder" Property="Background" Value="#DA3633" />
+                                <Setter Property="Foreground" Value="#FFFFFF" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="ChromeBorder" Property="Background" Value="#B62324" />
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="ChromeBorder" Property="BorderBrush" Value="#79C0FF" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
     </Window.Resources>
 
     <mah:MetroWindow.InputBindings>
         <KeyBinding Key="O" Modifiers="Control" Command="{Binding OpenSettingsCommand}" />
+        <KeyBinding Key="H" Modifiers="Control" Command="{Binding OpenHistoryDataCommand}" />
         <KeyBinding Key="D" Modifiers="Control" Command="{Binding OpenSimulationToolsCommand}" />
         <KeyBinding Key="R" Modifiers="Control" Command="{Binding ResetZoomCommand}" />
         <KeyBinding Key="C" Modifiers="Control+Shift" Command="{Binding ClearChartsCommand}" />
@@ -331,8 +406,12 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <!-- Top Header Bar (Matches old dark header bar layout) -->
-        <Border Grid.Row="0" Style="{StaticResource MainCardStyle}" Padding="14,10" Margin="0,0,0,10">
+        <!-- Top Header Bar (Matches old dark header bar layout; drag to move, double-click to maximize/restore) -->
+        <Border Grid.Row="0"
+                Style="{StaticResource MainCardStyle}"
+                Padding="14,10"
+                Margin="0,0,0,10"
+                MouseLeftButtonDown="OnHeaderMouseLeftButtonDown">
             <DockPanel LastChildFill="False">
                 <StackPanel DockPanel.Dock="Left" VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal">
@@ -387,7 +466,38 @@
                     </TextBlock>
                 </StackPanel>
 
+                <StackPanel DockPanel.Dock="Right"
+                            Orientation="Horizontal"
+                            VerticalAlignment="Center"
+                            Margin="10,0,0,0">
+                    <Button x:Name="MinimizeButton"
+                            Content="&#xE921;"
+                            Style="{StaticResource WindowControlButtonStyle}"
+                            Click="OnMinimizeClick"
+                            ToolTip="最小化"
+                            AutomationProperties.Name="最小化窗口" />
+                    <Button x:Name="MaximizeRestoreButton"
+                            Content="&#xE923;"
+                            Style="{StaticResource WindowControlButtonStyle}"
+                            Click="OnMaximizeRestoreClick"
+                            ToolTip="还原窗口"
+                            AutomationProperties.Name="还原窗口" />
+                    <Button x:Name="CloseButton"
+                            Content="&#xE8BB;"
+                            Style="{StaticResource WindowCloseButtonStyle}"
+                            Click="OnCloseClick"
+                            ToolTip="关闭"
+                            AutomationProperties.Name="关闭窗口" />
+                </StackPanel>
+
                 <WrapPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Content="历史数据"
+                            Command="{Binding OpenHistoryDataCommand}"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            Margin="0,0,8,0"
+                            AutomationProperties.AcceleratorKey="Ctrl+H"
+                            ToolTip="查看全部历史测试记录 (Ctrl+H)" />
+
                     <Button Content="系统设置"
                             Command="{Binding OpenSettingsCommand}"
                             Style="{StaticResource SecondaryButtonStyle}"
@@ -1133,20 +1243,37 @@
                                 <DockPanel Grid.Row="0"
                                            Margin="0,0,0,6"
                                            LastChildFill="False">
-                                    <StackPanel DockPanel.Dock="Left"
-                                                Orientation="Horizontal"
-                                                VerticalAlignment="Center">
-                                        <TextBlock Text="已保存测试批次"
-                                                   FontWeight="Bold"
-                                                   FontSize="12"
-                                                   Foreground="#E6EDF3" />
-                                        <TextBlock Text="{Binding HistoryResultCountText, Mode=OneWay}"
-                                                   Foreground="#8B949E"
-                                                   FontSize="10"
-                                                   Margin="8,1,0,0" />
+                                    <StackPanel DockPanel.Dock="Left">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <TextBlock Text="已保存测试批次"
+                                                       FontWeight="Bold"
+                                                       FontSize="12"
+                                                       Foreground="#E6EDF3" />
+                                            <TextBlock Text="{Binding HistoryResultCountText, Mode=OneWay}"
+                                                       Foreground="#8B949E"
+                                                       FontSize="10"
+                                                       Margin="8,1,0,0" />
+                                        </StackPanel>
+                                        <TextBlock Text="{Binding MainHistoryLimitHintText, Mode=OneWay}"
+                                                   Foreground="#E3B341"
+                                                   FontSize="9.5"
+                                                   Margin="0,3,0,0"
+                                                   MaxWidth="175"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   ToolTip="{Binding MainHistoryLimitHintText, Mode=OneWay}"
+                                                   Visibility="{Binding HasMoreHistoryThanMainLimit, Converter={StaticResource BoolToVisibilityConverter}}" />
                                     </StackPanel>
-                                    <Button DockPanel.Dock="Right"
-                                            Command="{Binding RefreshHistoryCommand}"
+                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Button                                             Content="全部历史数据"
+                                            Command="{Binding OpenHistoryDataCommand}"
+                                            Style="{StaticResource SecondaryButtonStyle}"
+                                            MinWidth="88"
+                                            MinHeight="30"
+                                            Padding="8,4"
+                                            FontSize="11"
+                                            Margin="0,0,6,0"
+                                            ToolTip="打开独立历史数据页面，查看全部记录 (Ctrl+H)" />
+                                    <Button Command="{Binding RefreshHistoryCommand}"
                                             Style="{StaticResource HistoryRefreshButtonStyle}"
                                             AutomationProperties.Name="{Binding HistoryRefreshButtonText, Mode=OneWay}"
                                             AutomationProperties.AcceleratorKey="F5"
@@ -1204,6 +1331,7 @@
                                             </Border>
                                         </StackPanel>
                                     </Button>
+                                    </StackPanel>
                                 </DockPanel>
 
                                 <Grid Grid.Row="1" Margin="0,0,0,6">

@@ -21,29 +21,15 @@ public sealed class DataExportService
         CancellationToken cancellationToken = default)
     {
         var sb = new StringBuilder();
-        sb.AppendLine($"# 测试名称,{EscapeCsv(session.SessionName)}");
-        sb.AppendLine($"# 开始时间,{session.StartTime:yyyy-MM-dd HH:mm:ss.fff}");
-        sb.AppendLine($"# 结束时间,{(session.EndTime.HasValue ? session.EndTime.Value.ToString("yyyy-MM-dd HH:mm:ss.fff") : "-")}");
-        sb.AppendLine($"# PLC地址,{session.PlcIp}:{session.PlcPort},采样间隔(ms),{session.SampleIntervalMs}");
-        sb.AppendLine($"# 采集次数,{session.CompletedCycleCount}/{session.TargetCycleCount},次数地址,{session.CycleCountAddress}");
-        sb.AppendLine($"# 测试模式,{GetTestModeDisplayName(session.TestMode)}");
-        sb.AppendLine($"# 地刷宽度(mm),{session.BrushWidthMillimeters:F2},地板缝长度(m),{session.CreviceLengthMeters:F2}");
-        sb.AppendLine(
-            $"序号,采集次数,采集时间,整体相对时间(ms),本次相对时间(ms),触发({session.TriggerAddress}),距离({session.DistanceAddress}),起始位置({session.StartPositionAddress}),结束位置({session.EndPositionAddress}),曲线有效,压力({session.PressureAddress}),电压({session.VoltageAddress}),电流({session.CurrentAddress}),功率({session.PowerAddress}),电子秤(串口)");
+        sb.AppendLine("触发,距离,起始位置,结束位置,压力,电压,电流,功率,电子秤(串口)");
 
         foreach (var s in samples)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            sb.Append(s.SampleIndex.ToString(CultureInfo.InvariantCulture)).Append(',')
-              .Append(s.CycleNumber.ToString(CultureInfo.InvariantCulture)).Append(',')
-              .Append(s.Timestamp.ToString("yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture)).Append(',')
-              .Append(s.ElapsedMs.ToString("F1", CultureInfo.InvariantCulture)).Append(',')
-              .Append(s.CycleElapsedMs.ToString("F1", CultureInfo.InvariantCulture)).Append(',')
-              .Append(s.TriggerValue.ToString(CultureInfo.InvariantCulture)).Append(',')
+            sb.Append(s.TriggerValue.ToString(CultureInfo.InvariantCulture)).Append(',')
               .Append(s.Distance.ToString(CultureInfo.InvariantCulture)).Append(',')
               .Append(s.StartPosition.ToString(CultureInfo.InvariantCulture)).Append(',')
               .Append(s.EndPosition.ToString(CultureInfo.InvariantCulture)).Append(',')
-              .Append(s.IsInPositionRange ? "是" : "否").Append(',')
               .Append(s.Pressure.ToString("F4", CultureInfo.InvariantCulture)).Append(',')
               .Append(s.Voltage.ToString("F4", CultureInfo.InvariantCulture)).Append(',')
               .Append(s.Current.ToString("F4", CultureInfo.InvariantCulture)).Append(',')
@@ -591,14 +577,5 @@ public sealed class DataExportService
         }
 
         return new string(stack.ToArray());
-    }
-
-    private static string EscapeCsv(string input)
-    {
-        if (input.Contains(',') || input.Contains('"') || input.Contains('\n'))
-        {
-            return $"\"{input.Replace("\"", "\"\"")}\"";
-        }
-        return input;
     }
 }

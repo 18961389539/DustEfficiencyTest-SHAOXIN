@@ -7,11 +7,28 @@ namespace DustEfficiencyTest.Core.Services;
 
 public sealed partial class SerialScaleReader : IScaleReader
 {
+    // 岛津/KERN 等支持指令应答的天平：发送 ASCII "D07"（不带结束符）单次输出带稳定标志的重量，
+    // 应答形如 "S   199.974g \r"（S=稳定，U=不稳定）。
+    private const string QueryCommand = "D07";
+    private static readonly byte[] QueryCommandBytes = Encoding.ASCII.GetBytes(QueryCommand);
+    private const int PollInitialDelayMilliseconds = 400;
+    private const int PollIntervalMilliseconds = 300;
+    private const int QueryRetryIntervalMilliseconds = 250;
+    private const int UnterminatedFlushMilliseconds = 250;
+    private const int MaxReceiveBufferLength = 4096;
+    private const int MaxUnterminatedFrameLength = 128;
+
     private readonly object _sync = new();
+    private readonly object _writeSync = new();
     private readonly StringBuilder _receiveBuffer = new();
     private SerialPort? _serialPort;
     private float? _latestWeight;
     private TaskCompletionSource<float>? _pendingReading;
+    private CancellationTokenSource? _pollCts;
+    private bool _streamingMode;
+    private bool _querySent;
+    private DateTime _lastQueryAt = DateTime.MinValue;
+    private DateTime _lastDataReceivedAt = DateTime.MinValue;
 
     public bool IsConnected
     {
@@ -86,6 +103,13 @@ public sealed partial class SerialScaleReader : IScaleReader
                 _serialPort = serialPort;
                 _latestWeight = null;
                 _receiveBuffer.Clear();
+                _streamingMode = false;
+                _querySent = false;
+                _lastQueryAt = DateTime.MinValue;
+                _lastDataReceivedAt = DateTime.MinValue;
+                var pollCts = new CancellationTokenSource();
+                _pollCts = pollCts;
+                _ = Task.Run(() => PollLoopAsync(serialPort, pollCts));
             }
         }
         catch
@@ -115,19 +139,26 @@ public sealed partial class SerialScaleReader : IScaleReader
                 "电子秤采集等待时间必须大于 0。");
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
+
+        SerialPort port;
         TaskCompletionSource<float> waiter;
+        bool commandMode;
         lock (_sync)
         {
-            if (_serialPort?.IsOpen != true)
+            port = _serialPort ?? throw new InvalidOperationException(
+                "电子秤串口未连接，请检查串口和波特率配置。");
+            if (!port.IsOpen)
             {
                 throw new InvalidOperationException("电子秤串口未连接，请检查串口和波特率配置。");
             }
 
-            if (_latestWeight is float latestWeight)
+            if (_streamingMode && _latestWeight is float latestWeight)
             {
                 return latestWeight;
             }
 
+            commandMode = !_streamingMode;
             waiter = new TaskCompletionSource<float>(
                 TaskCreationOptions.RunContinuationsAsynchronously);
             _pendingReading = waiter;
@@ -135,14 +166,48 @@ public sealed partial class SerialScaleReader : IScaleReader
 
         try
         {
-            return await waiter.Task
-                .WaitAsync(TimeSpan.FromMilliseconds(captureMilliseconds), cancellationToken)
-                .ConfigureAwait(false);
-        }
-        catch (TimeoutException ex)
-        {
+            if (!commandMode)
+            {
+                try
+                {
+                    return await waiter.Task
+                        .WaitAsync(TimeSpan.FromMilliseconds(captureMilliseconds), cancellationToken)
+                        .ConfigureAwait(false);
+                }
+                catch (TimeoutException ex)
+                {
+                    throw new TimeoutException(
+                        $"在 {captureMilliseconds} ms 内未收到有效的电子秤重量数据。", ex);
+                }
+            }
+
+            // 指令应答模式：立即发送 D07，并在等待期内定时重发（天平首次应答可能较慢）。
+            var deadline = DateTime.UtcNow.AddMilliseconds(captureMilliseconds);
+            while (true)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var remainingMs = (int)Math.Ceiling((deadline - DateTime.UtcNow).TotalMilliseconds);
+                if (remainingMs <= 0)
+                {
+                    break;
+                }
+
+                SendQuery(port);
+                var attemptMs = Math.Min(QueryRetryIntervalMilliseconds, remainingMs);
+                try
+                {
+                    return await waiter.Task
+                        .WaitAsync(TimeSpan.FromMilliseconds(attemptMs), cancellationToken)
+                        .ConfigureAwait(false);
+                }
+                catch (TimeoutException)
+                {
+                    // 本次等待窗口内无应答，继续在剩余时间内重发 D07。
+                }
+            }
+
             throw new TimeoutException(
-                $"在 {captureMilliseconds} ms 内未收到有效的电子秤重量数据。", ex);
+                $"在 {captureMilliseconds} ms 内未收到有效的电子秤重量数据。");
         }
         finally
         {
@@ -241,49 +306,207 @@ public sealed partial class SerialScaleReader : IScaleReader
             return;
         }
 
-        float? parsed;
+        List<float> weights;
         lock (_sync)
         {
+            _lastDataReceivedAt = DateTime.UtcNow;
             _receiveBuffer.Append(incoming);
-            if (_receiveBuffer.Length > 4096)
+            if (_receiveBuffer.Length > MaxReceiveBufferLength)
             {
-                _receiveBuffer.Remove(0, _receiveBuffer.Length - 2048);
+                _receiveBuffer.Remove(0, _receiveBuffer.Length - (MaxReceiveBufferLength / 2));
             }
 
-            parsed = ParseWeight(_receiveBuffer.ToString());
-            if (parsed is float weight)
+            weights = ExtractCompleteFrameWeightsLocked();
+        }
+
+        PublishWeights(weights);
+    }
+
+    private List<float> ExtractCompleteFrameWeightsLocked()
+    {
+        var weights = new List<float>();
+        var text = _receiveBuffer.ToString();
+        var consumed = 0;
+        for (var i = 0; i < text.Length; i++)
+        {
+            var c = text[i];
+            if (c is '\r' or '\n' or ';')
             {
-                _latestWeight = weight;
+                TryAddWeightFromSegment(text.AsSpan(consumed, i - consumed), weights);
+                consumed = i + 1;
             }
         }
 
-        if (parsed is not float parsedWeight)
+        if (consumed > 0)
+        {
+            _receiveBuffer.Remove(0, consumed);
+        }
+
+        // 对没有任何结束符的协议：缓冲过长时按整段解析，避免数据一直滞留。
+        if (_receiveBuffer.Length > MaxUnterminatedFrameLength)
+        {
+            TryAddWeightFromSegment(_receiveBuffer.ToString().AsSpan(), weights);
+            _receiveBuffer.Clear();
+        }
+
+        return weights;
+    }
+
+    private static void TryAddWeightFromSegment(ReadOnlySpan<char> segment, List<float> weights)
+    {
+        var trimmed = segment.Trim().ToString();
+        if (trimmed.Length == 0)
         {
             return;
         }
 
-        var receivedAt = DateTime.Now;
-        var portName = port.PortName;
-        TaskCompletionSource<float>? pendingReading;
+        if (ParseWeight(trimmed) is float weight)
+        {
+            weights.Add(weight);
+        }
+    }
+
+    private void FlushUnterminatedBuffer()
+    {
+        List<float> weights = [];
         lock (_sync)
         {
-            pendingReading = _pendingReading;
-            if (pendingReading is not null)
+            if (_receiveBuffer.Length == 0)
             {
-                _pendingReading = null;
+                return;
             }
+
+            TryAddWeightFromSegment(_receiveBuffer.ToString().AsSpan(), weights);
+            _receiveBuffer.Clear();
+            _lastDataReceivedAt = DateTime.UtcNow;
         }
 
-        pendingReading?.TrySetResult(parsedWeight);
-        WeightReceived?.Invoke(
-            this,
-            new ScaleWeightReceivedEventArgs(parsedWeight, receivedAt, portName));
+        PublishWeights(weights);
+    }
+
+    private void PublishWeights(IReadOnlyList<float> weights)
+    {
+        if (weights.Count == 0)
+        {
+            return;
+        }
+
+        var lastWeight = weights[^1];
+        TaskCompletionSource<float>? pendingReading;
+        string portName;
+        lock (_sync)
+        {
+            // 在从未发送过查询指令前就收到数据，说明该秤是连续输出型，保持被动接收、不主动发 D07。
+            if (!_querySent)
+            {
+                _streamingMode = true;
+            }
+
+            _latestWeight = lastWeight;
+            pendingReading = _pendingReading;
+            _pendingReading = null;
+            portName = _serialPort?.PortName ?? string.Empty;
+        }
+
+        var receivedAt = DateTime.Now;
+        pendingReading?.TrySetResult(lastWeight);
+        foreach (var weight in weights)
+        {
+            WeightReceived?.Invoke(
+                this,
+                new ScaleWeightReceivedEventArgs(weight, receivedAt, portName));
+        }
+    }
+
+    private void SendQuery(SerialPort port)
+    {
+        lock (_writeSync)
+        {
+            lock (_sync)
+            {
+                if (!ReferenceEquals(_serialPort, port) || !port.IsOpen)
+                {
+                    throw new InvalidOperationException("电子秤串口连接已关闭。");
+                }
+
+                _querySent = true;
+                _lastQueryAt = DateTime.UtcNow;
+            }
+
+            try
+            {
+                port.Write(QueryCommandBytes, 0, QueryCommandBytes.Length);
+            }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException or TimeoutException or ObjectDisposedException)
+            {
+                throw new InvalidOperationException($"向电子秤发送读取指令失败: {ex.Message}", ex);
+            }
+        }
+    }
+
+    private async Task PollLoopAsync(SerialPort port, CancellationTokenSource pollCts)
+    {
+        var token = pollCts.Token;
+        try
+        {
+            var delayMs = PollInitialDelayMilliseconds;
+            while (!token.IsCancellationRequested)
+            {
+                await Task.Delay(delayMs, token).ConfigureAwait(false);
+                delayMs = PollIntervalMilliseconds;
+
+                bool shouldQuery = false;
+                bool shouldFlush = false;
+                lock (_sync)
+                {
+                    if (!ReferenceEquals(_serialPort, port) || !port.IsOpen)
+                    {
+                        break;
+                    }
+
+                    var now = DateTime.UtcNow;
+                    shouldFlush = _receiveBuffer.Length > 0 &&
+                                  (now - _lastDataReceivedAt).TotalMilliseconds >= UnterminatedFlushMilliseconds;
+                    shouldQuery = !_streamingMode &&
+                                  _pendingReading is null &&
+                                  (now - _lastQueryAt).TotalMilliseconds >= PollIntervalMilliseconds;
+                }
+
+                if (shouldFlush)
+                {
+                    FlushUnterminatedBuffer();
+                }
+
+                if (shouldQuery)
+                {
+                    try
+                    {
+                        SendQuery(port);
+                    }
+                    catch (InvalidOperationException)
+                    {
+                        break;
+                    }
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+        finally
+        {
+            pollCts.Dispose();
+        }
     }
 
     private void DisconnectCore()
     {
         SerialPort? serialPort;
         TaskCompletionSource<float>? pendingReading;
+        CancellationTokenSource? pollCts;
         lock (_sync)
         {
             serialPort = _serialPort;
@@ -292,10 +515,27 @@ public sealed partial class SerialScaleReader : IScaleReader
             _receiveBuffer.Clear();
             pendingReading = _pendingReading;
             _pendingReading = null;
+            pollCts = _pollCts;
+            _pollCts = null;
+            _streamingMode = false;
+            _querySent = false;
+            _lastQueryAt = DateTime.MinValue;
+            _lastDataReceivedAt = DateTime.MinValue;
         }
 
         pendingReading?.TrySetException(
             new InvalidOperationException("电子秤串口连接已关闭。"));
+
+        if (pollCts is not null)
+        {
+            try
+            {
+                pollCts.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+        }
 
         if (serialPort is null)
         {
@@ -385,7 +625,9 @@ public sealed partial class SerialScaleReader : IScaleReader
         return ValueTask.CompletedTask;
     }
 
-    [GeneratedRegex(@"\bg\b", RegexOptions.IgnoreCase)]
+    // 天平应答 "199.974g" 这类数字紧贴单位的格式时，数字与 g 之间没有单词边界，
+    // 因此改为要求 g 前面不是字母，同时仍排除 "kg" 这类单位。
+    [GeneratedRegex(@"(?<![A-Za-z])g\b", RegexOptions.IgnoreCase)]
     private static partial Regex GramTokenRegex();
 
     [GeneratedRegex(@"[-+]?\s*\d+(\.\d+)?")]

@@ -3,6 +3,7 @@ namespace DustEfficiencyTest.Wpf.Services;
 public interface IDialogService
 {
     void ShowSettings(object dataContext);
+    void ShowHistoryData();
     string? ShowSaveFileDialog(string title, string filter, string defaultFileName);
     string? ShowOpenFileDialog(string title, string filter);
     string? ShowFolderBrowserDialog(string title, string? initialDirectory = null);

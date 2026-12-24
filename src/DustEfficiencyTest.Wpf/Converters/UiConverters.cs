@@ -64,6 +64,17 @@ public sealed class ValuesEqualConverter : IMultiValueConverter
         [Binding.DoNothing, Binding.DoNothing];
 }
 
+public sealed class ValuesEqualVisibilityConverter : IMultiValueConverter
+{
+    public object Convert(object[] values, Type targetType, object parameter, CultureInfo culture) =>
+        values.Length >= 2 && values[0] is not null && values[0].Equals(values[1])
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+
+    public object[] ConvertBack(object value, Type[] targetTypes, object parameter, CultureInfo culture) =>
+        [Binding.DoNothing, Binding.DoNothing];
+}
+
 public sealed class UiMessageSeverityToTextConverter : IValueConverter
 {
     public object Convert(object value, Type targetType, object parameter, CultureInfo culture) =>
@@ -105,6 +116,22 @@ public sealed class UiMessageSeverityToBrushConverter : IValueConverter
         brush.Freeze();
         return brush;
     }
+}
+
+public sealed class TestModeToTextConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture) =>
+        value is TestMode mode
+            ? mode switch
+            {
+                TestMode.HardFloor => "硬地板模式",
+                TestMode.FloorCrevice => "地板缝模式",
+                _ => "地毯模式"
+            }
+            : string.Empty;
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) =>
+        Binding.DoNothing;
 }
 
 public sealed class AcquisitionStateToTextConverter : IValueConverter

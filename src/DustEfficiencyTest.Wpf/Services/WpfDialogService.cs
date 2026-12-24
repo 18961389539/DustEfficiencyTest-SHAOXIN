@@ -7,6 +7,14 @@ namespace DustEfficiencyTest.Wpf.Services;
 
 public sealed class WpfDialogService : IDialogService
 {
+    private readonly Func<HistoryWindow> _historyWindowFactory;
+    private HistoryWindow? _historyWindow;
+
+    public WpfDialogService(Func<HistoryWindow> historyWindowFactory)
+    {
+        _historyWindowFactory = historyWindowFactory;
+    }
+
     public void ShowSettings(object dataContext)
     {
         var window = new SettingsWindow
@@ -15,6 +23,27 @@ public sealed class WpfDialogService : IDialogService
             DataContext = dataContext
         };
         window.ShowDialog();
+    }
+
+    public void ShowHistoryData()
+    {
+        if (_historyWindow is not null && _historyWindow.IsLoaded)
+        {
+            _historyWindow.Activate();
+            return;
+        }
+
+        var window = _historyWindowFactory();
+        _historyWindow = window;
+        window.Owner = Application.Current?.MainWindow;
+        window.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_historyWindow, window))
+            {
+                _historyWindow = null;
+            }
+        };
+        window.Show();
     }
 
     public string? ShowSaveFileDialog(string title, string filter, string defaultFileName)
