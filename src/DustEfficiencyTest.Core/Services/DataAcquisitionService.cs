@@ -86,7 +86,7 @@ public sealed class DataAcquisitionService : IAsyncDisposable
 {
     private readonly Func<bool, IPlcClient> _clientFactory;
     private IPlcClient? _activeClient;
-    private AcquisitionSettings _settings = new();
+    private volatile RuntimeConfig _runtime;
     private CancellationTokenSource? _loopCts;
     private Task? _loopTask;
     private PeriodicTimer? _timer;
@@ -112,6 +112,8 @@ public sealed class DataAcquisitionService : IAsyncDisposable
     public DataAcquisitionService(Func<bool, IPlcClient> clientFactory)
     {
         _clientFactory = clientFactory;
+        var initialSettings = new AcquisitionSettings();
+        _runtime = new RuntimeConfig(initialSettings, BuildChannelPlan(initialSettings));
     }
 
     public AcquisitionSettings CurrentSettings
@@ -120,7 +122,7 @@ public sealed class DataAcquisitionService : IAsyncDisposable
         {
             lock (_syncLock)
             {
-                return _settings.Clone();
+                return _runtime.Settings.Clone();
             }
         }
     }
@@ -131,14 +133,15 @@ public sealed class DataAcquisitionService : IAsyncDisposable
 
         lock (_syncLock)
         {
-            _settings = newSettings.Clone();
+            var snapshot = newSettings.Clone();
+            _runtime = new RuntimeConfig(snapshot, BuildChannelPlan(snapshot));
             if (_timer is not null)
             {
-                _timer.Period = TimeSpan.FromMilliseconds(Math.Clamp(_settings.SampleIntervalMs, 20, 60000));
+                _timer.Period = TimeSpan.FromMilliseconds(Math.Clamp(snapshot.SampleIntervalMs, 20, 60000));
             }
             if (_activeClient is SimulatedPlcClient sim)
             {
-                sim.UpdateSettings(_settings);
+                sim.UpdateSettings(snapshot);
             }
         }
     }
@@ -366,7 +369,7 @@ public sealed class DataAcquisitionService : IAsyncDisposable
         await client.ConnectAsync(settings.IpAddress, settings.Port, cancellationToken).ConfigureAwait(false);
 
         var channelReadbacks = new Dictionary<string, PlcChannelReadback>(StringComparer.Ordinal);
-        var snapshot = await ReadAllChannelsAsync(client, settings, cancellationToken, channelReadbacks).ConfigureAwait(false);
+        var snapshot = await ReadAllChannelsAsync(client, settings, BuildChannelPlan(settings), cancellationToken, channelReadbacks).ConfigureAwait(false);
         var reading = snapshot.Reading;
         return new PlcReadbackResult(
             snapshot.TriggerValue,
@@ -457,7 +460,9 @@ public sealed class DataAcquisitionService : IAsyncDisposable
                     break;
                 }
 
-                var cfg = CurrentSettings;
+                var runtime = _runtime;
+                var cfg = runtime.Settings;
+                var plan = runtime.Plan;
 
                 try
                 {
@@ -472,7 +477,7 @@ public sealed class DataAcquisitionService : IAsyncDisposable
 
                     // 每个采样周期都一次性读取全部通道（触发值、采集次数及全部测量量），
                     // 使状态判断与样本数据来自同一份 PLC 寄存器快照。
-                    var snapshot = await ReadAllChannelsAsync(client, cfg, ct).ConfigureAwait(false);
+                    var snapshot = await ReadAllChannelsAsync(client, cfg, plan, ct).ConfigureAwait(false);
                     var triggerValue = snapshot.TriggerValue;
                     var reading = snapshot.Reading;
                     var readAt = DateTime.Now;
@@ -789,64 +794,79 @@ public sealed class DataAcquisitionService : IAsyncDisposable
 
     private const int MaxRegistersPerBatch = 100;
 
-    private sealed record PlcChannelSnapshot(
-        int TriggerValue,
-        MeasurementReading Reading,
-        IDictionary<string, PlcChannelReadback>? ChannelReadbacks);
+    private sealed record RuntimeConfig(AcquisitionSettings Settings, ChannelReadPlan Plan);
+
+    private sealed class ReadBatch(ushort start, ushort length)
+    {
+        public ushort Start { get; } = start;
+        public ushort Length { get; } = length;
+    }
+
+    private sealed class ChannelDescriptor(
+        string key,
+        ushort start,
+        ushort count,
+        PlcDataType dataType,
+        int batchIndex,
+        int offset)
+    {
+        public string Key { get; } = key;
+        public ushort Start { get; } = start;
+        public ushort Count { get; } = count;
+        public PlcDataType DataType { get; } = dataType;
+        public int BatchIndex { get; } = batchIndex;
+        public int Offset { get; } = offset;
+    }
 
     /// <summary>
-    /// 一次性读取全部通道（触发值、采集次数、距离、压力、电压、电流、功率、起始/结束位置）。
-    /// 保持寄存器通道按 Modbus 地址排序后合并为尽量少的 FC03 批量请求（单批跨度不超过 100 个寄存器）；
-    /// 触发地址为线圈时单独走 FC01 读取。
+    /// 按当前采集配置预计算出的通道读取计划：地址转换只做一次，轮询时仅执行批量读取与解码。
     /// </summary>
-    private static async Task<PlcChannelSnapshot> ReadAllChannelsAsync(
-        IPlcClient client,
-        AcquisitionSettings cfg,
-        CancellationToken ct,
-        IDictionary<string, PlcChannelReadback>? captured = null)
+    private sealed class ChannelReadPlan
+    {
+        public required byte SlaveId { get; init; }
+        public required ByteOrder32 ByteOrder { get; init; }
+        public required bool IsCoilTrigger { get; init; }
+        public required ushort TriggerCoilAddress { get; init; }
+        public required ChannelDescriptor? Trigger { get; init; }
+        public required ChannelDescriptor CycleCount { get; init; }
+        public required ChannelDescriptor Distance { get; init; }
+        public required ChannelDescriptor Pressure { get; init; }
+        public required ChannelDescriptor Voltage { get; init; }
+        public required ChannelDescriptor Current { get; init; }
+        public required ChannelDescriptor Power { get; init; }
+        public required ChannelDescriptor StartPosition { get; init; }
+        public required ChannelDescriptor EndPosition { get; init; }
+        public required ReadBatch[] Batches { get; init; }
+    }
+
+    private static ChannelReadPlan BuildChannelPlan(AcquisitionSettings cfg)
     {
         var triggerMap = XinjeAddressConverter.Convert(cfg.TriggerAddress, cfg.PlcSeries);
         var isCoilTrigger = triggerMap.Area == ModbusRegisterArea.Coil;
 
-        var triggerValue = 0;
-        if (isCoilTrigger)
-        {
-            var coils = await client.ReadCoilsAsync(cfg.SlaveId, triggerMap.ModbusAddress, 1, ct).ConfigureAwait(false);
-            triggerValue = coils[0] ? 1 : 0;
-            if (captured is not null)
-            {
-                captured[PlcReadbackChannelKeys.Trigger] = new PlcChannelReadback(
-                    triggerValue,
-                    coils[0] ? "线圈 ON" : "线圈 OFF",
-                    IsCoil: true);
-            }
-        }
-
-        var channels = new List<(string Key, ushort Start, ushort Count, PlcDataType Type)>();
+        var rawChannels = new List<(string Key, ushort Start, ushort Count, PlcDataType Type)>(9);
         if (!isCoilTrigger)
         {
-            channels.Add((
+            rawChannels.Add((
                 PlcReadbackChannelKeys.Trigger,
                 triggerMap.ModbusAddress,
                 XinjeAddressConverter.GetRegisterCount(cfg.TriggerDataType),
                 cfg.TriggerDataType));
         }
 
-        channels.Add((PlcReadbackChannelKeys.CycleCount, XinjeAddressConverter.Convert(cfg.CycleCountAddress, cfg.PlcSeries).ModbusAddress, XinjeAddressConverter.GetRegisterCount(cfg.CycleCountDataType), cfg.CycleCountDataType));
-        channels.Add((PlcReadbackChannelKeys.Distance, XinjeAddressConverter.Convert(cfg.DistanceAddress, cfg.PlcSeries).ModbusAddress, XinjeAddressConverter.GetRegisterCount(cfg.DistanceDataType), cfg.DistanceDataType));
-        channels.Add((PlcReadbackChannelKeys.Pressure, XinjeAddressConverter.Convert(cfg.PressureAddress, cfg.PlcSeries).ModbusAddress, XinjeAddressConverter.GetRegisterCount(cfg.PressureDataType), cfg.PressureDataType));
-        channels.Add((PlcReadbackChannelKeys.Voltage, XinjeAddressConverter.Convert(cfg.VoltageAddress, cfg.PlcSeries).ModbusAddress, XinjeAddressConverter.GetRegisterCount(cfg.VoltageDataType), cfg.VoltageDataType));
-        channels.Add((PlcReadbackChannelKeys.Current, XinjeAddressConverter.Convert(cfg.CurrentAddress, cfg.PlcSeries).ModbusAddress, XinjeAddressConverter.GetRegisterCount(cfg.CurrentDataType), cfg.CurrentDataType));
-        channels.Add((PlcReadbackChannelKeys.Power, XinjeAddressConverter.Convert(cfg.PowerAddress, cfg.PlcSeries).ModbusAddress, XinjeAddressConverter.GetRegisterCount(cfg.PowerDataType), cfg.PowerDataType));
-        channels.Add((PlcReadbackChannelKeys.StartPosition, XinjeAddressConverter.Convert(cfg.StartPositionAddress, cfg.PlcSeries).ModbusAddress, XinjeAddressConverter.GetRegisterCount(cfg.StartPositionDataType), cfg.StartPositionDataType));
-        channels.Add((PlcReadbackChannelKeys.EndPosition, XinjeAddressConverter.Convert(cfg.EndPositionAddress, cfg.PlcSeries).ModbusAddress, XinjeAddressConverter.GetRegisterCount(cfg.EndPositionDataType), cfg.EndPositionDataType));
+        rawChannels.Add((PlcReadbackChannelKeys.CycleCount, XinjeAddressConverter.Convert(cfg.CycleCountAddress, cfg.PlcSeries).ModbusAddress, XinjeAddressConverter.GetRegisterCount(cfg.CycleCountDataType), cfg.CycleCountDataType));
+        rawChannels.Add((PlcReadbackChannelKeys.Distance, XinjeAddressConverter.Convert(cfg.DistanceAddress, cfg.PlcSeries).ModbusAddress, XinjeAddressConverter.GetRegisterCount(cfg.DistanceDataType), cfg.DistanceDataType));
+        rawChannels.Add((PlcReadbackChannelKeys.Pressure, XinjeAddressConverter.Convert(cfg.PressureAddress, cfg.PlcSeries).ModbusAddress, XinjeAddressConverter.GetRegisterCount(cfg.PressureDataType), cfg.PressureDataType));
+        rawChannels.Add((PlcReadbackChannelKeys.Voltage, XinjeAddressConverter.Convert(cfg.VoltageAddress, cfg.PlcSeries).ModbusAddress, XinjeAddressConverter.GetRegisterCount(cfg.VoltageDataType), cfg.VoltageDataType));
+        rawChannels.Add((PlcReadbackChannelKeys.Current, XinjeAddressConverter.Convert(cfg.CurrentAddress, cfg.PlcSeries).ModbusAddress, XinjeAddressConverter.GetRegisterCount(cfg.CurrentDataType), cfg.CurrentDataType));
+        rawChannels.Add((PlcReadbackChannelKeys.Power, XinjeAddressConverter.Convert(cfg.PowerAddress, cfg.PlcSeries).ModbusAddress, XinjeAddressConverter.GetRegisterCount(cfg.PowerDataType), cfg.PowerDataType));
+        rawChannels.Add((PlcReadbackChannelKeys.StartPosition, XinjeAddressConverter.Convert(cfg.StartPositionAddress, cfg.PlcSeries).ModbusAddress, XinjeAddressConverter.GetRegisterCount(cfg.StartPositionDataType), cfg.StartPositionDataType));
+        rawChannels.Add((PlcReadbackChannelKeys.EndPosition, XinjeAddressConverter.Convert(cfg.EndPositionAddress, cfg.PlcSeries).ModbusAddress, XinjeAddressConverter.GetRegisterCount(cfg.EndPositionDataType), cfg.EndPositionDataType));
 
         // Group nearby holding registers into minimal Modbus FC03 reads (max 100 registers per batch)
-        var ordered = channels
-            .OrderBy(c => c.Start)
-            .ToList();
-
-        var registerCache = new Dictionary<ushort, ushort>();
+        var ordered = rawChannels.OrderBy(c => c.Start).ToList();
+        var batches = new List<ReadBatch>(2);
+        var descriptors = new Dictionary<string, ChannelDescriptor>(ordered.Count, StringComparer.Ordinal);
         var idx = 0;
         while (idx < ordered.Count)
         {
@@ -867,40 +887,106 @@ public sealed class DataAcquisitionService : IAsyncDisposable
                 }
             }
 
-            var length = (ushort)(batchEnd - batchStart);
-            var regs = await client.ReadHoldingRegistersAsync(cfg.SlaveId, batchStart, length, ct).ConfigureAwait(false);
-            for (var k = 0; k < regs.Length; k++)
+            var batchIndex = batches.Count;
+            batches.Add(new ReadBatch(batchStart, (ushort)(batchEnd - batchStart)));
+            for (var k = idx; k < j; k++)
             {
-                registerCache[(ushort)(batchStart + k)] = regs[k];
+                var channel = ordered[k];
+                descriptors[channel.Key] = new ChannelDescriptor(
+                    channel.Key,
+                    channel.Start,
+                    channel.Count,
+                    channel.Type,
+                    batchIndex,
+                    channel.Start - batchStart);
             }
 
             idx = j;
         }
 
-        double DecodeChannel(string key)
+        return new ChannelReadPlan
         {
-            var item = ordered.First(x => x.Key == key);
-            Span<ushort> buf = stackalloc ushort[item.Count];
-            for (var k = 0; k < item.Count; k++)
-            {
-                buf[k] = registerCache[(ushort)(item.Start + k)];
-            }
+            SlaveId = cfg.SlaveId,
+            ByteOrder = cfg.ByteOrder,
+            IsCoilTrigger = isCoilTrigger,
+            TriggerCoilAddress = triggerMap.ModbusAddress,
+            Trigger = descriptors.GetValueOrDefault(PlcReadbackChannelKeys.Trigger),
+            CycleCount = descriptors[PlcReadbackChannelKeys.CycleCount],
+            Distance = descriptors[PlcReadbackChannelKeys.Distance],
+            Pressure = descriptors[PlcReadbackChannelKeys.Pressure],
+            Voltage = descriptors[PlcReadbackChannelKeys.Voltage],
+            Current = descriptors[PlcReadbackChannelKeys.Current],
+            Power = descriptors[PlcReadbackChannelKeys.Power],
+            StartPosition = descriptors[PlcReadbackChannelKeys.StartPosition],
+            EndPosition = descriptors[PlcReadbackChannelKeys.EndPosition],
+            Batches = batches.ToArray()
+        };
+    }
 
-            var value = RegisterValueDecoder.DecodeAsDouble(buf, item.Type, cfg.ByteOrder);
+    private static double DecodeChannel(
+        ChannelDescriptor descriptor,
+        ushort[][] batchRegisters,
+        ByteOrder32 byteOrder,
+        IDictionary<string, PlcChannelReadback>? captured)
+    {
+        var slice = batchRegisters[descriptor.BatchIndex].AsSpan(descriptor.Offset, descriptor.Count);
+        var value = RegisterValueDecoder.DecodeAsDouble(slice, descriptor.DataType, byteOrder);
+        if (captured is not null)
+        {
+            captured[descriptor.Key] = new PlcChannelReadback(value, FormatRegisterWords(slice));
+        }
+
+        return value;
+    }
+
+    private sealed record PlcChannelSnapshot(
+        int TriggerValue,
+        MeasurementReading Reading,
+        IDictionary<string, PlcChannelReadback>? ChannelReadbacks);
+
+    /// <summary>
+    /// 一次性读取全部通道（触发值、采集次数、距离、压力、电压、电流、功率、起始/结束位置）。
+    /// 保持寄存器通道按 Modbus 地址排序后合并为尽量少的 FC03 批量请求（单批跨度不超过 100 个寄存器）；
+    /// 触发地址为线圈时单独走 FC01 读取。读取计划在设置更新时已预计算，轮询路径不再做地址转换与分组。
+    /// </summary>
+    private async Task<PlcChannelSnapshot> ReadAllChannelsAsync(
+        IPlcClient client,
+        AcquisitionSettings cfg,
+        ChannelReadPlan plan,
+        CancellationToken ct,
+        IDictionary<string, PlcChannelReadback>? captured = null)
+    {
+        var triggerValue = 0;
+        if (plan.IsCoilTrigger)
+        {
+            var coils = await client.ReadCoilsAsync(plan.SlaveId, plan.TriggerCoilAddress, 1, ct).ConfigureAwait(false);
+            triggerValue = coils[0] ? 1 : 0;
             if (captured is not null)
             {
-                captured[key] = new PlcChannelReadback(value, FormatRegisterWords(buf));
+                captured[PlcReadbackChannelKeys.Trigger] = new PlcChannelReadback(
+                    triggerValue,
+                    coils[0] ? "线圈 ON" : "线圈 OFF",
+                    IsCoil: true);
             }
-
-            return value;
         }
 
-        if (!isCoilTrigger)
+        var batches = plan.Batches;
+        var batchRegisters = new ushort[batches.Length][];
+        for (var i = 0; i < batches.Length; i++)
         {
-            triggerValue = (int)Math.Round(DecodeChannel(PlcReadbackChannelKeys.Trigger));
+            batchRegisters[i] = await client.ReadHoldingRegistersAsync(
+                plan.SlaveId,
+                batches[i].Start,
+                batches[i].Length,
+                ct).ConfigureAwait(false);
         }
 
-        var rawCycleDouble = DecodeChannel(PlcReadbackChannelKeys.CycleCount);
+        if (!plan.IsCoilTrigger)
+        {
+            triggerValue = (int)Math.Round(DecodeChannel(plan.Trigger!, batchRegisters, plan.ByteOrder, captured));
+        }
+
+        var rawCycleDouble = DecodeChannel(plan.CycleCount, batchRegisters, plan.ByteOrder, captured);
         if (!double.IsFinite(rawCycleDouble) || rawCycleDouble < 0 || rawCycleDouble > int.MaxValue)
         {
             throw new InvalidOperationException(
@@ -914,13 +1000,13 @@ public sealed class DataAcquisitionService : IAsyncDisposable
                 $"采集次数地址 {cfg.CycleCountAddress} 必须返回整数，当前读取值为 {rawCycleDouble}。");
         }
 
-        var distance = (int)Math.Round(DecodeChannel(PlcReadbackChannelKeys.Distance));
-        var pressure = (float)DecodeChannel(PlcReadbackChannelKeys.Pressure);
-        var voltage = (float)DecodeChannel(PlcReadbackChannelKeys.Voltage);
-        var current = (float)DecodeChannel(PlcReadbackChannelKeys.Current);
-        var power = (float)DecodeChannel(PlcReadbackChannelKeys.Power);
-        var startPosition = (int)Math.Round(DecodeChannel(PlcReadbackChannelKeys.StartPosition));
-        var endPosition = (int)Math.Round(DecodeChannel(PlcReadbackChannelKeys.EndPosition));
+        var distance = (int)Math.Round(DecodeChannel(plan.Distance, batchRegisters, plan.ByteOrder, captured));
+        var pressure = (float)DecodeChannel(plan.Pressure, batchRegisters, plan.ByteOrder, captured);
+        var voltage = (float)DecodeChannel(plan.Voltage, batchRegisters, plan.ByteOrder, captured);
+        var current = (float)DecodeChannel(plan.Current, batchRegisters, plan.ByteOrder, captured);
+        var power = (float)DecodeChannel(plan.Power, batchRegisters, plan.ByteOrder, captured);
+        var startPosition = (int)Math.Round(DecodeChannel(plan.StartPosition, batchRegisters, plan.ByteOrder, captured));
+        var endPosition = (int)Math.Round(DecodeChannel(plan.EndPosition, batchRegisters, plan.ByteOrder, captured));
 
         var reading = new MeasurementReading(
             RawCycleCount: rawCycleCount,

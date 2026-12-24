@@ -22,6 +22,7 @@ namespace DustEfficiencyTest.Wpf.ViewModels;
 public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 {
     private const int ReconnectDelaySeconds = 2;
+    private const int PersistenceBatchSize = 50;
     public const int MainHistoryMaxDisplayCount = 10;
 
     private static readonly OxyColor[] CycleColors =
@@ -78,6 +79,8 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     private readonly Dictionary<PlotModel, LineAnnotation> _plotCursorAnnotations = new();
 
     private readonly List<MeasurementSample> _activeSamples = new();
+    private readonly Dictionary<int, CycleEnergyCacheEntry> _energyCycleCache = new();
+    private readonly List<int> _energyCycleOrder = new();
     private readonly List<MeasurementSample> _pendingDbBatch = new();
     private readonly object _persistenceSync = new();
     private readonly SemaphoreSlim _connectionLifecycleLock = new(1, 1);
@@ -1725,29 +1728,88 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         }
     }
 
-    private void RecalculateUnitEnergyConsumption()
+    private sealed class CycleEnergyCacheEntry
     {
-        UnitEnergyConsumption = CalculateUnitEnergyConsumption(_activeSamples);
-        MeasuredSpeedMetersPerSecond = CalculateMeasuredSpeed(_activeSamples);
+        public List<MeasurementSample> InRangeSamples { get; } = new();
+        public double TimeWeightedPower { get; set; }
+        public double? MeasuredSpeed { get; set; }
+        public bool Dirty { get; set; }
     }
 
-    private float CalculateUnitEnergyConsumption(IReadOnlyList<MeasurementSample> samples)
+    private void ResetEnergyCalculationCache()
     {
-        if (BrushWidthMillimeters <= 0f || samples.Count == 0)
+        _energyCycleCache.Clear();
+        _energyCycleOrder.Clear();
+    }
+
+    private void RebuildEnergyCalculationCache(IReadOnlyList<MeasurementSample> samples)
+    {
+        ResetEnergyCalculationCache();
+        for (var i = 0; i < samples.Count; i++)
+        {
+            RegisterSampleForEnergyCalculation(samples[i]);
+        }
+    }
+
+    /// <summary>
+    /// 把样本登记到所属采集次数的缓存中（仅有效区间内样本参与功率/速度计算）。
+    /// 采集次数按首次出现顺序记录，与原先 GroupBy 的分组顺序保持一致。
+    /// </summary>
+    private void RegisterSampleForEnergyCalculation(MeasurementSample sample)
+    {
+        var cycle = Math.Max(1, sample.CycleNumber);
+        if (!_energyCycleCache.TryGetValue(cycle, out var entry))
+        {
+            entry = new CycleEnergyCacheEntry();
+            _energyCycleCache.Add(cycle, entry);
+            _energyCycleOrder.Add(cycle);
+        }
+
+        if (sample.IsInPositionRange)
+        {
+            entry.InRangeSamples.Add(sample);
+            entry.Dirty = true;
+        }
+    }
+
+    private void RecalculateUnitEnergyConsumption()
+    {
+        // 仅重算有新样本的采集次数，避免每次采样都全量分组排序所有历史样本。
+        for (var i = 0; i < _energyCycleOrder.Count; i++)
+        {
+            var entry = _energyCycleCache[_energyCycleOrder[i]];
+            if (!entry.Dirty)
+            {
+                continue;
+            }
+
+            entry.TimeWeightedPower = CarpetCleaningEnergyCalculator.CalculateTimeWeightedAveragePower(entry.InRangeSamples);
+            entry.MeasuredSpeed = CarpetCleaningEnergyCalculator.CalculateMeasuredSpeedMetersPerSecond(entry.InRangeSamples);
+            entry.Dirty = false;
+        }
+
+        UnitEnergyConsumption = CalculateUnitEnergyConsumptionFromCache();
+        MeasuredSpeedMetersPerSecond = CalculateMeasuredSpeedFromCache();
+    }
+
+    private float CalculateUnitEnergyConsumptionFromCache()
+    {
+        if (BrushWidthMillimeters <= 0f || _activeSamples.Count == 0)
         {
             return 0f;
         }
 
-        var powers = samples
-            .GroupBy(sample => Math.Max(1, sample.CycleNumber))
-            .Select(group =>
+        List<double>? powers = null;
+        for (var i = 0; i < _energyCycleOrder.Count; i++)
+        {
+            var power = _energyCycleCache[_energyCycleOrder[i]].TimeWeightedPower;
+            if (power > 0d)
             {
-                var inRange = group.Where(sample => sample.IsInPositionRange).ToList();
-                return CarpetCleaningEnergyCalculator.CalculateTimeWeightedAveragePower(inRange);
-            })
-            .Where(power => power > 0d)
-            .ToList();
-        if (powers.Count == 0)
+                (powers ??= new List<double>(_energyCycleOrder.Count)).Add(power);
+            }
+        }
+
+        if (powers is null || powers.Count == 0)
         {
             return 0f;
         }
@@ -1759,22 +1821,27 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         return (float)result.EnergyConsumptionFor1SquareMeter;
     }
 
-    private static double? CalculateMeasuredSpeed(IReadOnlyList<MeasurementSample> samples)
+    private double? CalculateMeasuredSpeedFromCache()
     {
-        if (samples.Count < 2)
+        if (_activeSamples.Count < 2)
         {
             return null;
         }
 
-        var cycleSpeeds = samples
-            .GroupBy(sample => Math.Max(1, sample.CycleNumber))
-            .Select(group => CarpetCleaningEnergyCalculator.CalculateMeasuredSpeedMetersPerSecond(group.ToList()))
-            .Where(speed => speed.HasValue)
-            .Select(speed => speed!.Value)
-            .ToList();
+        var count = 0;
+        var sum = 0d;
+        for (var i = 0; i < _energyCycleOrder.Count; i++)
+        {
+            var speed = _energyCycleCache[_energyCycleOrder[i]].MeasuredSpeed;
+            if (speed.HasValue)
+            {
+                sum += speed.Value;
+                count++;
+            }
+        }
 
-        return cycleSpeeds.Count > 0
-            ? Math.Round(cycleSpeeds.Average(), 3)
+        return count > 0
+            ? Math.Round(sum / count, 3)
             : null;
     }
 
@@ -2212,6 +2279,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         _lastCompletedSessionSummary = null;
         ClearPlotData();
         _activeSamples.Clear();
+        ResetEnergyCalculationCache();
         RecentSamples.Clear();
         CollectedSampleCount = 0;
         UnitEnergyConsumption = 0f;
@@ -2463,14 +2531,19 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         IReadOnlyList<MeasurementSample> samples,
         bool isExcel)
     {
-        if (samples.Count == 0)
+        var validSamples = samples.Where(s => s.IsInPositionRange).ToList();
+        if (validSamples.Count == 0)
         {
-            _dialogService.ShowInfo("提示", "当前没有可导出的数据。");
+            _dialogService.ShowInfo(
+                "提示",
+                samples.Count == 0
+                    ? "当前没有可导出的数据。"
+                    : "当前没有有效区间内（曲线有效）的数据可导出。");
             return false;
         }
 
         var summary = ApplyCurrentProfileToSummary(
-            session ?? BuildFallbackSummary(samples.Count));
+            session ?? BuildFallbackSummary(validSamples.Count));
         string? filePath;
         if (isExcel)
         {
@@ -2497,16 +2570,16 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
                 await _exportService.ExportToExcelAsync(
                     filePath,
                     summary,
-                    samples,
+                    validSamples,
                     templateFilePath: ResolveReportTemplatePath());
             }
             else
             {
-                await _exportService.ExportToCsvAsync(filePath, summary, samples);
+                await _exportService.ExportToCsvAsync(filePath, summary, validSamples);
             }
 
             SetStatusMessage(
-                $"已导出 {samples.Count} 条数据至 {filePath}",
+                $"已导出 {validSamples.Count} 条有效区间内数据至 {filePath}",
                 UiMessageSeverity.Info);
             AppendLog($"导出成功: {filePath}");
             if (isExcel && OpenReportAfterExport)
@@ -2681,6 +2754,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         {
             Interlocked.Increment(ref _displayResetVersion);
             _activeSamples.Clear();
+            ResetEnergyCalculationCache();
             RecentSamples.Clear();
             ClearPlotData();
             CollectedSampleCount = 0;
@@ -2810,6 +2884,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         _dispatcher.Invoke(() =>
         {
             _activeSamples.Add(sampleWithSerialScale);
+            RegisterSampleForEnergyCalculation(sampleWithSerialScale);
             RecentSamples.Insert(0, sampleWithSerialScale);
             if (RecentSamples.Count > 200)
             {
@@ -2829,16 +2904,21 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             CurrentCycleNumber = sampleWithSerialScale.CycleNumber;
             CollectedSampleCount = _activeSamples.Count;
 
-            AddSampleToPlots(sampleWithSerialScale);
-            ActiveCurveCount = _pressureSeriesByCycle.Count;
-            RecalculateUnitEnergyConsumption();
+            if (sampleWithSerialScale.IsInPositionRange)
+            {
+                // 只有有效区间内的采样点会进入曲线与功率/速度统计：
+                // 无效点无需重算能效，也无需触发四个 OxyPlot 模型重绘。
+                AddSampleToPlots(sampleWithSerialScale);
+                ActiveCurveCount = _pressureSeriesByCycle.Count;
+                RecalculateUnitEnergyConsumption();
+                InvalidateAllPlots();
+            }
+
             SetStatusMessage(
                 sampleWithSerialScale.IsInPositionRange
                     ? $"正在采集第 {sampleWithSerialScale.CycleNumber} 次曲线 (同图共 {ActiveCurveCount} 条)"
                     : $"第 {sampleWithSerialScale.CycleNumber} 次等待进入有效位置区间 ({sampleWithSerialScale.StartPosition} < {sampleWithSerialScale.Distance} < {sampleWithSerialScale.EndPosition})",
                 UiMessageSeverity.Info);
-
-            InvalidateAllPlots();
         });
     }
 
@@ -2855,7 +2935,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             }
 
             _pendingDbBatch.Add(sample);
-            if (_pendingDbBatch.Count >= 10)
+            if (_pendingDbBatch.Count >= PersistenceBatchSize)
             {
                 toFlush = _pendingDbBatch.ToList();
                 _pendingDbBatch.Clear();
@@ -3013,6 +3093,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         _activeSessionSummary = session;
         _activeSamples.Clear();
         _activeSamples.AddRange(samples);
+        RebuildEnergyCalculationCache(samples);
 
         RecentSamples.Clear();
         foreach (var s in samples.Reverse().Take(200))
@@ -3243,12 +3324,27 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             return;
         }
 
-        var nearest = _activeSamples
-            .Where(sample => sample.IsInPositionRange)
-            .OrderBy(sample => Math.Abs(sample.Distance - distance))
-            .ThenByDescending(sample => sample.CycleNumber)
-            .ThenByDescending(sample => sample.SampleIndex)
-            .FirstOrDefault();
+        MeasurementSample? nearest = null;
+        var nearestDelta = double.MaxValue;
+        for (var i = 0; i < _activeSamples.Count; i++)
+        {
+            var sample = _activeSamples[i];
+            if (!sample.IsInPositionRange)
+            {
+                continue;
+            }
+
+            var delta = Math.Abs(sample.Distance - distance);
+            if (nearest is null ||
+                delta < nearestDelta ||
+                (delta == nearestDelta &&
+                 (sample.CycleNumber > nearest.CycleNumber ||
+                  (sample.CycleNumber == nearest.CycleNumber && sample.SampleIndex > nearest.SampleIndex))))
+            {
+                nearest = sample;
+                nearestDelta = delta;
+            }
+        }
         if (nearest is null)
         {
             ClearChartHover();

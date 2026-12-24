@@ -763,16 +763,16 @@ public sealed class MainViewModelTests : IDisposable
         var third = await CreateHistorySessionAsync(repo, settings, new DateTime(2026, 12, 22, 9, 0, 0), TestMode.Carpet, 405);
 
         var manySamples = Enumerable.Range(0, 1200)
-            .Select(i => new MeasurementSample(i, first.StartTime.AddMilliseconds(i), i, 1, 100, 10f, 20f, 1f, 20f))
+            .Select(i => new MeasurementSample(i, first.StartTime.AddMilliseconds(i), i, 1, 100, 10f, 20f, 1f, 20f, StartPosition: 0, EndPosition: 1000))
             .ToList();
         await repo.AddMeasurementBatchAsync(first.Id, manySamples);
         await repo.AddMeasurementBatchAsync(second.Id,
         [
-            new MeasurementSample(0, second.StartTime, 0, 1, 100, 10f, 20f, 1f, 20f),
-            new MeasurementSample(1, second.StartTime.AddMilliseconds(100), 100, 1, 200, 12f, 21f, 1.1f, 23f),
-            new MeasurementSample(2, second.StartTime.AddMilliseconds(200), 200, 1, 300, 14f, 22f, 1.2f, 26f),
-            new MeasurementSample(3, second.StartTime.AddMilliseconds(300), 300, 1, 400, 16f, 23f, 1.3f, 29f),
-            new MeasurementSample(4, second.StartTime.AddMilliseconds(400), 400, 1, 500, 18f, 24f, 1.4f, 32f)
+            new MeasurementSample(0, second.StartTime, 0, 1, 100, 10f, 20f, 1f, 20f, StartPosition: 0, EndPosition: 1000),
+            new MeasurementSample(1, second.StartTime.AddMilliseconds(100), 100, 1, 200, 12f, 21f, 1.1f, 23f, StartPosition: 0, EndPosition: 1000),
+            new MeasurementSample(2, second.StartTime.AddMilliseconds(200), 200, 1, 300, 14f, 22f, 1.2f, 26f, StartPosition: 0, EndPosition: 1000),
+            new MeasurementSample(3, second.StartTime.AddMilliseconds(300), 300, 1, 400, 16f, 23f, 1.3f, 29f, StartPosition: 0, EndPosition: 1000),
+            new MeasurementSample(4, second.StartTime.AddMilliseconds(400), 400, 1, 500, 18f, 24f, 1.4f, 32f, StartPosition: 0, EndPosition: 1000)
         ]);
 
         using var historyVm = new HistoryViewModel(repo, vm, dialog, dispatcher);
@@ -805,7 +805,7 @@ public sealed class MainViewModelTests : IDisposable
         await historyVm.BatchExportCsvCommand.ExecuteAsync(null);
         Assert.True(File.Exists(batchCsv));
         Assert.Equal(1206, File.ReadAllLines(batchCsv).Length);
-        Assert.Contains("已批量导出 2 条记录、共 1205 个采样点", historyVm.StatusMessage);
+        Assert.Contains("已批量导出 2 条记录、共 1205 个有效区间内采样点", historyVm.StatusMessage);
 
         var summaryCsv = Path.Combine(_tempDir, "summary.csv");
         dialog.SavePathToReturn = summaryCsv;

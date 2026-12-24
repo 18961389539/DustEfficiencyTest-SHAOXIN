@@ -816,7 +816,7 @@ public sealed partial class HistoryViewModel : ObservableObject, IDisposable
                 }
 
                 _loadedSamplesSessionId = sessionId;
-                _allSelectedSamples = samples.ToList();
+                _allSelectedSamples = samples;
                 RebuildFilteredSamples();
                 // 默认定位到最后一页，即最近 500 个采样点
                 _samplePageIndex = Math.Max(0, SamplePageCount - 1);
@@ -1071,8 +1071,9 @@ public sealed partial class HistoryViewModel : ObservableObject, IDisposable
             foreach (var session in sessions)
             {
                 var (_, samples) = await _repository.GetSessionSamplesAsync(session.Id).ConfigureAwait(false);
-                totalSamples += samples.Count;
-                foreach (var s in samples)
+                var validSamples = samples.Where(sample => sample.IsInPositionRange).ToList();
+                totalSamples += validSamples.Count;
+                foreach (var s in validSamples)
                 {
                     sb.Append(CsvEscape(session.SessionName)).Append(',')
                       .Append(session.StartTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)).Append(',')
@@ -1094,7 +1095,7 @@ public sealed partial class HistoryViewModel : ObservableObject, IDisposable
 
             await File.WriteAllTextAsync(filePath, sb.ToString(), CsvEncoding).ConfigureAwait(false);
             await _dispatcher.InvokeAsync(() =>
-                StatusMessage = $"已批量导出 {sessions.Count} 条记录、共 {totalSamples} 个采样点至 {filePath}。")
+                StatusMessage = $"已批量导出 {sessions.Count} 条记录、共 {totalSamples} 个有效区间内采样点至 {filePath}。")
                 .ConfigureAwait(false);
         }
         catch (Exception ex)
