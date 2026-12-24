@@ -1,13 +1,10 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Globalization;
-using System.IO;
-using System.Text;
 using System.Windows.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using DustEfficiencyTest.Core.Models;
-using DustEfficiencyTest.Core.Services;
 using DustEfficiencyTest.Data.Repositories;
 using DustEfficiencyTest.Wpf.Services;
 using OxyPlot;
@@ -24,7 +21,6 @@ namespace DustEfficiencyTest.Wpf.ViewModels;
 public sealed partial class HistoryViewModel : ObservableObject, IDisposable
 {
     private const int SamplePageSize = 500;
-    private static readonly UTF8Encoding CsvEncoding = new(encoderShouldEmitUTF8Identifier: true);
     private static readonly SolidColorBrush PositiveDeviationBrush = CreateFrozenBrush("#7EE787");
     private static readonly SolidColorBrush NegativeDeviationBrush = CreateFrozenBrush("#FF7B72");
 
@@ -97,8 +93,8 @@ public sealed partial class HistoryViewModel : ObservableObject, IDisposable
     [NotifyPropertyChangedFor(nameof(CanPreviousSamplePage))]
     [NotifyPropertyChangedFor(nameof(CanNextSamplePage))]
     [NotifyCanExecuteChangedFor(nameof(LoadSelectedSessionCommand))]
-    [NotifyCanExecuteChangedFor(nameof(ExportSelectedCsvCommand))]
     [NotifyCanExecuteChangedFor(nameof(ExportSelectedExcelCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ExportSelectedPdfCommand))]
     [NotifyCanExecuteChangedFor(nameof(AddSelectedTrialCommand))]
     [NotifyCanExecuteChangedFor(nameof(DeleteSelectedSessionCommand))]
     [NotifyPropertyChangedFor(nameof(IsCurrentSessionLoadedInMain))]
@@ -339,7 +335,6 @@ public sealed partial class HistoryViewModel : ObservableObject, IDisposable
 
         OnPropertyChanged(nameof(HasBatchSelection));
         OnPropertyChanged(nameof(SelectionCountText));
-        BatchExportCsvCommand.NotifyCanExecuteChanged();
         BatchAddTrialsCommand.NotifyCanExecuteChanged();
         BatchDeleteCommand.NotifyCanExecuteChanged();
     }
@@ -609,7 +604,6 @@ public sealed partial class HistoryViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(SelectionCountText));
         OnPropertyChanged(nameof(HasNoVisibleSessions));
         OnPropertyChanged(nameof(ResultCountText));
-        BatchExportCsvCommand.NotifyCanExecuteChanged();
         BatchAddTrialsCommand.NotifyCanExecuteChanged();
         BatchDeleteCommand.NotifyCanExecuteChanged();
         VisibleSessionsRebuilt?.Invoke(this, EventArgs.Empty);
@@ -889,24 +883,6 @@ public sealed partial class HistoryViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand(CanExecute = nameof(HasSelectedSession))]
-    private async Task ExportSelectedCsvAsync()
-    {
-        if (SelectedSession is null)
-        {
-            return;
-        }
-
-        var session = SelectedSession;
-        var exported = await _mainViewModel.ExportHistorySessionByIdAsync(session.Id, isExcel: false).ConfigureAwait(false);
-        await _dispatcher.InvokeAsync(() =>
-            SetStatus(
-                exported
-                    ? $"已导出“{session.SessionName}”为 CSV。"
-                    : $"已取消导出“{session.SessionName}”或无数据可导出。",
-                exported ? UiMessageSeverity.Info : UiMessageSeverity.Warning)).ConfigureAwait(false);
-    }
-
-    [RelayCommand(CanExecute = nameof(HasSelectedSession))]
     private async Task ExportSelectedExcelAsync()
     {
         if (SelectedSession is null)
@@ -915,11 +891,29 @@ public sealed partial class HistoryViewModel : ObservableObject, IDisposable
         }
 
         var session = SelectedSession;
-        var exported = await _mainViewModel.ExportHistorySessionByIdAsync(session.Id, isExcel: true).ConfigureAwait(false);
+        var exported = await _mainViewModel.ExportHistorySessionByIdAsync(session.Id).ConfigureAwait(false);
         await _dispatcher.InvokeAsync(() =>
             SetStatus(
                 exported
                     ? $"已导出“{session.SessionName}”为 Excel 报表。"
+                    : $"导出“{session.SessionName}”失败或无数据可导出。",
+                exported ? UiMessageSeverity.Info : UiMessageSeverity.Warning)).ConfigureAwait(false);
+    }
+
+    [RelayCommand(CanExecute = nameof(HasSelectedSession))]
+    private async Task ExportSelectedPdfAsync()
+    {
+        if (SelectedSession is null)
+        {
+            return;
+        }
+
+        var session = SelectedSession;
+        var exported = await _mainViewModel.ExportHistorySessionByIdAsync(session.Id, isPdf: true).ConfigureAwait(false);
+        await _dispatcher.InvokeAsync(() =>
+            SetStatus(
+                exported
+                    ? $"已导出“{session.SessionName}”为 PDF 报表。"
                     : $"导出“{session.SessionName}”失败或无数据可导出。",
                 exported ? UiMessageSeverity.Info : UiMessageSeverity.Warning)).ConfigureAwait(false);
     }
@@ -996,132 +990,6 @@ public sealed partial class HistoryViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void ToggleShowAllSamples() => ShowAllSamples = !ShowAllSamples;
 
-    [RelayCommand]
-    private async Task ExportFilteredSummaryCsvAsync()
-    {
-        var sessions = VisibleSessions.ToList();
-        if (sessions.Count == 0)
-        {
-            SetStatus("当前没有可导出的筛选结果。", UiMessageSeverity.Warning);
-            return;
-        }
-
-        var filePath = _dialogService.ShowSaveFileDialog(
-            "导出历史筛选清单",
-            "CSV 文件 (*.csv)|*.csv",
-            $"历史筛选清单_{DateTime.Now:yyyyMMdd_HHmmss}.csv");
-        if (string.IsNullOrWhiteSpace(filePath))
-        {
-            SetStatus("已取消导出筛选清单。", UiMessageSeverity.Warning);
-            return;
-        }
-
-        var sb = new StringBuilder();
-        sb.AppendLine("记录名称,开始时间,结束时间,模式,完成次数,目标次数,采样点,撒灰量(g),有效灰尘(g),除尘能力(%)");
-        foreach (var s in sessions)
-        {
-            sb.Append(CsvEscape(s.SessionName)).Append(',')
-              .Append(s.StartTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)).Append(',')
-              .Append(s.EndTime?.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) ?? string.Empty).Append(',')
-              .Append(FormatMode(s.TestMode)).Append(',')
-              .Append(s.CompletedCycleCount.ToString(CultureInfo.InvariantCulture)).Append(',')
-              .Append(s.TargetCycleCount.ToString(CultureInfo.InvariantCulture)).Append(',')
-              .Append(s.SampleCount.ToString(CultureInfo.InvariantCulture)).Append(',')
-              .Append(s.InitialDustWeight.ToString("F2", CultureInfo.InvariantCulture)).Append(',')
-              .Append(s.EffectiveDustWeight.ToString("F2", CultureInfo.InvariantCulture)).Append(',')
-              .Append(s.DustAbilityPercent.ToString("F2", CultureInfo.InvariantCulture))
-              .AppendLine();
-        }
-
-        try
-        {
-            await File.WriteAllTextAsync(filePath, sb.ToString(), CsvEncoding).ConfigureAwait(false);
-            await _dispatcher.InvokeAsync(() =>
-                StatusMessage = $"已导出筛选清单，共 {sessions.Count} 条记录至 {filePath}。").ConfigureAwait(false);
-        }
-        catch (Exception ex)
-        {
-            await _dispatcher.InvokeAsync(() =>
-            {
-                SetStatus($"导出筛选清单失败：{ex.Message}", UiMessageSeverity.Error);
-                _dialogService.ShowError("导出失败", ex.Message);
-            }).ConfigureAwait(false);
-        }
-    }
-
-    [RelayCommand(CanExecute = nameof(HasBatchSelection))]
-    private async Task BatchExportCsvAsync()
-    {
-        var sessions = SelectedSessions.ToList();
-        if (sessions.Count == 0)
-        {
-            return;
-        }
-
-        var filePath = _dialogService.ShowSaveFileDialog(
-            "批量导出采样明细",
-            "CSV 文件 (*.csv)|*.csv",
-            $"历史采样明细_{sessions.Count}条_{DateTime.Now:yyyyMMdd_HHmmss}.csv");
-        if (string.IsNullOrWhiteSpace(filePath))
-        {
-            SetStatus("已取消批量导出。", UiMessageSeverity.Warning);
-            return;
-        }
-
-        try
-        {
-            var sb = new StringBuilder();
-            var defaultWeighingTitles = DataExportService.GetWeighingTitles(TestMode.Carpet);
-            sb.Append("记录名称,开始时间,模式,序号,采集次数,触发,距离,起始位置,结束位置,压力,电压,电流,功率,电子秤,")
-              .Append(defaultWeighingTitles.Step1Title).Append(',')
-              .Append(defaultWeighingTitles.Step2Title).Append(',')
-              .Append(defaultWeighingTitles.Step3Title)
-              .AppendLine();
-            var totalSamples = 0;
-            foreach (var session in sessions)
-            {
-                var (_, samples) = await _repository.GetSessionSamplesAsync(session.Id).ConfigureAwait(false);
-                var validSamples = samples.Where(sample => sample.IsInPositionRange).ToList();
-                totalSamples += validSamples.Count;
-                var weighingTexts = DataExportService.ResolveWeighingTexts(session, samples);
-                foreach (var s in validSamples)
-                {
-                    sb.Append(CsvEscape(session.SessionName)).Append(',')
-                      .Append(session.StartTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)).Append(',')
-                      .Append(FormatMode(session.TestMode)).Append(',')
-                      .Append(s.SampleIndex.ToString(CultureInfo.InvariantCulture)).Append(',')
-                      .Append(s.CycleNumber.ToString(CultureInfo.InvariantCulture)).Append(',')
-                      .Append(s.TriggerValue.ToString(CultureInfo.InvariantCulture)).Append(',')
-                      .Append(s.Distance.ToString(CultureInfo.InvariantCulture)).Append(',')
-                      .Append(s.StartPosition.ToString(CultureInfo.InvariantCulture)).Append(',')
-                      .Append(s.EndPosition.ToString(CultureInfo.InvariantCulture)).Append(',')
-                      .Append(s.Pressure.ToString("F4", CultureInfo.InvariantCulture)).Append(',')
-                      .Append(s.Voltage.ToString("F4", CultureInfo.InvariantCulture)).Append(',')
-                      .Append(s.Current.ToString("F4", CultureInfo.InvariantCulture)).Append(',')
-                      .Append(s.Power.ToString("F4", CultureInfo.InvariantCulture)).Append(',')
-                      .Append(s.ScaleWeight.ToString("F4", CultureInfo.InvariantCulture)).Append(',')
-                      .Append(weighingTexts[0]).Append(',')
-                      .Append(weighingTexts[1]).Append(',')
-                      .Append(weighingTexts[2])
-                      .AppendLine();
-                }
-            }
-
-            await File.WriteAllTextAsync(filePath, sb.ToString(), CsvEncoding).ConfigureAwait(false);
-            await _dispatcher.InvokeAsync(() =>
-                StatusMessage = $"已批量导出 {sessions.Count} 条记录、共 {totalSamples} 个有效区间内采样点至 {filePath}。")
-                .ConfigureAwait(false);
-        }
-        catch (Exception ex)
-        {
-            await _dispatcher.InvokeAsync(() =>
-            {
-                SetStatus($"批量导出失败：{ex.Message}", UiMessageSeverity.Error);
-                _dialogService.ShowError("导出失败", ex.Message);
-            }).ConfigureAwait(false);
-        }
-    }
-
     [RelayCommand(CanExecute = nameof(HasBatchSelection))]
     private void BatchAddTrials()
     {
@@ -1165,11 +1033,6 @@ public sealed partial class HistoryViewModel : ObservableObject, IDisposable
 
     private static bool TryParsePercent(string text, out double value) =>
         double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out value);
-
-    private static string CsvEscape(string value) =>
-        value.Contains(',') || value.Contains('"') || value.Contains('\n')
-            ? "\"" + value.Replace("\"", "\"\"") + "\""
-            : value;
 
     private static SolidColorBrush CreateFrozenBrush(string hex)
     {

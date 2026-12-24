@@ -48,8 +48,8 @@
     <mah:MetroWindow.InputBindings>
         <KeyBinding Key="F5" Command="{Binding RefreshCommand}" />
         <KeyBinding Key="L" Modifiers="Control" Command="{Binding LoadSelectedSessionCommand}" />
-        <KeyBinding Key="E" Modifiers="Control" Command="{Binding ExportSelectedCsvCommand}" />
         <KeyBinding Key="E" Modifiers="Control+Shift" Command="{Binding ExportSelectedExcelCommand}" />
+        <KeyBinding Key="P" Modifiers="Control+Shift" Command="{Binding ExportSelectedPdfCommand}" />
         <KeyBinding Key="Delete" Modifiers="Control" Command="{Binding DeleteSelectedSessionCommand}" />
     </mah:MetroWindow.InputBindings>
 
@@ -201,7 +201,6 @@
                         <ColumnDefinition Width="16" />
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <TextBlock Grid.Column="0" Text="开始日期" Style="{StaticResource FilterLabelStyle}" Margin="0,0,4,0" />
                     <DatePicker Grid.Column="1"
@@ -242,14 +241,6 @@
                               FontSize="11"
                               VerticalAlignment="Center"
                               Margin="0,0,8,0" />
-                    <Button Grid.Column="14"
-                            Content="导出筛选清单"
-                            Command="{Binding ExportFilteredSummaryCsvCommand}"
-                            Style="{StaticResource SecondaryButtonStyle}"
-                            MinHeight="28"
-                            Padding="8,3"
-                            FontSize="11"
-                            ToolTip="将当前筛选出的记录汇总导出为 CSV" />
                 </Grid>
 
                 <TextBlock Text="{Binding FilterValidationText, Mode=OneWay}"
@@ -368,10 +359,10 @@
                             <ContextMenu DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
                                 <MenuItem Header="加载曲线 (Ctrl+L)"
                                           Command="{Binding LoadSelectedSessionCommand}" />
-                                <MenuItem Header="导出 CSV"
-                                          Command="{Binding ExportSelectedCsvCommand}" />
                                 <MenuItem Header="导出 Excel 报表"
                                           Command="{Binding ExportSelectedExcelCommand}" />
+                                <MenuItem Header="导出 PDF 报表"
+                                          Command="{Binding ExportSelectedPdfCommand}" />
                                 <Separator />
                                 <MenuItem Header="计入标准评定"
                                           Command="{Binding AddSelectedTrialCommand}" />
@@ -730,11 +721,6 @@
                     <StackPanel Orientation="Horizontal"
                                 Margin="0,0,8,3"
                                 Visibility="{Binding HasBatchSelection, Converter={StaticResource BoolToVisibilityConverter}}">
-                        <Button Content="批量导出明细"
-                                Command="{Binding BatchExportCsvCommand}"
-                                Style="{StaticResource SecondaryButtonStyle}"
-                                Margin="0,0,6,0"
-                                ToolTip="将多选记录的采样明细合并导出为一个 CSV 文件" />
                         <Button Content="批量计入评定"
                                 Command="{Binding BatchAddTrialsCommand}"
                                 Style="{StaticResource SecondaryButtonStyle}"
@@ -751,16 +737,16 @@
                             Style="{StaticResource PrimaryButtonStyle}"
                             Margin="0,0,6,3"
                             ToolTip="将选中记录加载到主界面曲线 (Ctrl+L)" />
-                    <Button Content="导出 CSV"
-                            Command="{Binding ExportSelectedCsvCommand}"
-                            Style="{StaticResource SecondaryButtonStyle}"
-                            Margin="0,0,6,3"
-                            ToolTip="导出选中历史记录为 CSV (Ctrl+E)" />
                     <Button Content="导出 Excel"
                             Command="{Binding ExportSelectedExcelCommand}"
                             Style="{StaticResource SuccessButtonStyle}"
                             Margin="0,0,6,3"
                             ToolTip="导出选中历史记录到 Excel 模板报表 (Ctrl+Shift+E)" />
+                    <Button Content="导出 PDF"
+                            Command="{Binding ExportSelectedPdfCommand}"
+                            Style="{StaticResource SuccessButtonStyle}"
+                            Margin="0,0,6,3"
+                            ToolTip="导出选中历史记录到 PDF 报表 (Ctrl+Shift+P)" />
                     <Button Content="计入标准评定"
                             Command="{Binding AddSelectedTrialCommand}"
                             Style="{StaticResource SecondaryButtonStyle}"

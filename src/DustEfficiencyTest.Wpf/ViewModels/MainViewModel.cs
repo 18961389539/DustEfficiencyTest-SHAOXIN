@@ -24,6 +24,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     private const int ReconnectDelaySeconds = 2;
     private const int PersistenceBatchSize = 50;
     public const int MainHistoryMaxDisplayCount = 10;
+    private readonly object _activityLogSync = new();
 
     private static readonly OxyColor[] CycleColors =
     {
@@ -719,8 +720,8 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     [NotifyPropertyChangedFor(nameof(IsChartEmpty))]
     [NotifyPropertyChangedFor(nameof(ChartEmptyStateTitle))]
     [NotifyPropertyChangedFor(nameof(ChartEmptyStateDetail))]
-    [NotifyCanExecuteChangedFor(nameof(ExportCsvCommand))]
     [NotifyCanExecuteChangedFor(nameof(ExportExcelCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ExportPdfCommand))]
     private int _collectedSampleCount;
 
     [ObservableProperty]
@@ -833,8 +834,8 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasSelectedHistorySelection))]
     [NotifyCanExecuteChangedFor(nameof(LoadHistorySessionCommand))]
-    [NotifyCanExecuteChangedFor(nameof(ExportHistoryCsvCommand))]
     [NotifyCanExecuteChangedFor(nameof(ExportHistoryExcelCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ExportHistoryPdfCommand))]
     [NotifyCanExecuteChangedFor(nameof(DeleteHistorySessionCommand))]
     [NotifyCanExecuteChangedFor(nameof(AddSelectedHistoryTrialCommand))]
     private TestSessionSummary? _selectedHistorySession;
@@ -2386,15 +2387,15 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     }
 
     [RelayCommand(CanExecute = nameof(CanExportCurrent))]
-    private async Task ExportCsvAsync()
+    private async Task ExportExcelAsync()
     {
-        await ExportSessionInternalAsync(_activeSessionSummary, _activeSamples.ToList(), isExcel: false);
+        await ExportSessionInternalAsync(_activeSessionSummary, _activeSamples.ToList(), isPdf: false);
     }
 
     [RelayCommand(CanExecute = nameof(CanExportCurrent))]
-    private async Task ExportExcelAsync()
+    private async Task ExportPdfAsync()
     {
-        await ExportSessionInternalAsync(_activeSessionSummary, _activeSamples.ToList(), isExcel: true);
+        await ExportSessionInternalAsync(_activeSessionSummary, _activeSamples.ToList(), isPdf: true);
     }
 
     private bool CanExportCurrent() => CollectedSampleCount > 0;
@@ -2454,29 +2455,29 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     }
 
     [RelayCommand(CanExecute = nameof(HasSelectedHistory))]
-    private async Task ExportHistoryCsvAsync()
-    {
-        if (SelectedHistorySession is not null)
-        {
-            await ExportHistorySessionByIdAsync(SelectedHistorySession.Id, isExcel: false);
-        }
-    }
-
-    [RelayCommand(CanExecute = nameof(HasSelectedHistory))]
     private async Task ExportHistoryExcelAsync()
     {
         if (SelectedHistorySession is not null)
         {
-            await ExportHistorySessionByIdAsync(SelectedHistorySession.Id, isExcel: true);
+            await ExportHistorySessionByIdAsync(SelectedHistorySession.Id);
         }
     }
 
-    /// <summary>导出历史会话；返回是否实际完成导出（取消或失败返回 false）。</summary>
-    public async Task<bool> ExportHistorySessionByIdAsync(int sessionId, bool isExcel)
+    [RelayCommand(CanExecute = nameof(HasSelectedHistory))]
+    private async Task ExportHistoryPdfAsync()
+    {
+        if (SelectedHistorySession is not null)
+        {
+            await ExportHistorySessionByIdAsync(SelectedHistorySession.Id, isPdf: true);
+        }
+    }
+
+    /// <summary>导出历史会话为 Excel 或 PDF 报表；返回是否实际完成导出（失败返回 false）。</summary>
+    public async Task<bool> ExportHistorySessionByIdAsync(int sessionId, bool isPdf = false)
     {
         var (session, samples) = await _repository.GetSessionSamplesAsync(sessionId);
         return session is not null
-            && await ExportSessionInternalAsync(session, samples, isExcel);
+            && await ExportSessionInternalAsync(session, samples, isPdf);
     }
 
     [RelayCommand(CanExecute = nameof(HasSelectedHistory))]
@@ -2607,7 +2608,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     private async Task<bool> ExportSessionInternalAsync(
         TestSessionSummary? session,
         IReadOnlyList<MeasurementSample> samples,
-        bool isExcel)
+        bool isPdf)
     {
         var validSamples = samples.Where(s => s.IsInPositionRange).ToList();
         if (validSamples.Count == 0)
@@ -2622,28 +2623,19 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
         var summary = ApplyCurrentProfileToSummary(
             session ?? BuildFallbackSummary(validSamples.Count));
-        string? filePath;
-        if (isExcel)
-        {
-            filePath = DataExportService.CreateUniqueReportPath(
-                ResolveReportOutputDirectory(),
-                DateTime.Now);
-        }
-        else
-        {
-            filePath = _dialogService.ShowSaveFileDialog(
-                "导出为 CSV",
-                "CSV 文件 (*.csv)|*.csv",
-                $"{summary.SessionName}.csv");
-            if (string.IsNullOrWhiteSpace(filePath))
-            {
-                return false;
-            }
-        }
+        var filePath = DataExportService.CreateUniqueReportPath(
+            ResolveReportOutputDirectory(),
+            DateTime.Now,
+            isPdf ? ".pdf" : ".xlsx");
+        var formatName = isPdf ? "PDF" : "Excel";
 
         try
         {
-            if (isExcel)
+            if (isPdf)
+            {
+                await _exportService.ExportToPdfAsync(filePath, summary, validSamples);
+            }
+            else
             {
                 await _exportService.ExportToExcelAsync(
                     filePath,
@@ -2651,16 +2643,12 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
                     validSamples,
                     templateFilePath: ResolveReportTemplatePath());
             }
-            else
-            {
-                await _exportService.ExportToCsvAsync(filePath, summary, validSamples);
-            }
 
             SetStatusMessage(
                 $"已导出 {validSamples.Count} 条有效区间内数据至 {filePath}",
                 UiMessageSeverity.Info);
-            AppendLog($"导出成功: {filePath}");
-            if (isExcel && OpenReportAfterExport)
+            AppendLog($"{formatName} 报表导出成功: {filePath}");
+            if (OpenReportAfterExport)
             {
                 try
                 {
@@ -2676,11 +2664,11 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
                         UiMessageSeverity.Warning);
                 }
             }
-            else if (!isExcel)
+            else
             {
                 _dialogService.ShowInfo(
                     "导出成功",
-                    $"成功导出 {samples.Count} 条测试数据！\n路径: {filePath}");
+                    $"{formatName} 报表已导出，共 {validSamples.Count} 条有效区间内数据！\n路径: {filePath}");
             }
 
             return true;
@@ -4046,33 +4034,44 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     private void AppendLog(string message, UiMessageSeverity severity = UiMessageSeverity.Info)
     {
-        ActivityLogs.Insert(0, new ActivityLogEntry(DateTime.Now, severity, message));
-        if (ActivityLogs.Count > 100)
+        lock (_activityLogSync)
         {
-            ActivityLogs.RemoveAt(ActivityLogs.Count - 1);
-        }
+            ActivityLogs.Insert(0, new ActivityLogEntry(DateTime.Now, severity, message));
+            if (ActivityLogs.Count > 100)
+            {
+                ActivityLogs.RemoveAt(ActivityLogs.Count - 1);
+            }
 
-        RebuildVisibleActivityLogs();
+            RebuildVisibleActivityLogs();
+        }
     }
 
     private void RebuildVisibleActivityLogs()
     {
-        IEnumerable<ActivityLogEntry> entries = ActivityLogs;
-        entries = SelectedActivityLogFilter switch
+        // 先快照再遍历：ActivityLogs 可能同时被采集线程或后台持久化回调修改（AppendLog），
+        // 直接枚举 ObservableCollection 会抛出“Collection was modified”。
+        lock (_activityLogSync)
         {
-            "信息" => entries.Where(entry => entry.Severity == UiMessageSeverity.Info),
-            "警告" => entries.Where(entry => entry.Severity == UiMessageSeverity.Warning),
-            "错误" => entries.Where(entry => entry.Severity == UiMessageSeverity.Error),
-            _ => entries
-        };
+            var snapshot = ActivityLogs.ToArray();
+            var filter = SelectedActivityLogFilter;
+            VisibleActivityLogs.Clear();
+            foreach (var entry in snapshot)
+            {
+                var matched = filter switch
+                {
+                    "信息" => entry.Severity == UiMessageSeverity.Info,
+                    "警告" => entry.Severity == UiMessageSeverity.Warning,
+                    "错误" => entry.Severity == UiMessageSeverity.Error,
+                    _ => true
+                };
+                if (matched)
+                {
+                    VisibleActivityLogs.Add(entry);
+                }
+            }
 
-        VisibleActivityLogs.Clear();
-        foreach (var entry in entries)
-        {
-            VisibleActivityLogs.Add(entry);
+            OnPropertyChanged(nameof(ActivityLogResultCountText));
         }
-
-        OnPropertyChanged(nameof(ActivityLogResultCountText));
     }
 
     private void QueuePersistence(Func<Task> operation)

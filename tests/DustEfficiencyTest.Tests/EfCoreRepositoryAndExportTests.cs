@@ -109,7 +109,7 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
     }
 
     [Fact]
-    public async Task ExportService_WritesValidCsvAndExcelFiles()
+    public async Task ExportService_WritesValidExcelFile()
     {
         var exportService = new DataExportService();
         var session = new TestSessionSummary(
@@ -140,23 +140,12 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
             new(2, new DateTime(2026, 12, 8, 11, 0, 0, 200), 200.0, 1, 100, 130.75f, 222.0f, 9.0f, 2.00f, 2, 50, 12.6f, 20, 400)
         };
 
-        var csvPath = Path.Combine(_tempDir, "export.csv");
-        await exportService.ExportToCsvAsync(csvPath, session, samples);
-        var csvLines = await File.ReadAllLinesAsync(csvPath);
-        Assert.Equal(3, csvLines.Length);
-        Assert.DoesNotContain(csvLines, line => line.StartsWith("#"));
-        Assert.Equal(
-            "触发,距离,起始位置,结束位置,压力,电压,电流,功率,电子秤(串口),施加灰尘重量（g）,尘桶净重（g）,吸尘后尘桶重量（g）",
-            csvLines[0]);
-        Assert.Equal("1,50,20,400,110.2500,220.0000,8.5000,1.8700,11.2000,0.00,11.20,12.60", csvLines[1]);
-        Assert.Equal("1,100,20,400,130.7500,222.0000,9.0000,2.0000,12.6000,0.00,11.20,12.60", csvLines[2]);
-
         var xlsxPath = Path.Combine(_tempDir, "export.xlsx");
         await exportService.ExportToExcelAsync(xlsxPath, session, samples);
         Assert.True(File.Exists(xlsxPath));
 
         using var wb = new XLWorkbook(xlsxPath);
-        var reportSheet = wb.Worksheet("60312测试记录");
+        var reportSheet = wb.Worksheet("能效测试_验证");
         Assert.Equal("能效测试_验证", reportSheet.Cell("R2").GetString());
         Assert.Equal("吸尘器吸尘能力测试", reportSheet.Cell("D8").GetString());
         Assert.Equal(20.0, reportSheet.Cell("L9").GetValue<double>(), precision: 2);
@@ -252,7 +241,7 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         await exportService.ExportToExcelAsync(xlsxPath, session, samples);
 
         using var wb = new XLWorkbook(xlsxPath);
-        var reportSheet = wb.Worksheet("60312测试记录");
+        var reportSheet = wb.Worksheet("能效测试_6周期");
 
         // Footer row 42 label must remain intact and row 41 must hold the last resampled point of Cycle 1
         Assert.Equal("能耗：", reportSheet.Cell("B42").GetString());
@@ -307,7 +296,7 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         await exportService.ExportToExcelAsync(xlsxPath, session, samples);
 
         using var wb = new XLWorkbook(xlsxPath);
-        var reportSheet = wb.Worksheet("60312测试记录");
+        var reportSheet = wb.Worksheet("称重测试_001");
         Assert.Equal(1.41, reportSheet.Cell("D47").GetValue<double>(), precision: 2);
         Assert.Equal(407.80, reportSheet.Cell("H47").GetValue<double>(), precision: 2);
         Assert.Equal(409.22, reportSheet.Cell("L47").GetValue<double>(), precision: 2);
@@ -423,7 +412,7 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
     }
 
     [Fact]
-    public async Task ExportService_ExcludesOutOfPositionRangeSamplesFromCsvAndExcel()
+    public async Task ExportService_ExcludesOutOfPositionRangeSamplesFromExcel()
     {
         var exportService = new DataExportService();
         var session = new TestSessionSummary(
@@ -457,13 +446,6 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
             new(5, new DateTime(2026, 12, 24, 10, 0, 0, 200), 200.0, 1, 250, 130.75f, 222f, 9f, 2000f, 2, 200, 12.6f, 20, 400)
         };
 
-        var csvPath = Path.Combine(_tempDir, "valid_only.csv");
-        await exportService.ExportToCsvAsync(csvPath, session, samples);
-        var csvLines = await File.ReadAllLinesAsync(csvPath);
-        Assert.Equal(3, csvLines.Length);
-        Assert.StartsWith("1,100,20,400,120.2500", csvLines[1]);
-        Assert.StartsWith("1,250,20,400,130.7500", csvLines[2]);
-
         var xlsxPath = Path.Combine(_tempDir, "valid_only.xlsx");
         await exportService.ExportToExcelAsync(xlsxPath, session, samples);
         using var wb = new XLWorkbook(xlsxPath);
@@ -478,7 +460,7 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         Assert.Equal(11.2, detailSheet.Cell(2, 16).GetValue<double>(), precision: 2);
         Assert.Equal(12.6, detailSheet.Cell(3, 17).GetValue<double>(), precision: 2);
 
-        var reportSheet = wb.Worksheet("60312测试记录");
+        var reportSheet = wb.Worksheet("有效区间过滤验证");
         Assert.Equal(100.0, reportSheet.Cell("C16").GetValue<double>(), precision: 2);
         Assert.Equal(250.0, reportSheet.Cell("G16").GetValue<double>(), precision: 2);
         Assert.Equal(0.3, reportSheet.Cell("D45").GetValue<double>(), precision: 1);
@@ -528,7 +510,7 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         await exportService.ExportToExcelAsync(xlsxPath, session, samples);
         using var wb = new XLWorkbook(xlsxPath);
         var detailSheet = wb.Worksheet("原始数据明细");
-        var reportSheet = wb.Worksheet("60312测试记录");
+        var reportSheet = wb.Worksheet("三次称重明细验证");
 
         Assert.Equal("施加灰尘重量（g）", detailSheet.Cell(1, 15).GetString());
         Assert.Equal("干布净重（g）", detailSheet.Cell(1, 16).GetString());
@@ -568,6 +550,386 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         await repo.EnsureInitializedAsync();
         var customized = await repo.GetOrCreateSettingsAsync();
         Assert.Equal(_tempDir, customized.ReportOutputDirectory);
+    }
+
+    [Fact]
+    public async Task ExportService_Pdf_ContainsReportContent()
+    {
+        var exportService = new DataExportService();
+        var session = new TestSessionSummary(
+            Id: 6,
+            SessionName: "能效测试_PDF",
+            StartTime: new DateTime(2026, 12, 24, 19, 0, 0),
+            EndTime: new DateTime(2026, 12, 24, 19, 0, 1),
+            SampleIntervalMs: 100,
+            PlcIp: "192.168.6.6",
+            PlcPort: 502,
+            TriggerAddress: "D3002",
+            DistanceAddress: "D3004",
+            PressureAddress: "D3006",
+            VoltageAddress: "D3008",
+            CurrentAddress: "D3010",
+            PowerAddress: "D3012",
+            SampleCount: 3,
+            CycleCountAddress: "D3000",
+            TargetCycleCount: 2,
+            CompletedCycleCount: 2,
+            ScaleAddress: "D3014",
+            StartPositionAddress: "D3016",
+            EndPositionAddress: "D3018",
+            DustWeight: 1.41f,
+            BinEmptyWeight: 407.80f,
+            BinAfterWeight: 409.22f,
+            TestMode: TestMode.Carpet,
+            BrushWidthMillimeters: 280f,
+            CreviceLengthMeters: 1f);
+
+        var samples = new List<MeasurementSample>
+        {
+            new(1, new DateTime(2026, 12, 24, 19, 0, 0, 100), 100.0, 1, 100, 120.25f, 220.0f, 8.5f, 1.87f, 1, 100, 11.2f, 20, 400),
+            new(2, new DateTime(2026, 12, 24, 19, 0, 0, 200), 200.0, 1, 400, 130.75f, 222.0f, 9.0f, 2.00f, 1, 200, 12.6f, 20, 400),
+            new(3, new DateTime(2026, 12, 24, 19, 0, 0, 300), 250.0, 1, 250, 999f, 999f, 9.0f, 9.00f, 2, 250, 999f, 20, 400),
+            new(4, new DateTime(2026, 12, 24, 19, 0, 0, 400), 50.0, 1, 50, 999f, 999f, 9.0f, 9.00f, 2, 50, 999f, 20, 400)
+        };
+
+        var pdfPath = Path.Combine(_tempDir, "export.pdf");
+        await exportService.ExportToPdfAsync(pdfPath, session, samples);
+
+        Assert.True(File.Exists(pdfPath));
+        var bytes = await File.ReadAllBytesAsync(pdfPath);
+        Assert.True(bytes.Length > 1000);
+        Assert.Equal("%PDF-", System.Text.Encoding.ASCII.GetString(bytes, 0, 5));
+
+        // 基本完整性检查：包含 PDF 目录与页面对象
+        var text = System.Text.Encoding.Latin1.GetString(bytes);
+        Assert.Contains("/Type /Catalog", text);
+        Assert.Contains("/Type /Page", text);
+
+        // PDF 中的「压灰次数」固定为 0（与 Excel 一致），不应误用吸灰次数 2；单位写法与 Excel 一致为 Hz
+        var programRows = PdfReportBuilder.BuildProgramInfoRows(
+            new DataExportService.HeaderSummary(
+                StartPosition: 20,
+                EndPosition: 400,
+                Length: 380,
+                VacuumCount: 2,
+                MaxPower: 2f,
+                AveragePower: 1.9f,
+                LatestVoltage: 222f,
+                AverageVoltage: 221f));
+        Assert.Equal(new[] { "撒灰", "0.00", "0.00", "0" }, programRows[0]);
+        Assert.Equal(new[] { "压灰", "0.00", "0", "0" }, programRows[1]);
+        Assert.Equal(new[] { "吸灰", "20.00", "380.00", "2" }, programRows[2]);
+        Assert.Equal("工作频率（Hz）", PdfReportBuilder.ElectricalHeaders[1]);
+
+        // PDF 明细表列头：已移除「采集次数」「触发」「电子秤 (串口)」，只保留其余 10 列
+        var detailHeaders = PdfReportBuilder.GetRawDetailHeaders();
+        Assert.Equal(
+            new[] { "序号", "采集时间", "本次相对时间 (ms)", "距离", "起始位置", "结束位置", "移动阻力", "电压", "电流", "功率" },
+            detailHeaders);
+        Assert.DoesNotContain("采集次数", detailHeaders);
+        Assert.DoesNotContain("触发", detailHeaders);
+        Assert.DoesNotContain("电子秤 (串口)", detailHeaders);
+
+        // PDF 中的功率曲线：每个周期一条折线（polyline）+ 数据点标记，图例与坐标轴标题齐全
+        var validSamples = samples.Where(s => s.IsInPositionRange).ToList();
+        var chartSvg = PdfReportBuilder.BuildPowerChartSvg(validSamples);
+        Assert.Contains("<svg", chartSvg);
+        Assert.Contains("功率曲线（W）", chartSvg);
+        Assert.Contains("位置（mm）", chartSvg);
+        Assert.Contains("周期1功率", chartSvg);
+        Assert.Contains("周期2功率", chartSvg);
+        Assert.DoesNotContain("周期3功率", chartSvg);
+        Assert.Contains("<polyline", chartSvg);
+
+        // 大量采样点：多页 + 跨页表格 + 全部 6 个周期都出现在图表图例中
+        var manySamples = Enumerable.Range(1, 120)
+            .Select(i => new MeasurementSample(
+                SampleIndex: i,
+                Timestamp: new DateTime(2026, 12, 24, 19, 0, 0).AddMilliseconds(i * 100),
+                ElapsedMs: i * 100.0,
+                TriggerValue: 1,
+                Distance: 21 + (i * 7) % 450,
+                Pressure: 100 + i * 0.5f,
+                Voltage: 220f + i * 0.1f,
+                Current: 8f + i * 0.01f,
+                Power: 1.5f + i * 0.01f,
+                CycleNumber: i % 6 + 1,
+                CycleElapsedMs: i * 100.0,
+                ScaleWeight: 10f + i * 0.05f,
+                StartPosition: 20,
+                EndPosition: 480))
+            .ToList();
+        var manyPdfPath = Path.Combine(_tempDir, "export_many.pdf");
+        await exportService.ExportToPdfAsync(manyPdfPath, session, manySamples);
+        var manyBytes = await File.ReadAllBytesAsync(manyPdfPath);
+        Assert.True(manyBytes.Length > bytes.Length);
+
+        // 6 个周期的图表：图例包含周期 1~6
+        var manyChartSvg = PdfReportBuilder.BuildPowerChartSvg(manySamples);
+        for (var cycle = 1; cycle <= 6; cycle++)
+        {
+            Assert.Contains($"周期{cycle}功率", manyChartSvg);
+        }
+
+        Assert.DoesNotContain("周期7功率", manyChartSvg);
+    }
+
+    [Fact]
+    public async Task ExportService_ExcelReport_HasNoTemplateDefects()
+    {
+        var exportService = new DataExportService();
+        var session = new TestSessionSummary(
+            Id: 7,
+            SessionName: "能效测试_模板缺陷验证",
+            StartTime: new DateTime(2026, 12, 24, 19, 0, 0),
+            EndTime: new DateTime(2026, 12, 24, 19, 0, 10),
+            SampleIntervalMs: 100,
+            PlcIp: "192.168.6.6",
+            PlcPort: 502,
+            TriggerAddress: "D3002",
+            DistanceAddress: "D3004",
+            PressureAddress: "D3006",
+            VoltageAddress: "D3008",
+            CurrentAddress: "D3010",
+            PowerAddress: "D3012",
+            SampleCount: 10,
+            CycleCountAddress: "D3000",
+            TargetCycleCount: 10,
+            CompletedCycleCount: 10,
+            ScaleAddress: "D3014",
+            StartPositionAddress: "D3016",
+            EndPositionAddress: "D3018",
+            TestMode: TestMode.Carpet);
+
+        var samples = new List<MeasurementSample>();
+        long index = 0;
+        for (var cycle = 1; cycle <= 10; cycle++)
+        {
+            for (var k = 0; k < 2; k++)
+            {
+                index++;
+                samples.Add(new MeasurementSample(
+                    SampleIndex: index,
+                    Timestamp: session.StartTime.AddMilliseconds(index * 100),
+                    ElapsedMs: index * 100,
+                    TriggerValue: 1,
+                    Distance: 510 + cycle * 10 + k,
+                    Pressure: 3.5f,
+                    Voltage: 0f,
+                    Current: 0f,
+                    Power: 100f + cycle,
+                    CycleNumber: cycle,
+                    CycleElapsedMs: 200 + k * 200,
+                    ScaleWeight: 0f,
+                    StartPosition: 500,
+                    EndPosition: 800));
+            }
+        }
+
+        var xlsxPath = Path.Combine(_tempDir, "template_defects.xlsx");
+        await exportService.ExportToExcelAsync(xlsxPath, session, samples);
+
+        using var wb = new XLWorkbook(xlsxPath);
+        var report = wb.Worksheet("能效测试_模板缺陷验证");
+        var detail = wb.Worksheet("原始数据明细");
+
+        // 1) 模板残留的空 Sheet2 已移除；主表名改为实际会话名（不再是模板默认的「60312测试记录」）
+        Assert.Equal(2, wb.Worksheets.Count);
+        Assert.DoesNotContain(wb.Worksheets, ws => ws.Name == "Sheet2");
+        Assert.Equal("能效测试_模板缺陷验证", report.Name);
+        Assert.Equal("原始数据明细", detail.Name);
+        Assert.EndsWith("能效测试_模板缺陷验证!$B$2:$AO$71", printAreaText(report), StringComparison.OrdinalIgnoreCase);
+
+        // 2) 标题不再带前导换行；单位写法与标签空格已修正
+        Assert.Equal("吸尘器吸尘能力测试记录", report.Cell("B2").GetString());
+        Assert.Equal("工作频率（Hz）", report.Cell("F11").GetString());
+        Assert.Equal("额定功率（W）", report.Cell("N11").GetString());
+        Assert.Equal("测试电压（V）", report.Cell("R11").GetString());
+
+        // 3) 周期 6~10 的样式、合并、列宽与周期 1~5 一致
+        foreach (var mergeRef in new[] { "V13:Y13", "Z13:AC13", "AD13:AG13", "AH13:AK13", "AL13:AO13" })
+        {
+            Assert.Contains(mergeRef, report.MergedRanges.Select(r => r.RangeAddress.ToString()));
+        }
+
+        // 周期 6（V~Y）的格式与周期 1（B~E）一致：时间列、位置列、功率列、移动阻力列
+        Assert.Equal(report.Cell("B16").Style.NumberFormat.Format, report.Cell("V16").Style.NumberFormat.Format);
+        Assert.Equal(report.Cell("C16").Style.NumberFormat.Format, report.Cell("W16").Style.NumberFormat.Format);
+        Assert.Equal(report.Cell("D16").Style.NumberFormat.Format, report.Cell("X16").Style.NumberFormat.Format);
+        Assert.Equal(report.Cell("E16").Style.NumberFormat.Format, report.Cell("Y16").Style.NumberFormat.Format);
+        Assert.Equal(report.Cell("D16").Style.Border.BottomBorder, report.Cell("X16").Style.Border.BottomBorder);
+        Assert.Equal(report.Cell("D16").Style.Alignment.Horizontal, report.Cell("X16").Style.Alignment.Horizontal);
+        Assert.Equal(report.Cell("C16").Style.Border.RightBorder, report.Cell("W16").Style.Border.RightBorder);
+        Assert.Equal(report.Column(4).Width, report.Column(24).Width, precision: 1);
+
+        // 4) 原始数据的时间列显示 1 位小数（0.0_），与明细的「本次相对时间 (ms)」精度一致
+        Assert.Equal("0.0_ ", report.Cell("B16").Style.NumberFormat.Format);
+        Assert.Equal("0.0_ ", report.Cell("V16").Style.NumberFormat.Format);
+        Assert.Equal("0.0_ ", report.Cell("AL16").Style.NumberFormat.Format);
+        Assert.Equal(200.0, report.Cell("B16").GetValue<double>(), precision: 1);
+        Assert.Equal(200.0, detail.Cell("D2").GetValue<double>(), precision: 1);
+        Assert.Equal(400.0, report.Cell("B17").GetValue<double>(), precision: 1);
+        Assert.Equal(400.0, detail.Cell("D3").GetValue<double>(), precision: 1);
+
+        // 5) 「吸灰总时间」覆盖全部 10 个周期（每个周期 0.4 s → 4.0 s）；
+        //    「累计时间1~5」按模板布局只列前 5 个周期（合计 2.0 s）
+        Assert.Equal(4.0, report.Cell("D45").GetValue<double>(), precision: 1);
+        Assert.Equal(2.0, report.Cell("D43").GetValue<double>() +
+            report.Cell("H43").GetValue<double>() +
+            report.Cell("L43").GetValue<double>() +
+            report.Cell("P43").GetValue<double>() +
+            report.Cell("T43").GetValue<double>(), precision: 1);
+
+        // 6) 周期 6~10 的列已写入数据且有边框
+        Assert.Equal("周期：6", report.Cell("V13").GetString());
+        Assert.Equal("周期：10", report.Cell("AL13").GetString());
+        Assert.Equal(570.0, report.Cell("W16").GetValue<double>(), precision: 1);
+
+        // 7) 图表数据源覆盖全部 10 个周期与实际数据区，且不再引用旧范围
+        using var zip = System.IO.Compression.ZipFile.OpenRead(xlsxPath);
+        var chartEntry = zip.GetEntry("xl/charts/chart1.xml")!;
+        using var reader = new StreamReader(chartEntry.Open());
+        var chartXml = await reader.ReadToEndAsync();
+        Assert.Contains("能效测试_模板缺陷验证!$C$16:$C$41", chartXml);
+        Assert.Contains("能效测试_模板缺陷验证!$D$16:$D$41", chartXml);
+        Assert.Contains("能效测试_模板缺陷验证!$AM$16:$AM$41", chartXml);
+        Assert.Contains("能效测试_模板缺陷验证!$AN$16:$AN$41", chartXml);
+        Assert.Contains("周期10功率", chartXml);
+        Assert.DoesNotContain("$C$16:$C$38", chartXml);
+
+        // 8) 打印区域扩展到 AO 列
+        var printArea = report.PageSetup.PrintAreas.First().RangeAddress.ToString();
+        Assert.EndsWith(":$AO$71", printArea, StringComparison.OrdinalIgnoreCase);
+
+        // 9) 明细表：表头加粗、列宽不再是默认窄列
+        Assert.True(detail.Cell(1, 1).Style.Font.Bold);
+        Assert.True(detail.Column(4).Width > 12);
+        Assert.Equal("移动阻力 (D3006)", detail.Cell(1, 10).GetString());
+
+        // 10) 图表坐标轴范围不再写死为 0~700 / 600~2400，而是按实际数据（位置 511~579、功率 101~110）计算
+        var axisMatches = System.Text.RegularExpressions.Regex.Matches(chartXml, "<c:(min|max) val=\"([^\"]+)\"");
+        var axisValues = axisMatches.Cast<System.Text.RegularExpressions.Match>()
+            .Select(m => double.Parse(m.Groups[2].Value, System.Globalization.CultureInfo.InvariantCulture))
+            .ToList();
+        Assert.DoesNotContain(700d, axisValues);
+        Assert.DoesNotContain(2400d, axisValues);
+        Assert.Contains(620d, axisValues); // 位置 520~611 → 520~620，步长 20
+        Assert.Contains(120d, axisValues); // 功率 101~110 → 0~120，步长 20
+        Assert.Contains("<c:majorUnit val=\"20\" />", chartXml);
+
+        // 11) Excel 主表不再残留模板示例数据：只有 10 个周期，第 36~41 行（模板中周期4/5的残留区）为空
+        for (var row = 36; row <= 41; row++)
+        {
+            foreach (var col in new[] { "B", "C", "D", "E", "N", "R" })
+            {
+                Assert.True(
+                    report.Cell($"{col}{row}").IsEmpty(),
+                    $"{col}{row} 应为空，实际为 {report.Cell($"{col}{row}").GetString()}");
+            }
+        }
+
+        // 12) idx/order 为顺序值（模板前两个系列原本写反）
+        Assert.Contains("<c:idx val=\"0\" />", chartXml);
+        Assert.Contains("<c:order val=\"0\" />", chartXml);
+        Assert.Contains("<c:idx val=\"9\" />", chartXml);
+        Assert.Contains("<c:order val=\"9\" />", chartXml);
+    }
+
+    [Fact]
+    public async Task ExportService_Excel_MoreThanTenCycles_ExtendsCyclesAndChartInsteadOfTruncating()
+    {
+        var exportService = new DataExportService();
+        var session = new TestSessionSummary(
+            Id: 8,
+            SessionName: "能效测试_15周期",
+            StartTime: new DateTime(2026, 12, 24, 20, 0, 0),
+            EndTime: new DateTime(2026, 12, 24, 20, 1, 0),
+            SampleIntervalMs: 100,
+            PlcIp: "192.168.6.6",
+            PlcPort: 502,
+            TriggerAddress: "D3002",
+            DistanceAddress: "D3004",
+            PressureAddress: "D3006",
+            VoltageAddress: "D3008",
+            CurrentAddress: "D3010",
+            PowerAddress: "D3012",
+            SampleCount: 30,
+            CycleCountAddress: "D3000",
+            TargetCycleCount: 15,
+            CompletedCycleCount: 15,
+            ScaleAddress: "D3014",
+            StartPositionAddress: "D3016",
+            EndPositionAddress: "D3018",
+            TestMode: TestMode.Carpet,
+            BrushWidthMillimeters: 280f,
+            CreviceLengthMeters: 1f);
+
+        var samples = new List<MeasurementSample>();
+        long index = 0;
+        for (var cycle = 1; cycle <= 15; cycle++)
+        {
+            for (var k = 0; k < 2; k++)
+            {
+                index++;
+                samples.Add(new MeasurementSample(
+                    SampleIndex: index,
+                    Timestamp: session.StartTime.AddMilliseconds(index * 100),
+                    ElapsedMs: index * 100,
+                    TriggerValue: 1,
+                    Distance: 300 + cycle * 10 + k,
+                    Pressure: 3.5f,
+                    Voltage: 220f,
+                    Current: 8f,
+                    Power: 100f + cycle,
+                    CycleNumber: cycle,
+                    CycleElapsedMs: 200 + k * 200,
+                    ScaleWeight: 0f,
+                    StartPosition: 250,
+                    EndPosition: 600));
+            }
+        }
+
+        var xlsxPath = Path.Combine(_tempDir, "fifteen_cycles.xlsx");
+        await exportService.ExportToExcelAsync(xlsxPath, session, samples);
+
+        using var wb = new XLWorkbook(xlsxPath);
+        var report = wb.Worksheet("能效测试_15周期");
+
+        // 周期 11~15 的标题、合并与数据都被写入，不再被截断在 10 个周期
+        Assert.Equal("周期：11", report.Cell("AP13").GetString());
+        Assert.Equal("周期：15", report.Cell("BF13").GetString());
+        Assert.Contains("AP13:AS13", report.MergedRanges.Select(r => r.RangeAddress.ToString()));
+        Assert.Contains("BF13:BI13", report.MergedRanges.Select(r => r.RangeAddress.ToString()));
+        Assert.Equal(300 + 11 * 10, report.Cell("AQ16").GetValue<double>(), precision: 0);
+        Assert.Equal(300 + 15 * 10, report.Cell("BG16").GetValue<double>(), precision: 0);
+        Assert.Equal(100 + 15, report.Cell("BH16").GetValue<double>(), precision: 0);
+        Assert.Equal(report.Column(4).Width, report.Column(61).Width, precision: 1);
+
+        using var zip = System.IO.Compression.ZipFile.OpenRead(xlsxPath);
+        var chartEntry = zip.GetEntry("xl/charts/chart1.xml")!;
+        using var reader = new StreamReader(chartEntry.Open());
+        var chartXml = await reader.ReadToEndAsync();
+        Assert.Contains("周期11功率", chartXml);
+        Assert.Contains("周期15功率", chartXml);
+        Assert.Equal(15, System.Text.RegularExpressions.Regex.Matches(chartXml, "<c:ser>").Count);
+
+        var printArea = printAreaText(report);
+        Assert.EndsWith("!$B$2:$BI$71", printArea, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string printAreaText(IXLWorksheet worksheet)
+    {
+        var area = worksheet.PageSetup.PrintAreas.First();
+        var range = area.RangeAddress.ToString();
+        if (string.IsNullOrEmpty(range))
+        {
+            range = string.Empty;
+        }
+
+        var sheetName = worksheet.Name;
+        return range.StartsWith(sheetName + "!", StringComparison.OrdinalIgnoreCase)
+            ? range
+            : $"{sheetName}!{range}";
     }
 
     public void Dispose()

@@ -316,19 +316,42 @@ public sealed class MainViewModelTests : IDisposable
         Assert.Equal(10, vm.HistorySessions[0].CompletedCycleCount);
         Assert.True(vm.HistorySessions[0].SampleCount >= 10);
 
-        // Verify export command produces CSV
-        dialog.SavePathToReturn = Path.Combine(_tempDir, "vm_export.csv");
-        await vm.ExportCsvCommand.ExecuteAsync(null);
-        Assert.True(File.Exists(dialog.SavePathToReturn));
-
         var reportsDirectory = Path.Combine(_tempDir, "Reports");
         vm.ReportOutputDirectory = reportsDirectory;
         vm.OpenReportAfterExport = true;
+        dialog.Infos.Clear();
         await vm.ExportExcelCommand.ExecuteAsync(null);
         Assert.NotNull(dialog.OpenedFilePath);
         Assert.True(File.Exists(dialog.OpenedFilePath));
         Assert.Equal(reportsDirectory, Path.GetDirectoryName(dialog.OpenedFilePath));
         Assert.StartsWith("Report_", Path.GetFileName(dialog.OpenedFilePath));
+        // 自动打开报表时沿用原有行为（不再额外弹提示）；关闭自动打开时给出导出成功提示
+        Assert.Empty(dialog.Infos);
+
+        vm.OpenReportAfterExport = false;
+        dialog.Infos.Clear();
+        await vm.ExportExcelCommand.ExecuteAsync(null);
+        Assert.Contains(dialog.Infos, info => info.Title == "导出成功");
+        Assert.Contains(dialog.Infos, info => info.Message.Contains(reportsDirectory));
+
+        // 导出 PDF：生成 .pdf 文件，自动打开时直接打开，关闭时弹成功提示
+        vm.OpenReportAfterExport = true;
+        dialog.Infos.Clear();
+        dialog.OpenedFilePath = null;
+        await vm.ExportPdfCommand.ExecuteAsync(null);
+        Assert.NotNull(dialog.OpenedFilePath);
+        Assert.EndsWith(".pdf", dialog.OpenedFilePath, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(reportsDirectory, Path.GetDirectoryName(dialog.OpenedFilePath));
+        Assert.True(File.Exists(dialog.OpenedFilePath));
+        Assert.Equal("%PDF-", File.ReadAllText(dialog.OpenedFilePath, System.Text.Encoding.ASCII).Substring(0, 5));
+        Assert.Empty(dialog.Infos);
+
+        vm.OpenReportAfterExport = false;
+        dialog.Infos.Clear();
+        await vm.ExportPdfCommand.ExecuteAsync(null);
+        Assert.Contains(dialog.Infos, info => info.Title == "导出成功");
+        Assert.Contains(dialog.Infos, info => info.Message.Contains("PDF 报表已导出"));
+        Assert.Contains(dialog.Infos, info => info.Message.Contains(reportsDirectory));
     }
 
     [Fact]
@@ -797,10 +820,6 @@ public sealed class MainViewModelTests : IDisposable
         Assert.Contains("已取消删除", historyVm.StatusMessage);
         Assert.Equal(2, historyVm.AllSessions.Count);
 
-        dialog.SavePathToReturn = null;
-        await historyVm.ExportSelectedCsvCommand.ExecuteAsync(null);
-        Assert.Contains("已取消导出", historyVm.StatusMessage);
-
         historyVm.SyncSelectedSessions(historyVm.VisibleSessions.ToList());
         var confirmCountBefore = dialog.ConfirmTitles.Count;
         await historyVm.BatchDeleteCommand.ExecuteAsync(null);
@@ -865,24 +884,6 @@ public sealed class MainViewModelTests : IDisposable
 
         historyVm.BatchAddTrialsCommand.Execute(null);
         Assert.Equal(2, vm.EvaluationTrials.Count);
-
-        var batchCsv = Path.Combine(_tempDir, "batch.csv");
-        dialog.SavePathToReturn = batchCsv;
-        await historyVm.BatchExportCsvCommand.ExecuteAsync(null);
-        Assert.True(File.Exists(batchCsv));
-        var batchLines = File.ReadAllLines(batchCsv);
-        Assert.Equal(1206, batchLines.Length);
-        Assert.Equal(
-            "记录名称,开始时间,模式,序号,采集次数,触发,距离,起始位置,结束位置,压力,电压,电流,功率,电子秤,施加灰尘重量（g）,尘桶净重（g）,吸尘后尘桶重量（g）",
-            batchLines[0]);
-        Assert.Equal(17, batchLines[1].Split(',').Length);
-        Assert.Contains("已批量导出 2 条记录、共 1205 个有效区间内采样点", historyVm.StatusMessage);
-
-        var summaryCsv = Path.Combine(_tempDir, "summary.csv");
-        dialog.SavePathToReturn = summaryCsv;
-        await historyVm.ExportFilteredSummaryCsvCommand.ExecuteAsync(null);
-        Assert.True(File.Exists(summaryCsv));
-        Assert.Equal(4, File.ReadAllLines(summaryCsv).Length);
 
         dialog.ConfirmResult = true;
         var confirmCountBefore = dialog.ConfirmTitles.Count;
@@ -2073,7 +2074,7 @@ public sealed class MainViewModelTests : IDisposable
         public string? OpenPathToReturn { get; set; }
         public string? FolderPathToReturn { get; set; }
         public string? LastFolderBrowserInitialDirectory { get; private set; }
-        public string? OpenedFilePath { get; private set; }
+        public string? OpenedFilePath { get; set; }
         public object? SettingsDataContext { get; private set; }
         public int HistoryDataOpenCount { get; private set; }
         public bool ConfirmResult { get; set; } = true;
@@ -2088,7 +2089,8 @@ public sealed class MainViewModelTests : IDisposable
             return FolderPathToReturn;
         }
         public void OpenFile(string filePath) => OpenedFilePath = filePath;
-        public void ShowInfo(string title, string message) { }
+        public void ShowInfo(string title, string message) => Infos.Add((title, message));
+        public List<(string Title, string Message)> Infos { get; } = new();
         public List<(string Title, string Message)> Errors { get; } = new();
         public void ShowError(string title, string message) => Errors.Add((title, message));
         public bool Confirm(string title, string message)

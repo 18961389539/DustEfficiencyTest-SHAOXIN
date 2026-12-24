@@ -269,7 +269,7 @@
         <KeyBinding Key="R" Modifiers="Control" Command="{Binding ResetZoomCommand}" />
         <KeyBinding Key="C" Modifiers="Control+Shift" Command="{Binding ClearChartsCommand}" />
         <KeyBinding Key="E" Modifiers="Control" Command="{Binding ExportExcelCommand}" />
-        <KeyBinding Key="E" Modifiers="Control+Shift" Command="{Binding ExportCsvCommand}" />
+        <KeyBinding Key="E" Modifiers="Control+Shift" Command="{Binding ExportPdfCommand}" />
         <KeyBinding Key="F6" Command="{Binding RunAutoSimulationCommand}" />
         <KeyBinding Key="D1" Modifiers="Control" Command="{Binding SimTriggerOnCommand}" />
         <KeyBinding Key="D2" Modifiers="Control" Command="{Binding SimTriggerOffCommand}" />
@@ -279,8 +279,8 @@
         <KeyBinding Key="D3" Modifiers="Alt" Command="{Binding WeighBinAfterCommand}" />
         <KeyBinding Key="F5" Command="{Binding RefreshHistoryCommand}" />
         <KeyBinding Key="L" Modifiers="Control" Command="{Binding LoadHistorySessionCommand}" />
-        <KeyBinding Key="S" Modifiers="Control+Shift" Command="{Binding ExportHistoryCsvCommand}" />
         <KeyBinding Key="X" Modifiers="Control+Shift" Command="{Binding ExportHistoryExcelCommand}" />
+        <KeyBinding Key="P" Modifiers="Control+Shift" Command="{Binding ExportHistoryPdfCommand}" />
         <KeyBinding Key="Delete" Modifiers="Control" Command="{Binding DeleteHistorySessionCommand}" />
     </mah:MetroWindow.InputBindings>
 
@@ -1371,12 +1371,12 @@
                                 AutomationProperties.AcceleratorKey="Ctrl+E"
                                 ToolTip="自动编号、保存到默认导出目录（桌面）并打开 Excel 报表 (Ctrl+E)" />
                         <Button Grid.Column="2"
-                                Content="导出 CSV"
-                                Command="{Binding ExportCsvCommand}"
-                                Style="{StaticResource SecondaryButtonStyle}"
+                                Content="生成并打开 PDF 报表"
+                                Command="{Binding ExportPdfCommand}"
+                                Style="{StaticResource PrimaryButtonStyle}"
                                 Padding="10,7"
                                 AutomationProperties.AcceleratorKey="Ctrl+Shift+E"
-                                ToolTip="导出当前测试数据为 CSV (Ctrl+Shift+E)" />
+                                ToolTip="自动编号、保存到默认导出目录（桌面）并打开 PDF 报表 (Ctrl+Shift+E)" />
                     </Grid>
 
                     <!-- Section 4: History Sessions & Live Data/Logs Tabs -->
@@ -1672,18 +1672,18 @@
                                             Margin="0,0,6,4"
                                             AutomationProperties.AcceleratorKey="Ctrl+L"
                                             ToolTip="将选中记录加载到曲线视图 (Ctrl+L)" />
-                                    <Button Content="导出 CSV"
-                                            Command="{Binding ExportHistoryCsvCommand}"
-                                            Style="{StaticResource SecondaryButtonStyle}"
-                                            Margin="0,0,6,4"
-                                            AutomationProperties.AcceleratorKey="Ctrl+Shift+S"
-                                            ToolTip="导出选中历史记录为 CSV (Ctrl+Shift+S)" />
                                     <Button Content="导出 Excel"
                                             Command="{Binding ExportHistoryExcelCommand}"
                                             Style="{StaticResource SuccessButtonStyle}"
                                             Margin="0,0,6,4"
                                             AutomationProperties.AcceleratorKey="Ctrl+Shift+X"
                                             ToolTip="导出选中历史记录到 Excel (Ctrl+Shift+X)" />
+                                    <Button Content="导出 PDF"
+                                            Command="{Binding ExportHistoryPdfCommand}"
+                                            Style="{StaticResource SuccessButtonStyle}"
+                                            Margin="0,0,6,4"
+                                            AutomationProperties.AcceleratorKey="Ctrl+Shift+P"
+                                            ToolTip="导出选中历史记录到 PDF 报表 (Ctrl+Shift+P)" />
                                     <Button Content="计入标准评定"
                                             Command="{Binding AddSelectedHistoryTrialCommand}"
                                             Style="{StaticResource SecondaryButtonStyle}"

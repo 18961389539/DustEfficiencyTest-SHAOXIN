@@ -192,7 +192,7 @@ public sealed class LegacyFeatureAlignmentTests : IDisposable
         await new DataExportService().ExportToExcelAsync(outputPath, summary, samples);
 
         using var workbook = new XLWorkbook(outputPath);
-        var worksheet = workbook.Worksheet("60312测试记录");
+        var worksheet = workbook.Worksheet("硬地板验证");
         Assert.Equal("硬地板模式", worksheet.Cell("R5").GetString());
         Assert.Equal("硬地板吸尘能力：", worksheet.Cell("B46").GetString());
         Assert.Equal("干布净重（g）", worksheet.Cell("F47").GetString());
@@ -237,7 +237,7 @@ public sealed class LegacyFeatureAlignmentTests : IDisposable
         await new DataExportService().ExportToExcelAsync(outputPath, summary, samples);
 
         using var workbook = new XLWorkbook(outputPath);
-        var worksheet = workbook.Worksheet("60312测试记录");
+        var worksheet = workbook.Worksheet("地板缝验证");
         Assert.Equal("地板缝模式", worksheet.Cell("R5").GetString());
         Assert.Equal("地板缝吸尘能力：", worksheet.Cell("B46").GetString());
         Assert.Equal("板条净重（g）", worksheet.Cell("B47").GetString());
