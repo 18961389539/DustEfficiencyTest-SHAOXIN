@@ -512,6 +512,29 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         IsDustWeightStepComplete &&
         IsBinEmptyWeightStepComplete &&
         IsBinAfterWeightStepComplete;
+
+    private bool _isReadingScaleWeight;
+
+    /// <summary>正在从电子秤读取重量；读取期间禁用三个读取入口，防止连续点击造成重复读取。</summary>
+    public bool IsReadingScaleWeight
+    {
+        get => _isReadingScaleWeight;
+        private set
+        {
+            if (_isReadingScaleWeight == value)
+            {
+                return;
+            }
+
+            _isReadingScaleWeight = value;
+            OnPropertyChanged();
+            WeighDustCommand.NotifyCanExecuteChanged();
+            WeighBinEmptyCommand.NotifyCanExecuteChanged();
+            WeighBinAfterCommand.NotifyCanExecuteChanged();
+        }
+    }
+
+    private bool CanStartScaleWeightReading() => !IsReadingScaleWeight;
     public bool IsDustWeightStepCurrent => !IsDustWeightStepComplete;
     public bool IsBinEmptyWeightStepCurrent =>
         IsDustWeightStepComplete && !IsBinEmptyWeightStepComplete;
@@ -2189,9 +2212,12 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         }
         catch (Exception ex)
         {
-            SetStatusMessage($"自动仿真启动失败: {ex.Message}", UiMessageSeverity.Error);
-            _dialogService.ShowError("自动仿真失败", ex.Message);
-            StartAutoConnectionSupervisor();
+            await _dispatcher.InvokeAsync(() =>
+            {
+                SetStatusMessage($"自动仿真启动失败: {ex.Message}", UiMessageSeverity.Error);
+                _dialogService.ShowError("自动仿真失败", ex.Message);
+                StartAutoConnectionSupervisor();
+            }).ConfigureAwait(false);
         }
     }
 
@@ -2200,7 +2226,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     private bool CanUseSimulatorTrigger() =>
         UseSimulator && AcquisitionState is AcquisitionState.ConnectedIdle or AcquisitionState.MonitoringTrigger or AcquisitionState.Acquiring;
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanStartScaleWeightReading))]
     private async Task WeighDustAsync()
     {
         await CaptureWeightAsync(
@@ -2209,7 +2235,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             source => DustWeightSourceText = source);
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanStartScaleWeightReading))]
     private async Task WeighBinEmptyAsync()
     {
         await CaptureWeightAsync(
@@ -2218,7 +2244,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             source => BinEmptyWeightSourceText = source);
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanStartScaleWeightReading))]
     private async Task WeighBinAfterAsync()
     {
         await CaptureWeightAsync(
@@ -2232,51 +2258,66 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         Action<float> applyValue,
         Action<string> applySource)
     {
+        // 三重读取入口共用同一把状态锁：无论点击哪个按钮或使用快捷键，读取进行中一律忽略后续请求。
+        if (IsReadingScaleWeight)
+        {
+            return;
+        }
+
+        IsReadingScaleWeight = true;
         try
         {
-            if (_scaleReader is null)
+            try
             {
-                throw new InvalidOperationException("串口电子秤服务未初始化。");
-            }
-
-            if (!_scaleReader.IsConnected)
-            {
-                await _scaleReader.ConnectAsync(ScalePortName, ScaleBaudRate).ConfigureAwait(false);
-            }
-
-            var weight = (float)Math.Round(
-                await _scaleReader.ReadWeightAsync(ScaleCaptureMilliseconds).ConfigureAwait(false),
-                2);
-            var source = $"串口 {_scaleReader.ActivePortName ?? ScalePortName}";
-
-            // 串口读取的续体运行在线程池线程上，界面绑定集合（日志等）必须在调度程序线程更新。
-            await _dispatcher.InvokeAsync(() =>
-            {
-                _suppressWeightSourceUpdate = true;
-                try
+                if (_scaleReader is null)
                 {
-                    applyValue(weight);
-                    applySource(source);
-                }
-                finally
-                {
-                    _suppressWeightSourceUpdate = false;
+                    throw new InvalidOperationException("串口电子秤服务未初始化。");
                 }
 
-                SetStatusMessage(
-                    $"{stepLabel}已记录: {weight:F2} g（有效灰尘 {EffectiveDustWeight:F2} g，吸尘率 {DustAbilityPercent:F2}%）",
-                    UiMessageSeverity.Info);
-                AppendLog($"[称重] {stepLabel}: {weight:F2} g");
-            }).ConfigureAwait(false);
+                if (!_scaleReader.IsConnected)
+                {
+                    await _scaleReader.ConnectAsync(ScalePortName, ScaleBaudRate).ConfigureAwait(false);
+                }
+
+                var weight = (float)Math.Round(
+                    await _scaleReader.ReadWeightAsync(ScaleCaptureMilliseconds).ConfigureAwait(false),
+                    2);
+                // 称重卡片不展示串口来源信息：读取成功后清空来源文本（界面为空时自动折叠该行）。
+                var source = string.Empty;
+
+                // 串口读取的续体运行在线程池线程上，界面绑定集合（日志等）必须在调度程序线程更新。
+                await _dispatcher.InvokeAsync(() =>
+                {
+                    _suppressWeightSourceUpdate = true;
+                    try
+                    {
+                        applyValue(weight);
+                        applySource(source);
+                    }
+                    finally
+                    {
+                        _suppressWeightSourceUpdate = false;
+                    }
+
+                    SetStatusMessage(
+                        $"{stepLabel}已记录: {weight:F2} g（有效灰尘 {EffectiveDustWeight:F2} g，吸尘率 {DustAbilityPercent:F2}%）",
+                        UiMessageSeverity.Info);
+                    AppendLog($"[称重] {stepLabel}: {weight:F2} g");
+                }).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                await _dispatcher.InvokeAsync(() =>
+                {
+                    SetStatusMessage($"{stepLabel}读取失败: {ex.Message}", UiMessageSeverity.Error);
+                    AppendLog($"[称重] {stepLabel}失败: {ex.Message}", UiMessageSeverity.Error);
+                    _dialogService.ShowError("串口称重失败", $"{stepLabel}读取电子秤串口失败: {ex.Message}");
+                }).ConfigureAwait(false);
+            }
         }
-        catch (Exception ex)
+        finally
         {
-            await _dispatcher.InvokeAsync(() =>
-            {
-                SetStatusMessage($"{stepLabel}读取失败: {ex.Message}", UiMessageSeverity.Error);
-                AppendLog($"[称重] {stepLabel}失败: {ex.Message}", UiMessageSeverity.Error);
-                _dialogService.ShowError("串口称重失败", $"{stepLabel}读取电子秤串口失败: {ex.Message}");
-            }).ConfigureAwait(false);
+            await _dispatcher.InvokeAsync(() => IsReadingScaleWeight = false).ConfigureAwait(false);
         }
     }
 

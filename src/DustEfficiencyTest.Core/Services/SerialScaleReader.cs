@@ -12,8 +12,16 @@ public sealed partial class SerialScaleReader : IScaleReader
     private const string QueryCommand = "D07";
     private static readonly byte[] QueryCommandBytes = Encoding.ASCII.GetBytes(QueryCommand);
     private const int PollInitialDelayMilliseconds = 400;
+    // 距上一次收到应答至少静默这么久再发起下一次轮询，避免查询指令重叠把电子秤拖慢。
     private const int PollIntervalMilliseconds = 300;
-    private const int QueryRetryIntervalMilliseconds = 250;
+    // 显式读取时等待应答的时间窗口；电子秤正常应答约 100~350 ms，避免 250 ms 时过早重发。
+    private const int QueryRetryIntervalMilliseconds = 400;
+    // 已有读取请求在等待应答时，先给它一段宽限时间，避免立刻重发造成指令排队。
+    private const int InFlightQueryGraceMilliseconds = 200;
+    // 轮询查询迟迟没有应答（设备掉线或丢帧）时允许重新发起轮询。
+    private const int PollResponseTimeoutMilliseconds = 1000;
+    // 主动读取超时但后台轮询刚拿到过重量时，允许回退到这份较新的缓存值（电子秤静置称重场景足够准确）。
+    private const int CachedWeightFreshnessMilliseconds = 1500;
     private const int UnterminatedFlushMilliseconds = 250;
     private const int MaxReceiveBufferLength = 4096;
     private const int MaxUnterminatedFrameLength = 128;
@@ -28,7 +36,9 @@ public sealed partial class SerialScaleReader : IScaleReader
     private bool _streamingMode;
     private bool _querySent;
     private DateTime _lastQueryAt = DateTime.MinValue;
+    private DateTime _lastResponseAt = DateTime.MinValue;
     private DateTime _lastDataReceivedAt = DateTime.MinValue;
+    private DateTime _lastWeightAt = DateTime.MinValue;
 
     public bool IsConnected
     {
@@ -106,7 +116,9 @@ public sealed partial class SerialScaleReader : IScaleReader
                 _streamingMode = false;
                 _querySent = false;
                 _lastQueryAt = DateTime.MinValue;
+                _lastResponseAt = DateTime.MinValue;
                 _lastDataReceivedAt = DateTime.MinValue;
+                _lastWeightAt = DateTime.MinValue;
                 var pollCts = new CancellationTokenSource();
                 _pollCts = pollCts;
                 _ = Task.Run(() => PollLoopAsync(serialPort, pollCts));
@@ -144,6 +156,7 @@ public sealed partial class SerialScaleReader : IScaleReader
         SerialPort port;
         TaskCompletionSource<float> waiter;
         bool commandMode;
+        bool pollQueryInFlight;
         lock (_sync)
         {
             port = _serialPort ?? throw new InvalidOperationException(
@@ -159,6 +172,10 @@ public sealed partial class SerialScaleReader : IScaleReader
             }
 
             commandMode = !_streamingMode;
+            // 后台轮询可能刚发过 D07 且还在等应答；此时先等这条应答，避免重复指令排队拖慢响应。
+            pollQueryInFlight = commandMode && _querySent &&
+                                _lastResponseAt < _lastQueryAt &&
+                                (DateTime.UtcNow - _lastQueryAt).TotalMilliseconds < PollResponseTimeoutMilliseconds;
             waiter = new TaskCompletionSource<float>(
                 TaskCreationOptions.RunContinuationsAsynchronously);
             _pendingReading = waiter;
@@ -181,23 +198,33 @@ public sealed partial class SerialScaleReader : IScaleReader
                 }
             }
 
-            // 指令应答模式：立即发送 D07，并在等待期内定时重发（天平首次应答可能较慢）。
-            var deadline = DateTime.UtcNow.AddMilliseconds(captureMilliseconds);
+            // 指令应答模式：发送 D07 后在等待期内定时重发（天平首次应答可能较慢）。
+            // 重发间隔需大于电子秤正常应答耗时，否则会在上一帧应答返回前重复发送，造成指令排队。
+            var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+            var nextSendAtMs = pollQueryInFlight ? InFlightQueryGraceMilliseconds : 0;
             while (true)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var remainingMs = (int)Math.Ceiling((deadline - DateTime.UtcNow).TotalMilliseconds);
+                var elapsedMs = (int)stopwatch.ElapsedMilliseconds;
+                var remainingMs = captureMilliseconds - elapsedMs;
                 if (remainingMs <= 0)
                 {
                     break;
                 }
 
-                SendQuery(port);
-                var attemptMs = Math.Min(QueryRetryIntervalMilliseconds, remainingMs);
+                if (elapsedMs >= nextSendAtMs)
+                {
+                    SendQuery(port);
+                    nextSendAtMs = (int)stopwatch.ElapsedMilliseconds + QueryRetryIntervalMilliseconds;
+                }
+
+                var waitMs = Math.Min(
+                    Math.Max(1, nextSendAtMs - (int)stopwatch.ElapsedMilliseconds),
+                    remainingMs);
                 try
                 {
                     return await waiter.Task
-                        .WaitAsync(TimeSpan.FromMilliseconds(attemptMs), cancellationToken)
+                        .WaitAsync(TimeSpan.FromMilliseconds(waitMs), cancellationToken)
                         .ConfigureAwait(false);
                 }
                 catch (TimeoutException)
@@ -206,8 +233,25 @@ public sealed partial class SerialScaleReader : IScaleReader
                 }
             }
 
+            // 主动读取超时：如果后台轮询刚刚读到过重量，返回这份缓存值，避免电子秤忙时偶发误报失败。
+            float? freshCachedWeight = null;
+            lock (_sync)
+            {
+                if (_latestWeight is float latestWeight &&
+                    _lastWeightAt != DateTime.MinValue &&
+                    (DateTime.UtcNow - _lastWeightAt).TotalMilliseconds <= CachedWeightFreshnessMilliseconds)
+                {
+                    freshCachedWeight = latestWeight;
+                }
+            }
+
+            if (freshCachedWeight is float fallbackWeight)
+            {
+                return fallbackWeight;
+            }
+
             throw new TimeoutException(
-                $"在 {captureMilliseconds} ms 内未收到有效的电子秤重量数据。");
+                $"在 {captureMilliseconds} ms 内未收到有效的电子秤重量数据，可在设置中适当增大“单次读取超时”。");
         }
         finally
         {
@@ -310,6 +354,7 @@ public sealed partial class SerialScaleReader : IScaleReader
         lock (_sync)
         {
             _lastDataReceivedAt = DateTime.UtcNow;
+            _lastResponseAt = _lastDataReceivedAt;
             _receiveBuffer.Append(incoming);
             if (_receiveBuffer.Length > MaxReceiveBufferLength)
             {
@@ -403,6 +448,7 @@ public sealed partial class SerialScaleReader : IScaleReader
             }
 
             _latestWeight = lastWeight;
+            _lastWeightAt = DateTime.UtcNow;
             pendingReading = _pendingReading;
             _pendingReading = null;
             portName = _serialPort?.PortName ?? string.Empty;
@@ -467,9 +513,17 @@ public sealed partial class SerialScaleReader : IScaleReader
                     var now = DateTime.UtcNow;
                     shouldFlush = _receiveBuffer.Length > 0 &&
                                   (now - _lastDataReceivedAt).TotalMilliseconds >= UnterminatedFlushMilliseconds;
+                    // 一帧应答返回后需静默 PollIntervalMilliseconds 再发下一次查询，避免指令重叠；
+                    // 若查询长时间无任何应答（丢帧/设备异常），超过 PollResponseTimeoutMilliseconds 后允许重新轮询。
+                    var awaitingResponse = _querySent && _lastResponseAt < _lastQueryAt;
+                    var responseOverdue = awaitingResponse &&
+                                          (now - _lastQueryAt).TotalMilliseconds >= PollResponseTimeoutMilliseconds;
+                    var quietEnough = _lastResponseAt == DateTime.MinValue
+                        ? (!_querySent || (now - _lastQueryAt).TotalMilliseconds >= PollIntervalMilliseconds)
+                        : (now - _lastResponseAt).TotalMilliseconds >= PollIntervalMilliseconds;
                     shouldQuery = !_streamingMode &&
                                   _pendingReading is null &&
-                                  (now - _lastQueryAt).TotalMilliseconds >= PollIntervalMilliseconds;
+                                  ((!awaitingResponse && quietEnough) || responseOverdue);
                 }
 
                 if (shouldFlush)
@@ -520,7 +574,9 @@ public sealed partial class SerialScaleReader : IScaleReader
             _streamingMode = false;
             _querySent = false;
             _lastQueryAt = DateTime.MinValue;
+            _lastResponseAt = DateTime.MinValue;
             _lastDataReceivedAt = DateTime.MinValue;
+            _lastWeightAt = DateTime.MinValue;
         }
 
         pendingReading?.TrySetException(

@@ -81,6 +81,9 @@
                     <Setter Property="Foreground" Value="#FFFFFF" />
                     <Setter Property="BorderBrush" Value="#A371F7" />
                 </DataTrigger>
+                <Trigger Property="IsEnabled" Value="False">
+                    <Setter Property="Opacity" Value="0.45" />
+                </Trigger>
             </Style.Triggers>
         </Style>
 
@@ -246,6 +249,16 @@
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
+        </Style>
+        <Style x:Key="WeightSourceTextStyle" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="#8B949E" />
+            <Setter Property="FontSize" Value="10" />
+            <Setter Property="Margin" Value="0,2,0,0" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding Text, RelativeSource={RelativeSource Self}}" Value="">
+                    <Setter Property="Visibility" Value="Collapsed" />
+                </DataTrigger>
+            </Style.Triggers>
         </Style>
     </Window.Resources>
 
@@ -857,7 +870,9 @@
                                            MaxWidth="680" />
                             </Border>
 
-                            <Border Background="#D90D1117"
+                            <Border Grid.RowSpan="2"
+                                    Grid.ColumnSpan="2"
+                                    Background="#D90D1117"
                                     CornerRadius="6"
                                     IsHitTestVisible="False"
                                     Visibility="{Binding IsChartEmpty, Converter={StaticResource BoolToVisibilityConverter}}">
@@ -1060,9 +1075,7 @@
                                 <StackPanel Grid.Column="2" VerticalAlignment="Center">
                                     <TextBlock Text="{Binding WeighStep1Label, Mode=OneWay}" Foreground="#E6EDF3" FontWeight="SemiBold" />
                                     <TextBlock Text="{Binding DustWeightSourceText, Mode=OneWay}"
-                                               Foreground="#8B949E"
-                                               FontSize="10"
-                                               Margin="0,2,0,0" />
+                                               Style="{StaticResource WeightSourceTextStyle}" />
                                 </StackPanel>
                                 <TextBox Grid.Column="4"
                                          Text="{Binding DustWeight, StringFormat=F2, UpdateSourceTrigger=LostFocus}"
@@ -1134,9 +1147,7 @@
                                 <StackPanel Grid.Column="2" VerticalAlignment="Center">
                                     <TextBlock Text="{Binding WeighStep2Label, Mode=OneWay}" Foreground="#E6EDF3" FontWeight="SemiBold" />
                                     <TextBlock Text="{Binding BinEmptyWeightSourceText, Mode=OneWay}"
-                                               Foreground="#8B949E"
-                                               FontSize="10"
-                                               Margin="0,2,0,0" />
+                                               Style="{StaticResource WeightSourceTextStyle}" />
                                 </StackPanel>
                                 <TextBox Grid.Column="4"
                                          Text="{Binding BinEmptyWeight, StringFormat=F2, UpdateSourceTrigger=LostFocus}"
@@ -1207,9 +1218,7 @@
                                 <StackPanel Grid.Column="2" VerticalAlignment="Center">
                                     <TextBlock Text="{Binding WeighStep3Label, Mode=OneWay}" Foreground="#E6EDF3" FontWeight="SemiBold" />
                                     <TextBlock Text="{Binding BinAfterWeightSourceText, Mode=OneWay}"
-                                               Foreground="#8B949E"
-                                               FontSize="10"
-                                               Margin="0,2,0,0" />
+                                               Style="{StaticResource WeightSourceTextStyle}" />
                                 </StackPanel>
                                 <TextBox Grid.Column="4"
                                          Text="{Binding BinAfterWeight, StringFormat=F2, UpdateSourceTrigger=LostFocus}"

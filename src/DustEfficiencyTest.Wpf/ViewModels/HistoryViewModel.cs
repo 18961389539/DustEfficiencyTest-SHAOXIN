@@ -450,8 +450,10 @@ public sealed partial class HistoryViewModel : ObservableObject, IDisposable
         catch (Exception ex)
         {
             await _dispatcher.InvokeAsync(() =>
-                SetStatus($"读取历史记录失败：{ex.Message}", UiMessageSeverity.Error)).ConfigureAwait(false);
-            _dialogService.ShowError("读取历史记录失败", ex.Message);
+            {
+                SetStatus($"读取历史记录失败：{ex.Message}", UiMessageSeverity.Error);
+                _dialogService.ShowError("读取历史记录失败", ex.Message);
+            }).ConfigureAwait(false);
         }
         finally
         {
@@ -1039,8 +1041,10 @@ public sealed partial class HistoryViewModel : ObservableObject, IDisposable
         catch (Exception ex)
         {
             await _dispatcher.InvokeAsync(() =>
-                SetStatus($"导出筛选清单失败：{ex.Message}", UiMessageSeverity.Error)).ConfigureAwait(false);
-            _dialogService.ShowError("导出失败", ex.Message);
+            {
+                SetStatus($"导出筛选清单失败：{ex.Message}", UiMessageSeverity.Error);
+                _dialogService.ShowError("导出失败", ex.Message);
+            }).ConfigureAwait(false);
         }
     }
 
@@ -1101,8 +1105,10 @@ public sealed partial class HistoryViewModel : ObservableObject, IDisposable
         catch (Exception ex)
         {
             await _dispatcher.InvokeAsync(() =>
-                SetStatus($"批量导出失败：{ex.Message}", UiMessageSeverity.Error)).ConfigureAwait(false);
-            _dialogService.ShowError("导出失败", ex.Message);
+            {
+                SetStatus($"批量导出失败：{ex.Message}", UiMessageSeverity.Error);
+                _dialogService.ShowError("导出失败", ex.Message);
+            }).ConfigureAwait(false);
         }
     }
 

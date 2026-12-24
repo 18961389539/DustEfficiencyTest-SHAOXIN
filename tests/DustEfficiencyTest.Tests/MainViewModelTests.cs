@@ -1166,14 +1166,14 @@ public sealed class MainViewModelTests : IDisposable
         scale.EnqueueWeight(10.00f);
         await vm.WeighDustCommand.ExecuteAsync(null);
         Assert.Equal(10.00f, vm.DustWeight, precision: 2);
-        Assert.Equal("串口 COM9", vm.DustWeightSourceText);
+        Assert.Equal(string.Empty, vm.DustWeightSourceText);
         Assert.Equal("✓", vm.DustWeightStepSymbol);
         Assert.True(vm.IsBinEmptyWeightStepCurrent);
 
         scale.EnqueueWeight(400.00f);
         await vm.WeighBinEmptyCommand.ExecuteAsync(null);
         Assert.Equal(400.00f, vm.BinEmptyWeight, precision: 2);
-        Assert.Equal("串口 COM9", vm.BinEmptyWeightSourceText);
+        Assert.Equal(string.Empty, vm.BinEmptyWeightSourceText);
         Assert.True(vm.IsBinAfterWeightStepCurrent);
 
         scale.EnqueueWeight(408.50f);
@@ -1182,11 +1182,53 @@ public sealed class MainViewModelTests : IDisposable
 
         Assert.True(vm.IsWeighingComplete);
         Assert.Equal("3/3 已完成", vm.WeighingProgressText);
-        Assert.Equal("串口 COM9", vm.BinAfterWeightSourceText);
+        Assert.Equal(string.Empty, vm.BinAfterWeightSourceText);
         Assert.Equal(8.50f, vm.EffectiveDustWeight, precision: 2);
         Assert.Equal(85.00f, vm.DustAbilityPercent, precision: 2);
         Assert.Equal("8.50", vm.EffectiveDustWeightResultText);
         Assert.Equal("85.00", vm.DustAbilityPercentResultText);
+    }
+
+    [Fact]
+    public async Task ViewModel_WeighingRead_DisablesFurtherClicksUntilFinished()
+    {
+        var factory = new TestDbContextFactory(_dbPath);
+        var repo = new TestDataRepository(factory);
+        var client = new WeighingPlcClient();
+        var acq = new DataAcquisitionService(_ => client);
+        var export = new DataExportService();
+        var dialog = new FakeDialogService();
+        var dispatcher = new InlineDispatcherService();
+        var scale = new FakeScaleReader();
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        scale.ReadGate = gate;
+        scale.EnqueueWeight(10.00f);
+        scale.EnqueueWeight(20.00f);
+
+        await using var vm = new MainViewModel(acq, repo, export, dialog, dispatcher, scale);
+        await vm.InitializeAsync();
+        await WaitUntilAsync(() => vm.AcquisitionState == AcquisitionState.MonitoringTrigger, TimeSpan.FromSeconds(4));
+
+        var firstRead = vm.WeighDustCommand.ExecuteAsync(null);
+        Assert.True(vm.IsReadingScaleWeight);
+        Assert.False(vm.WeighDustCommand.CanExecute(null));
+        Assert.False(vm.WeighBinEmptyCommand.CanExecute(null));
+        Assert.False(vm.WeighBinAfterCommand.CanExecute(null));
+
+        // 读取未结束时再次触发其它读取入口应被忽略，且不会消耗下一份称重值。
+        await vm.WeighBinEmptyCommand.ExecuteAsync(null);
+        Assert.True(vm.IsReadingScaleWeight);
+        Assert.Equal(0f, vm.BinEmptyWeight, precision: 2);
+
+        gate.SetResult();
+        await firstRead;
+
+        Assert.False(vm.IsReadingScaleWeight);
+        Assert.Equal(10.00f, vm.DustWeight, precision: 2);
+        Assert.Equal(0f, vm.BinEmptyWeight, precision: 2);
+        Assert.True(vm.WeighDustCommand.CanExecute(null));
+        Assert.True(vm.WeighBinEmptyCommand.CanExecute(null));
+        Assert.True(vm.WeighBinAfterCommand.CanExecute(null));
     }
 
     [Fact]
@@ -1270,6 +1312,8 @@ public sealed class MainViewModelTests : IDisposable
 
         public void EnqueueWeight(float weight) => _readings.Enqueue(weight);
 
+        public TaskCompletionSource? ReadGate { get; set; }
+
         public void PublishWeight(float weight)
         {
             LatestWeight = weight;
@@ -1298,7 +1342,7 @@ public sealed class MainViewModelTests : IDisposable
             return Task.CompletedTask;
         }
 
-        public Task<float> ReadWeightAsync(
+        public async Task<float> ReadWeightAsync(
             int captureMilliseconds,
             CancellationToken cancellationToken = default)
         {
@@ -1306,6 +1350,13 @@ public sealed class MainViewModelTests : IDisposable
             {
                 throw new InvalidOperationException("串口未连接。");
             }
+
+            var gate = ReadGate;
+            if (gate is not null)
+            {
+                await gate.Task.ConfigureAwait(false);
+            }
+
             if (_readings.Count == 0)
             {
                 throw new TimeoutException("没有预置称重值。");
@@ -1316,7 +1367,7 @@ public sealed class MainViewModelTests : IDisposable
             WeightReceived?.Invoke(
                 this,
                 new ScaleWeightReceivedEventArgs(weight, DateTime.Now, "COM9"));
-            return Task.FromResult(weight);
+            return weight;
         }
 
         public ValueTask DisposeAsync()
