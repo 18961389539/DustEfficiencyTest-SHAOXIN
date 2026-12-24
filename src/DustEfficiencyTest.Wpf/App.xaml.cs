@@ -1,7 +1,9 @@
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Windows;
 using System.Windows.Interop;
+using System.Windows.Threading;
 using DustEfficiencyTest.Core.Modbus;
 using DustEfficiencyTest.Core.Services;
 using DustEfficiencyTest.Data;
@@ -21,6 +23,9 @@ public partial class App : Application
     protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+
+        DispatcherUnhandledException += OnDispatcherUnhandledException;
+        AppDomain.CurrentDomain.UnhandledException += OnAppDomainUnhandledException;
 
         _singleInstanceGuard = new SingleInstanceGuard();
         _singleInstanceGuard.ActivationRequested += OnActivationRequested;
@@ -111,6 +116,45 @@ public partial class App : Application
         }
     }
 
+    private void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
+    {
+        TryWriteCrashLog("DispatcherUnhandledException", e.Exception);
+        MessageBox.Show(
+            $"程序运行时发生错误：\n{e.Exception.Message}\n\n错误详情已写入 logs 目录。",
+            "运行错误",
+            MessageBoxButton.OK,
+            MessageBoxImage.Error);
+        // 已记录并提示，避免窗口操作直接导致整个程序闪退
+        e.Handled = true;
+    }
+
+    private void OnAppDomainUnhandledException(object sender, UnhandledExceptionEventArgs e)
+    {
+        if (e.ExceptionObject is Exception ex)
+        {
+            TryWriteCrashLog("AppDomainUnhandledException", ex);
+        }
+    }
+
+    private static void TryWriteCrashLog(string source, Exception exception)
+    {
+        try
+        {
+            var logDirectory = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "logs");
+            Directory.CreateDirectory(logDirectory);
+            var logFile = Path.Combine(logDirectory, $"crash-{DateTime.Now:yyyyMMdd}.log");
+            var builder = new StringBuilder();
+            builder.AppendLine($"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] {source}");
+            builder.AppendLine(exception.ToString());
+            builder.AppendLine(new string('-', 80));
+            File.AppendAllText(logFile, builder.ToString(), Encoding.UTF8);
+        }
+        catch
+        {
+            // 写日志失败时不再抛出新的异常
+        }
+    }
+
     private static void ConfigureServices(IServiceCollection services)
     {
         var dbPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "dust_efficiency_test.db");
@@ -129,6 +173,7 @@ public partial class App : Application
         services.AddSingleton<MainWindow>();
         services.AddTransient<HistoryViewModel>();
         services.AddTransient<HistoryWindow>();
+        services.AddTransient<Func<HistoryWindow>>(sp => () => sp.GetRequiredService<HistoryWindow>());
     }
 
     private const int SW_RESTORE = 9;

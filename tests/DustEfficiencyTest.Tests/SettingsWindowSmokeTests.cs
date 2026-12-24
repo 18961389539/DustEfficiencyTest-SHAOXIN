@@ -1,5 +1,3 @@
-using System.Runtime.ExceptionServices;
-using System.Windows;
 using DustEfficiencyTest.Core.Services;
 using DustEfficiencyTest.Wpf;
 using DustEfficiencyTest.Wpf.ViewModels;
@@ -12,11 +10,8 @@ public sealed class SettingsWindowSmokeTests
     [Fact]
     public void SettingsWindow_LoadsThemeAndAllThreeTabViews()
     {
-        RunOnStaThread(() =>
+        WpfUiTestHost.Run(() =>
         {
-            var app = new App();
-            app.InitializeComponent();
-
             var window = new SettingsWindow();
             try
             {
@@ -52,26 +47,5 @@ public sealed class SettingsWindowSmokeTests
                 window.Close();
             }
         });
-    }
-
-    private static void RunOnStaThread(Action action)
-    {
-        ExceptionDispatchInfo? captured = null;
-        var thread = new Thread(() =>
-        {
-            try
-            {
-                action();
-            }
-            catch (Exception ex)
-            {
-                captured = ExceptionDispatchInfo.Capture(ex);
-            }
-        });
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.IsBackground = true;
-        thread.Start();
-        Assert.True(thread.Join(TimeSpan.FromSeconds(30)), "界面冒烟测试在 STA 线程上超时。");
-        captured?.Throw();
     }
 }

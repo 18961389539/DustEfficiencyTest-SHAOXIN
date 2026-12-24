@@ -364,18 +364,19 @@
                             <Style BasedOn="{StaticResource HistoryGridHeaderStyle}" TargetType="DataGridColumnHeader" />
                         </DataGrid.ColumnHeaderStyle>
                         <DataGrid.ContextMenu>
-                            <ContextMenu>
+                            <!-- 通过 PlacementTarget 取 DataGrid 的 DataContext；不要用 x:Reference 指回宿主控件，会形成 XAML 循环依赖导致加载失败 -->
+                            <ContextMenu DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
                                 <MenuItem Header="加载曲线 (Ctrl+L)"
-                                          Command="{Binding Source={x:Reference SessionsGrid}, Path=DataContext.LoadSelectedSessionCommand}" />
+                                          Command="{Binding LoadSelectedSessionCommand}" />
                                 <MenuItem Header="导出 CSV"
-                                          Command="{Binding Source={x:Reference SessionsGrid}, Path=DataContext.ExportSelectedCsvCommand}" />
+                                          Command="{Binding ExportSelectedCsvCommand}" />
                                 <MenuItem Header="导出 Excel 报表"
-                                          Command="{Binding Source={x:Reference SessionsGrid}, Path=DataContext.ExportSelectedExcelCommand}" />
+                                          Command="{Binding ExportSelectedExcelCommand}" />
                                 <Separator />
                                 <MenuItem Header="计入标准评定"
-                                          Command="{Binding Source={x:Reference SessionsGrid}, Path=DataContext.AddSelectedTrialCommand}" />
+                                          Command="{Binding AddSelectedTrialCommand}" />
                                 <MenuItem Header="删除记录 (Ctrl+Delete)"
-                                          Command="{Binding Source={x:Reference SessionsGrid}, Path=DataContext.DeleteSelectedSessionCommand}" />
+                                          Command="{Binding DeleteSelectedSessionCommand}" />
                             </ContextMenu>
                         </DataGrid.ContextMenu>
                         <DataGrid.Columns>
