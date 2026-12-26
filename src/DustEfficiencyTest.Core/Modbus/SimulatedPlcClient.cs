@@ -220,6 +220,8 @@ public sealed class SimulatedPlcClient : IPlcClient
         WriteTypedValue(_settings.AshSpreadEndAddress, _settings.AshSpreadEndDataType, 200 * ashSpreadScale);
         WriteTypedValue(_settings.AshPressStartAddress, _settings.AshPressStartDataType, 400 * ashPressScale);
         WriteTypedValue(_settings.AshPressEndAddress, _settings.AshPressEndDataType, 450 * ashPressScale);
+        WriteTypedValue(_settings.AshSpreadCountAddress, _settings.AshSpreadCountDataType, 2);
+        WriteTypedValue(_settings.AshPressCountAddress, _settings.AshPressCountDataType, 3);
     }
 
     private void WriteTypedValue(string address, PlcDataType dataType, double value)

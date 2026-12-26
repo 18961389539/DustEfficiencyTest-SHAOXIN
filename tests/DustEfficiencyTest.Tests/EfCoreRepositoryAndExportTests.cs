@@ -340,6 +340,18 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
             await legacyDb.Database.ExecuteSqlRawAsync(
                 """ALTER TABLE "PlcConfigs" DROP COLUMN "EndPositionDataType" """);
             await legacyDb.Database.ExecuteSqlRawAsync(
+                """ALTER TABLE "PlcConfigs" DROP COLUMN "AshPressEndAddress" """);
+            await legacyDb.Database.ExecuteSqlRawAsync(
+                """ALTER TABLE "PlcConfigs" DROP COLUMN "AshPressEndDataType" """);
+            await legacyDb.Database.ExecuteSqlRawAsync(
+                """ALTER TABLE "PlcConfigs" DROP COLUMN "AshSpreadCountAddress" """);
+            await legacyDb.Database.ExecuteSqlRawAsync(
+                """ALTER TABLE "PlcConfigs" DROP COLUMN "AshSpreadCountDataType" """);
+            await legacyDb.Database.ExecuteSqlRawAsync(
+                """ALTER TABLE "PlcConfigs" DROP COLUMN "AshPressCountAddress" """);
+            await legacyDb.Database.ExecuteSqlRawAsync(
+                """ALTER TABLE "PlcConfigs" DROP COLUMN "AshPressCountDataType" """);
+            await legacyDb.Database.ExecuteSqlRawAsync(
                 """ALTER TABLE "PlcConfigs" DROP COLUMN "TestMode" """);
             await legacyDb.Database.ExecuteSqlRawAsync(
                 """ALTER TABLE "PlcConfigs" DROP COLUMN "BrushWidthMillimeters" """);
@@ -370,6 +382,10 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
             await legacyDb.Database.ExecuteSqlRawAsync(
                 """ALTER TABLE "TestSessions" DROP COLUMN "EndPositionAddress" """);
             await legacyDb.Database.ExecuteSqlRawAsync(
+                """ALTER TABLE "TestSessions" DROP COLUMN "AshSpreadCount" """);
+            await legacyDb.Database.ExecuteSqlRawAsync(
+                """ALTER TABLE "TestSessions" DROP COLUMN "AshPressCount" """);
+            await legacyDb.Database.ExecuteSqlRawAsync(
                 """ALTER TABLE "TestSessions" DROP COLUMN "TestMode" """);
             await legacyDb.Database.ExecuteSqlRawAsync(
                 """ALTER TABLE "TestSessions" DROP COLUMN "BrushWidthMillimeters" """);
@@ -397,6 +413,10 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         Assert.Equal("D3014", upgradedSettings.ScaleAddress);
         Assert.Equal("D3016", upgradedSettings.StartPositionAddress);
         Assert.Equal("D3018", upgradedSettings.EndPositionAddress);
+        Assert.Equal("D250", upgradedSettings.AshSpreadCountAddress);
+        Assert.Equal(PlcDataType.UInt32, upgradedSettings.AshSpreadCountDataType);
+        Assert.Equal("D500", upgradedSettings.AshPressCountAddress);
+        Assert.Equal(PlcDataType.UInt32, upgradedSettings.AshPressCountDataType);
         Assert.Equal(TestMode.Carpet, upgradedSettings.TestMode);
         Assert.Equal(280f, upgradedSettings.BrushWidthMillimeters);
         Assert.Equal("COM2", upgradedSettings.ScalePortName);
@@ -407,9 +427,46 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         Assert.NotNull(upgradedSession);
         Assert.Equal(1, upgradedSession.TargetCycleCount);
         Assert.Equal(1, upgradedSession.CompletedCycleCount);
+        Assert.Equal(0, upgradedSession.AshSpreadCount);
+        Assert.Equal(0, upgradedSession.AshPressCount);
         Assert.Single(upgradedSamples);
         Assert.Equal(1, upgradedSamples[0].CycleNumber);
         Assert.Equal(0, upgradedSamples[0].CycleElapsedMs);
+    }
+
+    [Fact]
+    public async Task Repository_ProgramInfoCountAddressesAndSessionCounts_RoundTrip()
+    {
+        var factory = new TestDbContextFactory(_dbPath);
+        var repo = new TestDataRepository(factory);
+        await repo.EnsureInitializedAsync();
+
+        var settings = await repo.GetOrCreateSettingsAsync();
+        settings.AshSpreadCountAddress = "D260";
+        settings.AshSpreadCountDataType = PlcDataType.Int32;
+        settings.AshPressCountAddress = "D510";
+        settings.AshPressCountDataType = PlcDataType.Int32;
+        await repo.SaveSettingsAsync(settings);
+
+        var saved = await repo.GetOrCreateSettingsAsync();
+        Assert.Equal("D260", saved.AshSpreadCountAddress);
+        Assert.Equal(PlcDataType.Int32, saved.AshSpreadCountDataType);
+        Assert.Equal("D510", saved.AshPressCountAddress);
+        Assert.Equal(PlcDataType.Int32, saved.AshPressCountDataType);
+
+        var programInfo = new ProgramInfoPositions(
+            AshSpreadStart: 100,
+            AshSpreadEnd: 200,
+            AshPressStart: 400,
+            AshPressEnd: 450,
+            AshSpreadCount: 7,
+            AshPressCount: 9);
+        var session = await repo.CreateSessionAsync(DateTime.Now, saved, 6, programInfo: programInfo);
+        var (loaded, _) = await repo.GetSessionSamplesAsync(session.Id);
+
+        Assert.NotNull(loaded);
+        Assert.Equal(7, loaded!.AshSpreadCount);
+        Assert.Equal(9, loaded.AshPressCount);
     }
 
     [Fact]
@@ -610,7 +667,7 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         Assert.Contains("/Type /Catalog", text);
         Assert.Contains("/Type /Page", text);
 
-        // 程序信息：撒灰/压灰/吸灰各自小数位，次数均取吸灰实际次数 2；单位写法与 Excel 一致为 Hz
+        // 程序信息：撒灰/压灰/吸灰各自小数位，次数各自独立读取；单位写法与 Excel 一致为 Hz
         var programRows = PdfReportBuilder.BuildProgramInfoRows(
             new DataExportService.HeaderSummary(
                 StartPosition: 20,
@@ -626,10 +683,12 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
                 AshPressStart: 400,
                 AshPressLength: 50,
                 AshSpreadDecimalPlaces: 2,
-                AshPressDecimalPlaces: 1),
+                AshPressDecimalPlaces: 1,
+                AshSpreadCount: 4,
+                AshPressCount: 5),
             positionDecimalPlaces: 0);
-        Assert.Equal(new[] { "撒灰", "100.00", "100.00", "2" }, programRows[0]);
-        Assert.Equal(new[] { "压灰", "400.0", "50.0", "2" }, programRows[1]);
+        Assert.Equal(new[] { "撒灰", "100.00", "100.00", "4" }, programRows[0]);
+        Assert.Equal(new[] { "压灰", "400.0", "50.0", "5" }, programRows[1]);
         Assert.Equal(new[] { "吸灰", "20", "380", "2" }, programRows[2]);
         Assert.Equal("工作频率（Hz）", PdfReportBuilder.ElectricalHeaders[1]);
 
@@ -937,7 +996,9 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
             AshPressStart: 400.125,
             AshPressEnd: 450.375,
             AshSpreadDecimalPlaces: 1,
-            AshPressDecimalPlaces: 3);
+            AshPressDecimalPlaces: 3,
+            AshSpreadCount: 4,
+            AshPressCount: 5);
 
         var samples = new[]
         {
@@ -951,10 +1012,10 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         var report = wb.Worksheet(session.SessionName);
         Assert.Equal(100.2d, report.Cell("H8").GetDouble(), precision: 3);
         Assert.Equal(100.5d, report.Cell("L8").GetDouble(), precision: 3);
-        Assert.Equal(6, report.Cell("P8").GetValue<int>());
+        Assert.Equal(4, report.Cell("P8").GetValue<int>());
         Assert.Equal(400.125d, report.Cell("T8").GetDouble(), precision: 3);
         Assert.Equal(50.25d, report.Cell("D9").GetDouble(), precision: 3);
-        Assert.Equal(6, report.Cell("H9").GetValue<int>());
+        Assert.Equal(5, report.Cell("H9").GetValue<int>());
         Assert.Equal(500d, report.Cell("L9").GetDouble(), precision: 2);
         Assert.Equal(300d, report.Cell("P9").GetDouble(), precision: 2);
         Assert.Equal(6, report.Cell("T9").GetValue<int>());

@@ -29,6 +29,8 @@ public sealed class TestSessionEntity
     public double AshSpreadEndPosition { get; set; }
     public double AshPressStartPosition { get; set; }
     public double AshPressEndPosition { get; set; }
+    public int AshSpreadCount { get; set; }
+    public int AshPressCount { get; set; }
     public int AshSpreadDecimalPlaces { get; set; } = AcquisitionLimits.PositionDecimalPlacesMin;
     public int AshPressDecimalPlaces { get; set; } = AcquisitionLimits.PositionDecimalPlacesMin;
     public float DustWeight { get; set; }
@@ -70,6 +72,8 @@ public sealed class TestSessionEntity
         AshPressEnd: AshPressEndPosition,
         AshSpreadDecimalPlaces: AshSpreadDecimalPlaces,
         AshPressDecimalPlaces: AshPressDecimalPlaces,
+        AshSpreadCount: AshSpreadCount,
+        AshPressCount: AshPressCount,
         DustWeight: DustWeight,
         BinEmptyWeight: BinEmptyWeight,
         BinAfterWeight: BinAfterWeight,

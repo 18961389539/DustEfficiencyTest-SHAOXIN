@@ -46,6 +46,8 @@ public sealed class ModbusTcpAcquisitionIntegrationTests
         Assert.Equal(400d, programInfo.AshPressStart);
         Assert.Equal(450d, programInfo.AshPressEnd);
         Assert.Equal(50d, programInfo.AshPressLength);
+        Assert.Equal(2, programInfo.AshSpreadCount);
+        Assert.Equal(3, programInfo.AshPressCount);
 
         await service.ConnectAsync(settings);
 
@@ -112,7 +114,9 @@ public sealed class ModbusTcpAcquisitionIntegrationTests
             AshSpreadStartAddress = "D110",
             AshSpreadEndAddress = "D210",
             AshPressStartAddress = "D410",
-            AshPressEndAddress = "D460"
+            AshPressEndAddress = "D460",
+            AshSpreadCountAddress = "D260",
+            AshPressCountAddress = "D510"
         };
 
         await using var service = new DataAcquisitionService(useSim =>
@@ -124,9 +128,21 @@ public sealed class ModbusTcpAcquisitionIntegrationTests
         Assert.Equal(200d, programInfo.AshSpreadEnd);
         Assert.Equal(400d, programInfo.AshPressStart);
         Assert.Equal(450d, programInfo.AshPressEnd);
+        Assert.Equal(2, programInfo.AshSpreadCount);
+        Assert.Equal(3, programInfo.AshPressCount);
 
         var single = await service.TestReadChannelAsync(settings, PlcReadbackChannelKeys.AshSpreadEnd);
         Assert.Equal(20000d, single.Value);
+
+        var spreadCount = await service.TestReadChannelAsync(settings, PlcReadbackChannelKeys.AshSpreadCount);
+        Assert.Equal(2d, spreadCount.Value);
+        var pressCount = await service.TestReadChannelAsync(settings, PlcReadbackChannelKeys.AshPressCount);
+        Assert.Equal(3d, pressCount.Value);
+
+        Assert.Throws<ArgumentException>(() => DataAcquisitionService.ValidateSettings(
+            new AcquisitionSettings { AshSpreadCountAddress = "M10" }));
+        Assert.Throws<ArgumentException>(() => DataAcquisitionService.ValidateSettings(
+            new AcquisitionSettings { AshPressCountDataType = PlcDataType.Float32 }));
     }
 
     [Fact]

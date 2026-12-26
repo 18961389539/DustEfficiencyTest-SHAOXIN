@@ -54,7 +54,9 @@ public sealed record TestSessionSummary(
     double AshPressStart = 0,
     double AshPressEnd = 0,
     int AshSpreadDecimalPlaces = 0,
-    int AshPressDecimalPlaces = 0)
+    int AshPressDecimalPlaces = 0,
+    int AshSpreadCount = 0,
+    int AshPressCount = 0)
 {
     public float InitialDustWeight => DustCleaningCalculator.Calculate(
         TestMode,

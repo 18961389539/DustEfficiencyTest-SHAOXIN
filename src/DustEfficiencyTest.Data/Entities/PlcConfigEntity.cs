@@ -52,6 +52,10 @@ public sealed class PlcConfigEntity
     public PlcDataType AshPressStartDataType { get; set; } = PlcDataType.Int32;
     public string AshPressEndAddress { get; set; } = "D450";
     public PlcDataType AshPressEndDataType { get; set; } = PlcDataType.Int32;
+    public string AshSpreadCountAddress { get; set; } = "D250";
+    public PlcDataType AshSpreadCountDataType { get; set; } = PlcDataType.UInt32;
+    public string AshPressCountAddress { get; set; } = "D500";
+    public PlcDataType AshPressCountDataType { get; set; } = PlcDataType.UInt32;
 
     public int AshSpreadDecimalPlaces { get; set; } = AcquisitionLimits.PositionDecimalPlacesMin;
     public int AshPressDecimalPlaces { get; set; } = AcquisitionLimits.PositionDecimalPlacesMin;
@@ -117,6 +121,10 @@ public sealed class PlcConfigEntity
         AshPressStartDataType = AshPressStartDataType,
         AshPressEndAddress = AshPressEndAddress,
         AshPressEndDataType = AshPressEndDataType,
+        AshSpreadCountAddress = AshSpreadCountAddress,
+        AshSpreadCountDataType = AshSpreadCountDataType,
+        AshPressCountAddress = AshPressCountAddress,
+        AshPressCountDataType = AshPressCountDataType,
         AshSpreadDecimalPlaces = AshSpreadDecimalPlaces,
         AshPressDecimalPlaces = AshPressDecimalPlaces,
         PositionDecimalPlaces = PositionDecimalPlaces,
@@ -176,6 +184,10 @@ public sealed class PlcConfigEntity
         AshPressStartDataType = settings.AshPressStartDataType;
         AshPressEndAddress = settings.AshPressEndAddress;
         AshPressEndDataType = settings.AshPressEndDataType;
+        AshSpreadCountAddress = settings.AshSpreadCountAddress;
+        AshSpreadCountDataType = settings.AshSpreadCountDataType;
+        AshPressCountAddress = settings.AshPressCountAddress;
+        AshPressCountDataType = settings.AshPressCountDataType;
         AshSpreadDecimalPlaces = settings.AshSpreadDecimalPlaces;
         AshPressDecimalPlaces = settings.AshPressDecimalPlaces;
         PositionDecimalPlaces = settings.PositionDecimalPlaces;

@@ -50,6 +50,8 @@ public static class PlcReadbackChannelKeys
     public const string AshSpreadEnd = "AshSpreadEnd";
     public const string AshPressStart = "AshPressStart";
     public const string AshPressEnd = "AshPressEnd";
+    public const string AshSpreadCount = "AshSpreadCount";
+    public const string AshPressCount = "AshPressCount";
 }
 
 public sealed record PlcChannelReadback(
@@ -201,6 +203,10 @@ public sealed class DataAcquisitionService : IAsyncDisposable
         ValidateHoldingRegisterChannel("压灰起点", settings.AshPressStartAddress, settings.AshPressStartDataType, settings.PlcSeries);
         EnsureIntegerDataType("压灰终点", settings.AshPressEndDataType);
         ValidateHoldingRegisterChannel("压灰终点", settings.AshPressEndAddress, settings.AshPressEndDataType, settings.PlcSeries);
+        EnsureIntegerDataType("撒灰次数", settings.AshSpreadCountDataType);
+        ValidateHoldingRegisterChannel("撒灰次数", settings.AshSpreadCountAddress, settings.AshSpreadCountDataType, settings.PlcSeries);
+        EnsureIntegerDataType("压灰次数", settings.AshPressCountDataType);
+        ValidateHoldingRegisterChannel("压灰次数", settings.AshPressCountAddress, settings.AshPressCountDataType, settings.PlcSeries);
         EnsurePositionDecimalPlaces("吸灰小数位", settings.PositionDecimalPlaces);
         EnsurePositionDecimalPlaces("撒灰小数位", settings.AshSpreadDecimalPlaces);
         EnsurePositionDecimalPlaces("压灰小数位", settings.AshPressDecimalPlaces);
@@ -431,6 +437,8 @@ public sealed class DataAcquisitionService : IAsyncDisposable
                 PlcReadbackChannelKeys.AshSpreadEnd => (settings.AshSpreadEndAddress, settings.AshSpreadEndDataType),
                 PlcReadbackChannelKeys.AshPressStart => (settings.AshPressStartAddress, settings.AshPressStartDataType),
                 PlcReadbackChannelKeys.AshPressEnd => (settings.AshPressEndAddress, settings.AshPressEndDataType),
+                PlcReadbackChannelKeys.AshSpreadCount => (settings.AshSpreadCountAddress, settings.AshSpreadCountDataType),
+                PlcReadbackChannelKeys.AshPressCount => (settings.AshPressCountAddress, settings.AshPressCountDataType),
                 _ => throw new ArgumentOutOfRangeException(nameof(channelKey), channelKey, "未知的采集通道键。")
             };
         }
@@ -459,7 +467,8 @@ public sealed class DataAcquisitionService : IAsyncDisposable
     }
 
     /// <summary>
-    /// 读取报表「程序信息」所需的撒灰、压灰起止位置（按各自小数位缩放为工程值 mm）。
+    /// 读取报表「程序信息」所需的撒灰、压灰起止位置（按各自小数位缩放为工程值 mm）
+    /// 与各自的次数（独立地址，非负整数）。
     /// 仅在新测试会话开始时调用一次，不加入高频轮询批次。
     /// </summary>
     public async Task<ProgramInfoPositions> ReadProgramPositionsAsync(
@@ -484,7 +493,9 @@ public sealed class DataAcquisitionService : IAsyncDisposable
                 AshSpreadStart: PositionValueFormat.FromRaw(raw[PlcReadbackChannelKeys.AshSpreadStart].Value, settings.AshSpreadDecimalPlaces),
                 AshSpreadEnd: PositionValueFormat.FromRaw(raw[PlcReadbackChannelKeys.AshSpreadEnd].Value, settings.AshSpreadDecimalPlaces),
                 AshPressStart: PositionValueFormat.FromRaw(raw[PlcReadbackChannelKeys.AshPressStart].Value, settings.AshPressDecimalPlaces),
-                AshPressEnd: PositionValueFormat.FromRaw(raw[PlcReadbackChannelKeys.AshPressEnd].Value, settings.AshPressDecimalPlaces));
+                AshPressEnd: PositionValueFormat.FromRaw(raw[PlcReadbackChannelKeys.AshPressEnd].Value, settings.AshPressDecimalPlaces),
+                AshSpreadCount: DecodeProgramCount(raw[PlcReadbackChannelKeys.AshSpreadCount].Value, "撒灰次数", settings.AshSpreadCountAddress),
+                AshPressCount: DecodeProgramCount(raw[PlcReadbackChannelKeys.AshPressCount].Value, "压灰次数", settings.AshPressCountAddress));
         }
         finally
         {
@@ -493,6 +504,17 @@ public sealed class DataAcquisitionService : IAsyncDisposable
                 await client.DisposeAsync().ConfigureAwait(false);
             }
         }
+    }
+
+    private static int DecodeProgramCount(double rawValue, string label, string address)
+    {
+        if (!double.IsFinite(rawValue) || rawValue < 0 || rawValue > int.MaxValue ||
+            Math.Abs(rawValue - Math.Round(rawValue)) > double.Epsilon)
+        {
+            throw new InvalidOperationException($"{label}地址 {address} 必须返回非负整数，当前读取值为 {rawValue}。");
+        }
+
+        return (int)Math.Round(rawValue);
     }
 
     private static async Task ReadProgramChannelReadbacksAsync(
@@ -506,7 +528,9 @@ public sealed class DataAcquisitionService : IAsyncDisposable
             (PlcReadbackChannelKeys.AshSpreadStart, settings.AshSpreadStartAddress, settings.AshSpreadStartDataType),
             (PlcReadbackChannelKeys.AshSpreadEnd, settings.AshSpreadEndAddress, settings.AshSpreadEndDataType),
             (PlcReadbackChannelKeys.AshPressStart, settings.AshPressStartAddress, settings.AshPressStartDataType),
-            (PlcReadbackChannelKeys.AshPressEnd, settings.AshPressEndAddress, settings.AshPressEndDataType)
+            (PlcReadbackChannelKeys.AshPressEnd, settings.AshPressEndAddress, settings.AshPressEndDataType),
+            (PlcReadbackChannelKeys.AshSpreadCount, settings.AshSpreadCountAddress, settings.AshSpreadCountDataType),
+            (PlcReadbackChannelKeys.AshPressCount, settings.AshPressCountAddress, settings.AshPressCountDataType)
         };
 
         foreach (var (key, address, dataType) in specs)

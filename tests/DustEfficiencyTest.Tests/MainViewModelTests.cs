@@ -119,15 +119,27 @@ public sealed class MainViewModelTests : IDisposable
         Assert.Equal("D3012", vm.PowerChannel.AddressText);
         Assert.Equal("D3016", vm.StartPositionChannel.AddressText);
         Assert.Equal("D3018", vm.EndPositionChannel.AddressText);
-        Assert.Equal("触发开关 · 1/0", vm.TriggerChannel.MetaText);
-        Assert.Equal("曲线编号 · 次", vm.CycleCountChannel.MetaText);
+        Assert.Equal("D100", vm.AshSpreadStartChannel.AddressText);
+        Assert.Equal("D200", vm.AshSpreadEndChannel.AddressText);
+        Assert.Equal("D250", vm.AshSpreadCountChannel.AddressText);
+        Assert.Equal("D400", vm.AshPressStartChannel.AddressText);
+        Assert.Equal("D450", vm.AshPressEndChannel.AddressText);
+        Assert.Equal("D500", vm.AshPressCountChannel.AddressText);
+        Assert.Equal("触发开关 · 1 开始 / 0 停止", vm.TriggerChannel.MetaText);
+        Assert.Equal("逐次递增 · 归零开启新测试 · 次", vm.CycleCountChannel.MetaText);
         Assert.Equal("曲线 X 轴 · mm", vm.DistanceChannel.MetaText);
         Assert.Equal("压力曲线 · N", vm.PressureChannel.MetaText);
         Assert.Equal("电压曲线 · V", vm.VoltageChannel.MetaText);
         Assert.Equal("电流曲线 · A", vm.CurrentChannel.MetaText);
         Assert.Equal("功率曲线 · W", vm.PowerChannel.MetaText);
-        Assert.Equal("位置过滤下界 · mm", vm.StartPositionChannel.MetaText);
-        Assert.Equal("位置过滤上界 · mm", vm.EndPositionChannel.MetaText);
+        Assert.Equal("有效区间下界 · mm", vm.StartPositionChannel.MetaText);
+        Assert.Equal("有效区间上界 · mm", vm.EndPositionChannel.MetaText);
+        Assert.Equal("程序信息 · 起点 · mm", vm.AshSpreadStartChannel.MetaText);
+        Assert.Equal("程序信息 · 终点 · mm", vm.AshSpreadEndChannel.MetaText);
+        Assert.Equal("程序信息 · 独立计数 · 次", vm.AshSpreadCountChannel.MetaText);
+        Assert.Equal("程序信息 · 起点 · mm", vm.AshPressStartChannel.MetaText);
+        Assert.Equal("程序信息 · 终点 · mm", vm.AshPressEndChannel.MetaText);
+        Assert.Equal("程序信息 · 独立计数 · 次", vm.AshPressCountChannel.MetaText);
 
         // 紧凑表格：同一时间只展开一个通道的映射详情
         vm.ToggleChannelDetailsCommand.Execute(vm.DistanceChannel);
@@ -1879,13 +1891,17 @@ public sealed class MainViewModelTests : IDisposable
         Assert.Contains("PLC IP 地址 192.168.6.6 → 10.0.0.5", vm.SettingsChangeSummary);
 
         vm.DistanceChannel.AddressText = "D3020";
-        Assert.Contains("距离通道地址 D3004 → D3020", vm.SettingsChangeSummaryFull);
+        Assert.Contains("吸灰器距离地址 D3004 → D3020", vm.SettingsChangeSummaryFull);
+
+        vm.AshSpreadCountChannel.AddressText = "D260";
+        Assert.Contains("撒灰次数地址 D250 → D260", vm.SettingsChangeSummaryFull);
 
         vm.ScalePortName = string.Empty;
         Assert.Contains("电子秤串口 COM2 → 自动选择", vm.SettingsChangeSummaryFull);
 
         vm.IpAddress = "192.168.6.6";
         vm.DistanceChannel.AddressText = "D3004";
+        vm.AshSpreadCountChannel.AddressText = "D250";
         vm.ScalePortName = "COM2";
         Assert.False(vm.IsSettingsDirty);
         Assert.Equal(string.Empty, vm.SettingsChangeSummary);
@@ -2016,6 +2032,10 @@ public sealed class MainViewModelTests : IDisposable
         Assert.Equal("D200", saved.AshSpreadEndAddress);
         Assert.Equal("D400", saved.AshPressStartAddress);
         Assert.Equal("D450", saved.AshPressEndAddress);
+        Assert.Equal("D250", saved.AshSpreadCountAddress);
+        Assert.Equal(PlcDataType.UInt32, saved.AshSpreadCountDataType);
+        Assert.Equal("D500", saved.AshPressCountAddress);
+        Assert.Equal(PlcDataType.UInt32, saved.AshPressCountDataType);
 
         await vm.TestSettingsReadOnceCommand.ExecuteAsync(null);
         Assert.True(vm.SettingsProbeSucceeded);
@@ -2026,6 +2046,8 @@ public sealed class MainViewModelTests : IDisposable
         Assert.Equal("200.0 mm", vm.AshSpreadEndChannel.ProbeValueText);
         Assert.Equal("400.000 mm", vm.AshPressStartChannel.ProbeValueText);
         Assert.Equal("450.000 mm", vm.AshPressEndChannel.ProbeValueText);
+        Assert.Equal("2 次", vm.AshSpreadCountChannel.ProbeValueText);
+        Assert.Equal("3 次", vm.AshPressCountChannel.ProbeValueText);
         Assert.Contains("距离=20.00 mm", vm.SettingsProbeMessage);
 
         vm.LatestDistance = 123.45;

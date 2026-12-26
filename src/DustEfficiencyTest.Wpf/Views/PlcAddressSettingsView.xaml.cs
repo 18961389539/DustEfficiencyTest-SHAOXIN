@@ -25,8 +25,10 @@ public partial class PlcAddressSettingsView : UserControl
             [PlcReadbackChannelKeys.EndPosition] = EndPositionChannelCard,
             [PlcReadbackChannelKeys.AshSpreadStart] = AshSpreadStartChannelCard,
             [PlcReadbackChannelKeys.AshSpreadEnd] = AshSpreadEndChannelCard,
+            [PlcReadbackChannelKeys.AshSpreadCount] = AshSpreadCountChannelCard,
             [PlcReadbackChannelKeys.AshPressStart] = AshPressStartChannelCard,
-            [PlcReadbackChannelKeys.AshPressEnd] = AshPressEndChannelCard
+            [PlcReadbackChannelKeys.AshPressEnd] = AshPressEndChannelCard,
+            [PlcReadbackChannelKeys.AshPressCount] = AshPressCountChannelCard
         };
     }
 

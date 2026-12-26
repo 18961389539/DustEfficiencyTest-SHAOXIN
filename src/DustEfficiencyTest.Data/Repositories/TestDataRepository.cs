@@ -91,6 +91,8 @@ public sealed class TestDataRepository : ITestDataRepository
             AshSpreadEndPosition = effectiveProgramInfo.AshSpreadEnd,
             AshPressStartPosition = effectiveProgramInfo.AshPressStart,
             AshPressEndPosition = effectiveProgramInfo.AshPressEnd,
+            AshSpreadCount = effectiveProgramInfo.AshSpreadCount,
+            AshPressCount = effectiveProgramInfo.AshPressCount,
             DustWeight = dustWeight,
             BinEmptyWeight = binEmptyWeight,
             BinAfterWeight = binAfterWeight,
@@ -264,6 +266,10 @@ public sealed class TestDataRepository : ITestDataRepository
             await EnsureColumnAsync(connection, "PlcConfigs", "AshPressStartDataType", "INTEGER NOT NULL DEFAULT 2", cancellationToken);
             await EnsureColumnAsync(connection, "PlcConfigs", "AshPressEndAddress", "TEXT NOT NULL DEFAULT 'D450'", cancellationToken);
             await EnsureColumnAsync(connection, "PlcConfigs", "AshPressEndDataType", "INTEGER NOT NULL DEFAULT 2", cancellationToken);
+            await EnsureColumnAsync(connection, "PlcConfigs", "AshSpreadCountAddress", "TEXT NOT NULL DEFAULT 'D250'", cancellationToken);
+            await EnsureColumnAsync(connection, "PlcConfigs", "AshSpreadCountDataType", "INTEGER NOT NULL DEFAULT 3", cancellationToken);
+            await EnsureColumnAsync(connection, "PlcConfigs", "AshPressCountAddress", "TEXT NOT NULL DEFAULT 'D500'", cancellationToken);
+            await EnsureColumnAsync(connection, "PlcConfigs", "AshPressCountDataType", "INTEGER NOT NULL DEFAULT 3", cancellationToken);
             await EnsureColumnAsync(connection, "PlcConfigs", "AshSpreadDecimalPlaces", "INTEGER NOT NULL DEFAULT 0", cancellationToken);
             await EnsureColumnAsync(connection, "PlcConfigs", "AshPressDecimalPlaces", "INTEGER NOT NULL DEFAULT 0", cancellationToken);
             await EnsureColumnAsync(connection, "PlcConfigs", "PositionDecimalPlaces", "INTEGER NOT NULL DEFAULT 0", cancellationToken);
@@ -313,6 +319,8 @@ public sealed class TestDataRepository : ITestDataRepository
             await EnsureColumnAsync(connection, "TestSessions", "AshSpreadEndPosition", "REAL NOT NULL DEFAULT 0", cancellationToken);
             await EnsureColumnAsync(connection, "TestSessions", "AshPressStartPosition", "REAL NOT NULL DEFAULT 0", cancellationToken);
             await EnsureColumnAsync(connection, "TestSessions", "AshPressEndPosition", "REAL NOT NULL DEFAULT 0", cancellationToken);
+            await EnsureColumnAsync(connection, "TestSessions", "AshSpreadCount", "INTEGER NOT NULL DEFAULT 0", cancellationToken);
+            await EnsureColumnAsync(connection, "TestSessions", "AshPressCount", "INTEGER NOT NULL DEFAULT 0", cancellationToken);
             await EnsureColumnAsync(connection, "TestSessions", "DustWeight", "REAL NOT NULL DEFAULT 0", cancellationToken);
             await EnsureColumnAsync(connection, "TestSessions", "BinEmptyWeight", "REAL NOT NULL DEFAULT 0", cancellationToken);
             await EnsureColumnAsync(connection, "TestSessions", "BinAfterWeight", "REAL NOT NULL DEFAULT 0", cancellationToken);

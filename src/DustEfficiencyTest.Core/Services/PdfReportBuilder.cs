@@ -126,7 +126,7 @@ internal static class PdfReportBuilder
         });
     }
 
-    /// <summary>程序信息表格的三行（与 Excel 模板 D8~T9 一致：三组起点/长度按各自小数位，次数均取吸灰实际次数）。</summary>
+    /// <summary>程序信息表格的三行（与 Excel 模板 D8~T9 一致：三组起点/长度按各自小数位，次数各自独立读取）。</summary>
     internal static IReadOnlyList<string[]> BuildProgramInfoRows(
         DataExportService.HeaderSummary h,
         int positionDecimalPlaces = 0) => new[]
@@ -136,14 +136,14 @@ internal static class PdfReportBuilder
             "撒灰",
             PositionValueFormat.Format(h.AshSpreadStart, h.AshSpreadDecimalPlaces),
             PositionValueFormat.Format(h.AshSpreadLength, h.AshSpreadDecimalPlaces),
-            h.VacuumCount.ToString(CultureInfo.InvariantCulture)
+            h.AshSpreadCount.ToString(CultureInfo.InvariantCulture)
         },
         new[]
         {
             "压灰",
             PositionValueFormat.Format(h.AshPressStart, h.AshPressDecimalPlaces),
             PositionValueFormat.Format(h.AshPressLength, h.AshPressDecimalPlaces),
-            h.VacuumCount.ToString(CultureInfo.InvariantCulture)
+            h.AshPressCount.ToString(CultureInfo.InvariantCulture)
         },
         new[]
         {

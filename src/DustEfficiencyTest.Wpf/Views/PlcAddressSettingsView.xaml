@@ -18,428 +18,314 @@
             </ResourceDictionary.MergedDictionaries>
         </ResourceDictionary>
     </UserControl.Resources>
-<ScrollViewer VerticalScrollBarVisibility="Auto"
-                              HorizontalScrollBarVisibility="Disabled"
-                              Padding="0,12,0,0">
-                    <StackPanel>
-                        <DockPanel Margin="4,0,0,10" LastChildFill="True">
-                            <StackPanel DockPanel.Dock="Right"
-                                        Orientation="Horizontal"
-                                        VerticalAlignment="Center"
-                                        Margin="12,0,0,0">
-                                <Button x:Name="ReadOnceFromAddressPageButton"
-                                        Content="读取一次 (Ctrl+R)"
-                                        Command="{Binding TestSettingsReadOnceCommand}"
-                                        Style="{StaticResource SecondaryButtonStyle}"
-                                        MinHeight="0"
-                                        Height="28"
-                                        Padding="10,0"
-                                        FontSize="11.5"
-                                        Margin="0,0,8,0"
-                                        AutomationProperties.Name="连接后读取一次并回填全部通道"
-                                        ToolTip="使用当前地址与连接参数连接 PLC 读取一次，把数值回填到各通道的试读结果（含读取时间）；不会保存配置或开始正式采集 (Ctrl+R)" />
-                                <Button x:Name="RestoreDefaultAddressesButton"
-                                        Content="恢复默认地址"
-                                        Command="{Binding RestoreDefaultAddressesCommand}"
-                                        Style="{StaticResource SecondaryButtonStyle}"
-                                        MinHeight="0"
-                                        Height="28"
-                                        Padding="10,0"
-                                        FontSize="11.5"
-                                        Margin="0,0,8,0"
-                                        AutomationProperties.Name="恢复默认 PLC 地址"
-                                        ToolTip="将所有 PLC 地址与数据类型恢复为默认值（操作前会确认）；仅修改当前设置，保存后生效" />
-                                <Button x:Name="ImportSettingsProfileButton"
-                                        Content="导入配置"
-                                        Command="{Binding ImportSettingsProfileCommand}"
-                                        Style="{StaticResource SecondaryButtonStyle}"
-                                        MinHeight="0"
-                                        Height="28"
-                                        Padding="10,0"
-                                        FontSize="11.5"
-                                        Margin="0,0,8,0"
-                                        AutomationProperties.Name="导入 JSON 配置"
-                                        ToolTip="从 JSON 文件导入完整设置配置（覆盖前会确认）；保存前不会影响当前运行连接" />
-                                <Button x:Name="ExportSettingsProfileButton"
-                                        Content="导出配置"
-                                        Command="{Binding ExportSettingsProfileCommand}"
-                                        Style="{StaticResource SecondaryButtonStyle}"
-                                        MinHeight="0"
-                                        Height="28"
-                                        Padding="10,0"
-                                        FontSize="11.5"
-                                        AutomationProperties.Name="导出当前配置为 JSON"
-                                        ToolTip="将当前完整设置配置导出为 JSON 文件" />
-                            </StackPanel>
-                            <StackPanel>
-                                <TextBlock Text="PLC 数据地址"
-                                           Style="{StaticResource SectionTitleStyle}" />
-                                <TextBlock Text="地址决定每个通道读取哪个 PLC 变量；数据类型必须与 PLC 程序一致，转换结果会即时显示。"
-                                           Style="{StaticResource SectionDescriptionStyle}" />
-                            </StackPanel>
+    <ScrollViewer VerticalScrollBarVisibility="Auto"
+                  HorizontalScrollBarVisibility="Disabled"
+                  Padding="0,12,0,0">
+        <StackPanel>
+            <DockPanel Margin="4,0,0,10" LastChildFill="True">
+                <StackPanel DockPanel.Dock="Right"
+                            Orientation="Horizontal"
+                            VerticalAlignment="Center"
+                            Margin="12,0,0,0">
+                    <Button x:Name="ReadOnceFromAddressPageButton"
+                            Content="读取一次 (Ctrl+R)"
+                            Command="{Binding TestSettingsReadOnceCommand}"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            MinHeight="0"
+                            Height="28"
+                            Padding="10,0"
+                            FontSize="11.5"
+                            Margin="0,0,8,0"
+                            AutomationProperties.Name="连接后读取一次并回填全部通道"
+                            ToolTip="使用当前地址与连接参数连接 PLC 读取一次，把数值回填到各通道的试读结果（含读取时间）；不会保存配置或开始正式采集 (Ctrl+R)" />
+                    <Button x:Name="RestoreDefaultAddressesButton"
+                            Content="恢复默认地址"
+                            Command="{Binding RestoreDefaultAddressesCommand}"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            MinHeight="0"
+                            Height="28"
+                            Padding="10,0"
+                            FontSize="11.5"
+                            Margin="0,0,8,0"
+                            AutomationProperties.Name="恢复默认 PLC 地址"
+                            ToolTip="将所有 PLC 地址与数据类型恢复为默认值（操作前会确认）；仅修改当前设置，保存后生效" />
+                    <Button x:Name="ImportSettingsProfileButton"
+                            Content="导入配置"
+                            Command="{Binding ImportSettingsProfileCommand}"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            MinHeight="0"
+                            Height="28"
+                            Padding="10,0"
+                            FontSize="11.5"
+                            Margin="0,0,8,0"
+                            AutomationProperties.Name="导入 JSON 配置"
+                            ToolTip="从 JSON 文件导入完整设置配置（覆盖前会确认）；保存前不会影响当前运行连接" />
+                    <Button x:Name="ExportSettingsProfileButton"
+                            Content="导出配置"
+                            Command="{Binding ExportSettingsProfileCommand}"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            MinHeight="0"
+                            Height="28"
+                            Padding="10,0"
+                            FontSize="11.5"
+                            AutomationProperties.Name="导出当前配置为 JSON"
+                            ToolTip="将当前完整设置配置导出为 JSON 文件" />
+                </StackPanel>
+                <StackPanel>
+                    <TextBlock Text="PLC 数据地址"
+                               Style="{StaticResource SectionTitleStyle}" />
+                    <TextBlock Text="逐通道配置寄存器地址与数据类型；地址转换结果即时校验，可单通道试读或整体读取一次。"
+                               Style="{StaticResource SectionDescriptionStyle}" />
+                </StackPanel>
+            </DockPanel>
+
+            <Border Background="{StaticResource BrushSurfaceDark}"
+                    BorderBrush="{StaticResource BrushBorder}"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="12,9"
+                    Margin="0,0,0,12">
+                <DockPanel LastChildFill="True">
+                    <Border DockPanel.Dock="Left"
+                            Background="{StaticResource BrushAccentSoftBackground}"
+                            BorderBrush="{StaticResource BrushAccentSoftBorder}"
+                            BorderThickness="1"
+                            CornerRadius="4"
+                            Padding="8,2"
+                            Margin="0,0,10,0"
+                            VerticalAlignment="Center">
+                        <TextBlock Text="采集判定"
+                                   Foreground="{StaticResource BrushAccentBright}"
+                                   FontSize="11"
+                                   FontWeight="SemiBold" />
+                    </Border>
+                    <TextBlock Foreground="{StaticResource BrushTextMuted}"
+                               FontSize="11.5"
+                               TextWrapping="Wrap"
+                               VerticalAlignment="Center"
+                               Text="允许采集触发 = 1 开始 / 0 停止  →  吸灰次数递增叠加曲线，归零开启新测试  →  仅绘制 过滤起始位置 &lt; 距离 &lt; 过滤结束位置 的有效点" />
+                </DockPanel>
+            </Border>
+
+            <Border Style="{StaticResource SettingsCardStyle}"
+                    Padding="16,12"
+                    Margin="0,0,0,12">
+                <StackPanel>
+                    <Border Style="{StaticResource AddressTableHeaderStyle}"
+                            Padding="8,5"
+                            Margin="0,0,0,4">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="185" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="108" />
+                                <ColumnDefinition Width="58" />
+                                <ColumnDefinition Width="48" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="通道 / 用途"
+                                       Foreground="{StaticResource BrushTextMuted}"
+                                       FontSize="11"
+                                       FontWeight="SemiBold" />
+                            <TextBlock Grid.Column="1"
+                                       Text="PLC 地址"
+                                       Foreground="{StaticResource BrushTextMuted}"
+                                       FontSize="11"
+                                       FontWeight="SemiBold"
+                                       Margin="0,0,8,0" />
+                            <TextBlock Grid.Column="2"
+                                       Text="数据类型"
+                                       Foreground="{StaticResource BrushTextMuted}"
+                                       FontSize="11"
+                                       FontWeight="SemiBold" />
+                            <TextBlock Grid.Column="3"
+                                       Grid.ColumnSpan="2"
+                                       Text="操作"
+                                       Foreground="{StaticResource BrushTextMuted}"
+                                       FontSize="11"
+                                       FontWeight="SemiBold"
+                                       Margin="6,0,0,0" />
+                        </Grid>
+                    </Border>
+
+                    <Border Style="{StaticResource CompactGroupHeaderStyle}">
+                        <DockPanel>
+                            <TextBlock Text="采集控制"
+                                       Foreground="{StaticResource BrushTextPrimary}"
+                                       FontSize="12"
+                                       FontWeight="SemiBold" />
+                            <TextBlock Text="触发开关与吸灰周期编号"
+                                       Foreground="{StaticResource BrushTextMuted}"
+                                       FontSize="11"
+                                       Margin="12,0,0,0"
+                                       VerticalAlignment="Center"
+                                       TextTrimming="CharacterEllipsis" />
                         </DockPanel>
+                    </Border>
 
-                        <Border Background="{StaticResource BrushSurfaceDark}"
-                                BorderBrush="{StaticResource BrushBorder}"
-                                BorderThickness="1"
-                                CornerRadius="8"
-                                Padding="12"
-                                Margin="0,0,0,12">
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="28" />
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="28" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
+                    <ContentControl x:Name="TriggerChannelCard"
+                                    Content="{Binding TriggerChannel}"
+                                    ContentTemplate="{StaticResource AddressChannelTemplate}" />
+                    <ContentControl x:Name="CycleCountChannelCard"
+                                    Content="{Binding CycleCountChannel}"
+                                    ContentTemplate="{StaticResource AddressChannelTemplate}" />
 
-                                <Border Grid.Column="0"
-                                        Background="{StaticResource BrushBackground}"
-                                        BorderBrush="{StaticResource BrushBorder}"
-                                        BorderThickness="1"
-                                        CornerRadius="6"
-                                        Padding="10,8">
-                                    <Grid>
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="Auto" />
-                                            <ColumnDefinition Width="*" />
-                                        </Grid.ColumnDefinitions>
-                                        <Border Width="22"
-                                                Height="22"
-                                                CornerRadius="11"
-                                                Background="{StaticResource BrushAccentSoftBackground}"
-                                                BorderBrush="{StaticResource BrushAccentSoftBorder}"
-                                                BorderThickness="1"
-                                                VerticalAlignment="Top"
-                                                Margin="0,1,8,0">
-                                            <TextBlock Text="1"
-                                                       Foreground="{StaticResource BrushAccentBright}"
-                                                       FontSize="11"
-                                                       FontWeight="SemiBold"
-                                                       HorizontalAlignment="Center"
-                                                       VerticalAlignment="Center" />
-                                        </Border>
-                                        <StackPanel Grid.Column="1">
-                                            <TextBlock Text="触发采集"
-                                                       Foreground="{StaticResource BrushTextPrimary}"
-                                                       FontSize="12"
-                                                       FontWeight="SemiBold" />
-                                            <TextBlock Text="压力允许采集：1 开始 / 0 停止"
-                                                       Foreground="{StaticResource BrushTextMuted}"
-                                                       FontSize="11"
-                                                       TextWrapping="Wrap"
-                                                       Margin="0,3,0,0" />
-                                        </StackPanel>
-                                    </Grid>
-                                </Border>
+                    <Border Style="{StaticResource CompactGroupHeaderStyle}">
+                        <DockPanel>
+                            <TextBlock Text="测量通道"
+                                       Foreground="{StaticResource BrushTextPrimary}"
+                                       FontSize="12"
+                                       FontWeight="SemiBold" />
+                            <TextBlock Text="距离作为曲线 X 轴，压力、电压、电流、功率分别绘制四条曲线"
+                                       Foreground="{StaticResource BrushTextMuted}"
+                                       FontSize="11"
+                                       Margin="12,0,0,0"
+                                       VerticalAlignment="Center"
+                                       TextTrimming="CharacterEllipsis" />
+                        </DockPanel>
+                    </Border>
 
-                                <TextBlock Grid.Column="1"
-                                           Text="→"
-                                           Foreground="{StaticResource BrushAccent}"
-                                           FontSize="16"
-                                           HorizontalAlignment="Center"
-                                           VerticalAlignment="Center" />
+                    <ContentControl x:Name="DistanceChannelCard"
+                                    Content="{Binding DistanceChannel}"
+                                    ContentTemplate="{StaticResource AddressChannelTemplate}" />
+                    <ContentControl x:Name="PressureChannelCard"
+                                    Content="{Binding PressureChannel}"
+                                    ContentTemplate="{StaticResource AddressChannelTemplate}" />
+                    <ContentControl x:Name="VoltageChannelCard"
+                                    Content="{Binding VoltageChannel}"
+                                    ContentTemplate="{StaticResource AddressChannelTemplate}" />
+                    <ContentControl x:Name="CurrentChannelCard"
+                                    Content="{Binding CurrentChannel}"
+                                    ContentTemplate="{StaticResource AddressChannelTemplate}" />
+                    <ContentControl x:Name="PowerChannelCard"
+                                    Content="{Binding PowerChannel}"
+                                    ContentTemplate="{StaticResource AddressChannelTemplate}" />
 
-                                <Border Grid.Column="2"
-                                        Background="{StaticResource BrushBackground}"
-                                        BorderBrush="{StaticResource BrushBorder}"
-                                        BorderThickness="1"
-                                        CornerRadius="6"
-                                        Padding="10,8">
-                                    <Grid>
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="Auto" />
-                                            <ColumnDefinition Width="*" />
-                                        </Grid.ColumnDefinitions>
-                                        <Border Width="22"
-                                                Height="22"
-                                                CornerRadius="11"
-                                                Background="{StaticResource BrushWarningBackground}"
-                                                BorderBrush="{StaticResource BrushWarningDeep}"
-                                                BorderThickness="1"
-                                                VerticalAlignment="Top"
-                                                Margin="0,1,8,0">
-                                            <TextBlock Text="2"
-                                                       Foreground="{StaticResource BrushWarningText}"
-                                                       FontSize="11"
-                                                       FontWeight="SemiBold"
-                                                       HorizontalAlignment="Center"
-                                                       VerticalAlignment="Center" />
-                                        </Border>
-                                        <StackPanel Grid.Column="1">
-                                            <TextBlock Text="次数切换曲线"
-                                                       Foreground="{StaticResource BrushTextPrimary}"
-                                                       FontSize="12"
-                                                       FontWeight="SemiBold" />
-                                            <TextBlock Text="吸灰次数递增叠加；重置开启新测试"
-                                                       Foreground="{StaticResource BrushTextMuted}"
-                                                       FontSize="11"
-                                                       TextWrapping="Wrap"
-                                                       Margin="0,3,0,0" />
-                                        </StackPanel>
-                                    </Grid>
-                                </Border>
+                    <Border Style="{StaticResource CompactGroupHeaderStyle}">
+                        <DockPanel>
+                            <TextBlock Text="位置过滤"
+                                       Foreground="{StaticResource BrushTextPrimary}"
+                                       FontSize="12"
+                                       FontWeight="SemiBold" />
+                            <TextBlock Text="仅绘制 过滤起始位置 &lt; 距离 &lt; 过滤结束位置 的有效点"
+                                       Foreground="{StaticResource BrushTextMuted}"
+                                       FontSize="11"
+                                       Margin="12,0,0,0"
+                                       VerticalAlignment="Center"
+                                       TextTrimming="CharacterEllipsis" />
+                        </DockPanel>
+                    </Border>
 
-                                <TextBlock Grid.Column="3"
-                                           Text="→"
-                                           Foreground="{StaticResource BrushAccent}"
-                                           FontSize="16"
-                                           HorizontalAlignment="Center"
-                                           VerticalAlignment="Center" />
+                    <ContentControl x:Name="StartPositionChannelCard"
+                                    Content="{Binding StartPositionChannel}"
+                                    ContentTemplate="{StaticResource AddressChannelTemplate}" />
+                    <ContentControl x:Name="EndPositionChannelCard"
+                                    Content="{Binding EndPositionChannel}"
+                                    ContentTemplate="{StaticResource AddressChannelTemplate}" />
 
-                                <Border Grid.Column="4"
-                                        Background="{StaticResource BrushBackground}"
-                                        BorderBrush="{StaticResource BrushBorder}"
-                                        BorderThickness="1"
-                                        CornerRadius="6"
-                                        Padding="10,8">
-                                    <Grid>
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="Auto" />
-                                            <ColumnDefinition Width="*" />
-                                        </Grid.ColumnDefinitions>
-                                        <Border Width="22"
-                                                Height="22"
-                                                CornerRadius="11"
-                                                Background="{StaticResource BrushSuccessBadgeBackground}"
-                                                BorderBrush="{StaticResource BrushSuccessRowBorder}"
-                                                BorderThickness="1"
-                                                VerticalAlignment="Top"
-                                                Margin="0,1,8,0">
-                                            <TextBlock Text="3"
-                                                       Foreground="{StaticResource BrushSuccessText}"
-                                                       FontSize="11"
-                                                       FontWeight="SemiBold"
-                                                       HorizontalAlignment="Center"
-                                                       VerticalAlignment="Center" />
-                                        </Border>
-                                        <StackPanel Grid.Column="1">
-                                            <TextBlock Text="位置过滤"
-                                                       Foreground="{StaticResource BrushTextPrimary}"
-                                                       FontSize="12"
-                                                       FontWeight="SemiBold" />
-                                            <TextBlock Text="仅绘制 起始位置 &lt; 距离 &lt; 结束位置 的点"
-                                                       Foreground="{StaticResource BrushTextMuted}"
-                                                       FontSize="11"
-                                                       TextWrapping="Wrap"
-                                                       Margin="0,3,0,0" />
-                                        </StackPanel>
-                                    </Grid>
-                                </Border>
-                            </Grid>
-                        </Border>
+                    <Border Style="{StaticResource CompactGroupHeaderStyle}">
+                        <DockPanel>
+                            <TextBlock Text="程序信息（报表）"
+                                       Foreground="{StaticResource BrushTextPrimary}"
+                                       FontSize="12"
+                                       FontWeight="SemiBold" />
+                            <TextBlock Text="起点与次数按各自地址独立读取，长度 = 终点 − 起点；吸灰次数沿用采集控制中的吸灰次数地址"
+                                       Foreground="{StaticResource BrushTextMuted}"
+                                       FontSize="11"
+                                       Margin="12,0,0,0"
+                                       VerticalAlignment="Center"
+                                       TextTrimming="CharacterEllipsis"
+                                       ToolTip="撒灰 / 压灰的起点、终点与次数分别对应报表「程序信息」表格中的起点、长度和次数列；三组次数互不复用。" />
+                        </DockPanel>
+                    </Border>
 
-                        <Border Style="{StaticResource SettingsCardStyle}"
-                                Padding="10,8"
-                                Margin="0,0,0,12">
-                            <StackPanel>
-                                <TextBlock Text="位置类通道小数位（撒灰 / 压灰 / 吸灰分别设置）"
-                                           Foreground="{StaticResource BrushTextPrimary}"
-                                           FontSize="12"
-                                           FontWeight="SemiBold" />
-                                <TextBlock Text="三组各自按 10^n 缩放对应的 PLC 整数寄存器（0 位时不缩放），互不关联；报表中的起点与长度使用各自小数位，次数与吸灰一致。"
-                                           Foreground="{StaticResource BrushTextMuted}"
-                                           FontSize="11"
-                                           TextWrapping="Wrap"
-                                           Margin="0,3,0,8" />
-                                <WrapPanel Orientation="Horizontal">
-                                    <StackPanel Orientation="Horizontal"
-                                                VerticalAlignment="Center"
-                                                Margin="0,0,20,0">
-                                        <TextBlock Text="撒灰小数位"
-                                                   Foreground="{StaticResource BrushTextMuted}"
-                                                   FontSize="11.5"
-                                                   VerticalAlignment="Center"
-                                                   Margin="0,0,8,0" />
-                                        <ComboBox ItemsSource="{Binding PositionDecimalPlaceOptions}"
-                                                  SelectedItem="{Binding AshSpreadDecimalPlaces}"
-                                                  Style="{StaticResource StandardComboBoxStyle}"
-                                                  Height="28"
-                                                  Width="64"
-                                                  FontSize="11.5"
-                                                  AutomationProperties.Name="撒灰小数位"
-                                                  ToolTip="撒灰起点、撒灰终点及报表撒灰起点/长度共用此小数位；PLC 整数寄存器按 10^n 缩放" />
-                                    </StackPanel>
-                                    <StackPanel Orientation="Horizontal"
-                                                VerticalAlignment="Center"
-                                                Margin="0,0,20,0">
-                                        <TextBlock Text="压灰小数位"
-                                                   Foreground="{StaticResource BrushTextMuted}"
-                                                   FontSize="11.5"
-                                                   VerticalAlignment="Center"
-                                                   Margin="0,0,8,0" />
-                                        <ComboBox ItemsSource="{Binding PositionDecimalPlaceOptions}"
-                                                  SelectedItem="{Binding AshPressDecimalPlaces}"
-                                                  Style="{StaticResource StandardComboBoxStyle}"
-                                                  Height="28"
-                                                  Width="64"
-                                                  FontSize="11.5"
-                                                  AutomationProperties.Name="压灰小数位"
-                                                  ToolTip="压灰起点、压灰终点及报表压灰起点/长度共用此小数位；PLC 整数寄存器按 10^n 缩放" />
-                                    </StackPanel>
-                                    <StackPanel Orientation="Horizontal"
-                                                VerticalAlignment="Center">
-                                        <TextBlock Text="吸灰小数位"
-                                                   Foreground="{StaticResource BrushTextMuted}"
-                                                   FontSize="11.5"
-                                                   VerticalAlignment="Center"
-                                                   Margin="0,0,8,0" />
-                                        <ComboBox ItemsSource="{Binding PositionDecimalPlaceOptions}"
-                                                  SelectedItem="{Binding PositionDecimalPlaces}"
-                                                  Style="{StaticResource StandardComboBoxStyle}"
-                                                  Height="28"
-                                                  Width="64"
-                                                  FontSize="11.5"
-                                                  AutomationProperties.Name="吸灰小数位"
-                                                  ToolTip="吸灰器距离、采集起始位置、采集结束位置及报表吸灰起点/长度共用此小数位；PLC 整数寄存器按 10^n 缩放" />
-                                    </StackPanel>
-                                </WrapPanel>
-                            </StackPanel>
-                        </Border>
+                    <ContentControl x:Name="AshSpreadStartChannelCard"
+                                    Content="{Binding AshSpreadStartChannel}"
+                                    ContentTemplate="{StaticResource AddressChannelTemplate}" />
+                    <ContentControl x:Name="AshSpreadEndChannelCard"
+                                    Content="{Binding AshSpreadEndChannel}"
+                                    ContentTemplate="{StaticResource AddressChannelTemplate}" />
+                    <ContentControl x:Name="AshSpreadCountChannelCard"
+                                    Content="{Binding AshSpreadCountChannel}"
+                                    ContentTemplate="{StaticResource AddressChannelTemplate}" />
+                    <ContentControl x:Name="AshPressStartChannelCard"
+                                    Content="{Binding AshPressStartChannel}"
+                                    ContentTemplate="{StaticResource AddressChannelTemplate}" />
+                    <ContentControl x:Name="AshPressEndChannelCard"
+                                    Content="{Binding AshPressEndChannel}"
+                                    ContentTemplate="{StaticResource AddressChannelTemplate}" />
+                    <ContentControl x:Name="AshPressCountChannelCard"
+                                    Content="{Binding AshPressCountChannel}"
+                                    ContentTemplate="{StaticResource AddressChannelTemplate}" />
+                </StackPanel>
+            </Border>
 
-                        <Border Style="{StaticResource SettingsCardStyle}">
-                            <StackPanel>
-                                <Border Style="{StaticResource AddressTableHeaderStyle}"
-                                        Padding="8,5"
-                                        Margin="0,0,0,4">
-                                    <Grid>
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="185" />
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="108" />
-                                            <ColumnDefinition Width="58" />
-                                            <ColumnDefinition Width="48" />
-                                        </Grid.ColumnDefinitions>
-                                        <TextBlock Text="通道 / 角色"
-                                                   Foreground="{StaticResource BrushTextMuted}"
-                                                   FontSize="11"
-                                                   FontWeight="SemiBold" />
-                                        <TextBlock Grid.Column="1"
-                                                   Text="PLC 地址"
-                                                   Foreground="{StaticResource BrushTextMuted}"
-                                                   FontSize="11"
-                                                   FontWeight="SemiBold"
-                                                   Margin="0,0,8,0" />
-                                        <TextBlock Grid.Column="2"
-                                                   Text="数据类型"
-                                                   Foreground="{StaticResource BrushTextMuted}"
-                                                   FontSize="11"
-                                                   FontWeight="SemiBold" />
-                                        <TextBlock Grid.Column="3"
-                                                   Grid.ColumnSpan="2"
-                                                   Text="操作"
-                                                   Foreground="{StaticResource BrushTextMuted}"
-                                                   FontSize="11"
-                                                   FontWeight="SemiBold"
-                                                   Margin="6,0,0,0" />
-                                    </Grid>
-                                </Border>
-
-                                <Border Style="{StaticResource CompactGroupHeaderStyle}">
-                                    <DockPanel>
-                                        <TextBlock Text="控制信号"
-                                                   Foreground="{StaticResource BrushTextPrimary}"
-                                                   FontSize="12"
-                                                   FontWeight="SemiBold" />
-                                        <TextBlock Text="控制测试开始与结束，以及曲线编号的切换"
-                                                   Foreground="{StaticResource BrushTextMuted}"
-                                                   FontSize="11"
-                                                   Margin="12,0,0,0"
-                                                   VerticalAlignment="Center"
-                                                   TextTrimming="CharacterEllipsis" />
-                                    </DockPanel>
-                                </Border>
-
-                                <ContentControl x:Name="TriggerChannelCard"
-                                                Content="{Binding TriggerChannel}"
-                                                ContentTemplate="{StaticResource AddressChannelTemplate}" />
-                                <ContentControl x:Name="CycleCountChannelCard"
-                                                Content="{Binding CycleCountChannel}"
-                                                ContentTemplate="{StaticResource AddressChannelTemplate}" />
-
-                                <Border Style="{StaticResource CompactGroupHeaderStyle}">
-                                    <DockPanel>
-                                        <TextBlock Text="测量通道"
-                                                   Foreground="{StaticResource BrushTextPrimary}"
-                                                   FontSize="12"
-                                                   FontWeight="SemiBold" />
-                                        <TextBlock Text="距离作为曲线 X 轴，压力、电压、电流、功率分别绘制四条曲线"
-                                                   Foreground="{StaticResource BrushTextMuted}"
-                                                   FontSize="11"
-                                                   Margin="12,0,0,0"
-                                                   VerticalAlignment="Center"
-                                                   TextTrimming="CharacterEllipsis" />
-                                    </DockPanel>
-                                </Border>
-
-                                <ContentControl x:Name="DistanceChannelCard"
-                                                Content="{Binding DistanceChannel}"
-                                                ContentTemplate="{StaticResource AddressChannelTemplate}" />
-                                <ContentControl x:Name="PressureChannelCard"
-                                                Content="{Binding PressureChannel}"
-                                                ContentTemplate="{StaticResource AddressChannelTemplate}" />
-                                <ContentControl x:Name="VoltageChannelCard"
-                                                Content="{Binding VoltageChannel}"
-                                                ContentTemplate="{StaticResource AddressChannelTemplate}" />
-                                <ContentControl x:Name="CurrentChannelCard"
-                                                Content="{Binding CurrentChannel}"
-                                                ContentTemplate="{StaticResource AddressChannelTemplate}" />
-                                <ContentControl x:Name="PowerChannelCard"
-                                                Content="{Binding PowerChannel}"
-                                                ContentTemplate="{StaticResource AddressChannelTemplate}" />
-
-                                <Border Style="{StaticResource CompactGroupHeaderStyle}">
-                                    <DockPanel>
-                                        <TextBlock Text="位置过滤"
-                                                   Foreground="{StaticResource BrushTextPrimary}"
-                                                   FontSize="12"
-                                                   FontWeight="SemiBold" />
-                                        <TextBlock Text="仅当 起始位置 &lt; 距离 &lt; 结束位置 时绘制曲线"
-                                                   Foreground="{StaticResource BrushTextMuted}"
-                                                   FontSize="11"
-                                                   Margin="12,0,0,0"
-                                                   VerticalAlignment="Center"
-                                                   TextTrimming="CharacterEllipsis" />
-                                    </DockPanel>
-                                </Border>
-
-                                <ContentControl x:Name="StartPositionChannelCard"
-                                                Content="{Binding StartPositionChannel}"
-                                                ContentTemplate="{StaticResource AddressChannelTemplate}" />
-                                <ContentControl x:Name="EndPositionChannelCard"
-                                                Content="{Binding EndPositionChannel}"
-                                                ContentTemplate="{StaticResource AddressChannelTemplate}" />
-
-                                <Border Style="{StaticResource CompactGroupHeaderStyle}">
-                                    <DockPanel>
-                                        <TextBlock Text="程序信息地址（撒灰 / 压灰）"
-                                                   Foreground="{StaticResource BrushTextPrimary}"
-                                                   FontSize="12"
-                                                   FontWeight="SemiBold" />
-                                        <TextBlock Text="报表起点取自起点地址，长度=终点-起点；次数与吸灰一致"
-                                                   Foreground="{StaticResource BrushTextMuted}"
-                                                   FontSize="11"
-                                                   Margin="12,0,0,0"
-                                                   VerticalAlignment="Center"
-                                                   TextTrimming="CharacterEllipsis" />
-                                    </DockPanel>
-                                </Border>
-
-                                <ContentControl x:Name="AshSpreadStartChannelCard"
-                                                Content="{Binding AshSpreadStartChannel}"
-                                                ContentTemplate="{StaticResource AddressChannelTemplate}" />
-                                <ContentControl x:Name="AshSpreadEndChannelCard"
-                                                Content="{Binding AshSpreadEndChannel}"
-                                                ContentTemplate="{StaticResource AddressChannelTemplate}" />
-                                <ContentControl x:Name="AshPressStartChannelCard"
-                                                Content="{Binding AshPressStartChannel}"
-                                                ContentTemplate="{StaticResource AddressChannelTemplate}" />
-                                <ContentControl x:Name="AshPressEndChannelCard"
-                                                Content="{Binding AshPressEndChannel}"
-                                                ContentTemplate="{StaticResource AddressChannelTemplate}" />
-                            </StackPanel>
-                        </Border>
-                    </StackPanel>
-                </ScrollViewer>
+            <Border Style="{StaticResource SettingsCardStyle}"
+                    Padding="16,12"
+                    Margin="0,0,0,4">
+                <StackPanel>
+                    <TextBlock Text="位置通道小数位"
+                               Foreground="{StaticResource BrushTextPrimary}"
+                               FontSize="12"
+                               FontWeight="SemiBold" />
+                    <TextBlock Text="撒灰、压灰、吸灰三组各自独立设置（0~4 位），PLC 整数寄存器按 10^n 缩放到工程值；次数通道按整数直接读取，不做缩放。"
+                               Foreground="{StaticResource BrushTextMuted}"
+                               FontSize="11"
+                               TextWrapping="Wrap"
+                               Margin="0,3,0,8" />
+                    <WrapPanel Orientation="Horizontal">
+                        <StackPanel Orientation="Horizontal"
+                                    VerticalAlignment="Center"
+                                    Margin="0,0,20,0">
+                            <TextBlock Text="撒灰小数位"
+                                       Foreground="{StaticResource BrushTextMuted}"
+                                       FontSize="11.5"
+                                       VerticalAlignment="Center"
+                                       Margin="0,0,8,0" />
+                            <ComboBox ItemsSource="{Binding PositionDecimalPlaceOptions}"
+                                      SelectedItem="{Binding AshSpreadDecimalPlaces}"
+                                      Style="{StaticResource StandardComboBoxStyle}"
+                                      Height="28"
+                                      Width="64"
+                                      FontSize="11.5"
+                                      AutomationProperties.Name="撒灰小数位"
+                                      ToolTip="撒灰起点、撒灰终点及报表撒灰起点/长度共用此小数位；PLC 整数寄存器按 10^n 缩放" />
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal"
+                                    VerticalAlignment="Center"
+                                    Margin="0,0,20,0">
+                            <TextBlock Text="压灰小数位"
+                                       Foreground="{StaticResource BrushTextMuted}"
+                                       FontSize="11.5"
+                                       VerticalAlignment="Center"
+                                       Margin="0,0,8,0" />
+                            <ComboBox ItemsSource="{Binding PositionDecimalPlaceOptions}"
+                                      SelectedItem="{Binding AshPressDecimalPlaces}"
+                                      Style="{StaticResource StandardComboBoxStyle}"
+                                      Height="28"
+                                      Width="64"
+                                      FontSize="11.5"
+                                      AutomationProperties.Name="压灰小数位"
+                                      ToolTip="压灰起点、压灰终点及报表压灰起点/长度共用此小数位；PLC 整数寄存器按 10^n 缩放" />
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal"
+                                    VerticalAlignment="Center">
+                            <TextBlock Text="吸灰小数位"
+                                       Foreground="{StaticResource BrushTextMuted}"
+                                       FontSize="11.5"
+                                       VerticalAlignment="Center"
+                                       Margin="0,0,8,0" />
+                            <ComboBox ItemsSource="{Binding PositionDecimalPlaceOptions}"
+                                      SelectedItem="{Binding PositionDecimalPlaces}"
+                                      Style="{StaticResource StandardComboBoxStyle}"
+                                      Height="28"
+                                      Width="64"
+                                      FontSize="11.5"
+                                      AutomationProperties.Name="吸灰小数位"
+                                      ToolTip="吸灰器距离、过滤起始位置、过滤结束位置及报表吸灰起点/长度共用此小数位；PLC 整数寄存器按 10^n 缩放" />
+                        </StackPanel>
+                    </WrapPanel>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
 </UserControl>

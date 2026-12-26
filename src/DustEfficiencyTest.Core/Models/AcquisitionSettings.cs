@@ -63,6 +63,14 @@ public sealed class AcquisitionSettings
     public string AshPressEndAddress { get; set; } = "D450";
     public PlcDataType AshPressEndDataType { get; set; } = PlcDataType.Int32;
 
+    /// <summary>撒灰次数地址（报表程序信息，默认 D250）。</summary>
+    public string AshSpreadCountAddress { get; set; } = "D250";
+    public PlcDataType AshSpreadCountDataType { get; set; } = PlcDataType.UInt32;
+
+    /// <summary>压灰次数地址（报表程序信息，默认 D500）。</summary>
+    public string AshPressCountAddress { get; set; } = "D500";
+    public PlcDataType AshPressCountDataType { get; set; } = PlcDataType.UInt32;
+
     /// <summary>撒灰起止位置的定点小数位数（0~4，独立于吸灰/压灰）。</summary>
     public int AshSpreadDecimalPlaces { get; set; } = AcquisitionLimits.PositionDecimalPlacesMin;
 

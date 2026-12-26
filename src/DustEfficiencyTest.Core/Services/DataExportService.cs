@@ -61,7 +61,9 @@ public sealed partial class DataExportService
         double AshPressStart = 0,
         double AshPressLength = 0,
         int AshSpreadDecimalPlaces = 0,
-        int AshPressDecimalPlaces = 0);
+        int AshPressDecimalPlaces = 0,
+        int AshSpreadCount = 0,
+        int AshPressCount = 0);
 
     public Task ExportToExcelAsync(
         string filePath,
@@ -394,7 +396,9 @@ public sealed partial class DataExportService
             AshPressStart: session.AshPressStart,
             AshPressLength: Math.Max(0d, session.AshPressEnd - session.AshPressStart),
             AshSpreadDecimalPlaces: session.AshSpreadDecimalPlaces,
-            AshPressDecimalPlaces: session.AshPressDecimalPlaces);
+            AshPressDecimalPlaces: session.AshPressDecimalPlaces,
+            AshSpreadCount: session.AshSpreadCount,
+            AshPressCount: session.AshPressCount);
     }
 
     public static string CreateUniqueReportPath(
@@ -1294,10 +1298,10 @@ public sealed partial class DataExportService
             ["D8"] = "吸灰器吸灰能力测试",
             ["H8"] = PositionValueFormat.Format(header.AshSpreadStart, header.AshSpreadDecimalPlaces),
             ["L8"] = PositionValueFormat.Format(header.AshSpreadLength, header.AshSpreadDecimalPlaces),
-            ["P8"] = header.VacuumCount.ToString(CultureInfo.InvariantCulture),
+            ["P8"] = header.AshSpreadCount.ToString(CultureInfo.InvariantCulture),
             ["T8"] = PositionValueFormat.Format(header.AshPressStart, header.AshPressDecimalPlaces),
             ["D9"] = PositionValueFormat.Format(header.AshPressLength, header.AshPressDecimalPlaces),
-            ["H9"] = header.VacuumCount.ToString(CultureInfo.InvariantCulture),
+            ["H9"] = header.AshPressCount.ToString(CultureInfo.InvariantCulture),
             ["L9"] = PositionValueFormat.Format(header.StartPosition, session.PositionDecimalPlaces),
             ["P9"] = PositionValueFormat.Format(header.Length, session.PositionDecimalPlaces),
             ["T9"] = header.VacuumCount.ToString(CultureInfo.InvariantCulture),

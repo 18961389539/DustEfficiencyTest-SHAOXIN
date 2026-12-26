@@ -151,6 +151,8 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     public AddressChannelViewModel AshSpreadEndChannel { get; }
     public AddressChannelViewModel AshPressStartChannel { get; }
     public AddressChannelViewModel AshPressEndChannel { get; }
+    public AddressChannelViewModel AshSpreadCountChannel { get; }
+    public AddressChannelViewModel AshPressCountChannel { get; }
 
     public IReadOnlyList<XinjePlcSeries> PlcSeriesOptions { get; } = Enum.GetValues<XinjePlcSeries>();
     public IReadOnlyList<ByteOrder32> ByteOrderOptions { get; } = Enum.GetValues<ByteOrder32>();
@@ -922,20 +924,20 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         _dispatcher = dispatcher;
 
         TriggerChannel = new AddressChannelViewModel(
-            "压力允许采集",
+            "允许采集触发",
             "D3002",
             PlcDataType.Int32,
             requireHoldingRegister: false,
             availableDataTypes: IntegerDataTypes,
-            role: "触发开关 · 1/0");
+            role: "触发开关 · 1 开始 / 0 停止");
         CycleCountChannel = new AddressChannelViewModel(
-            "吸灰次数",
+            "吸灰次数（周期编号）",
             "D3000",
             PlcDataType.UInt32,
             requireHoldingRegister: true,
             availableDataTypes: IntegerDataTypes,
             unit: "次",
-            role: "曲线编号");
+            role: "逐次递增 · 归零开启新测试");
         DistanceChannel = new AddressChannelViewModel(
             "吸灰器距离",
             "D3004",
@@ -945,7 +947,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             unit: "mm",
             role: "曲线 X 轴");
         PressureChannel = new AddressChannelViewModel(
-            "压力实时值", "D3006", PlcDataType.Float32, requireHoldingRegister: true, unit: "N", role: "压力曲线");
+            "压力", "D3006", PlcDataType.Float32, requireHoldingRegister: true, unit: "N", role: "压力曲线");
         VoltageChannel = new AddressChannelViewModel(
             "电压", "D3008", PlcDataType.Float32, requireHoldingRegister: true, unit: "V", role: "电压曲线");
         CurrentChannel = new AddressChannelViewModel(
@@ -953,21 +955,21 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         PowerChannel = new AddressChannelViewModel(
             "功率", "D3012", PlcDataType.Float32, requireHoldingRegister: true, unit: "W", role: "功率曲线");
         StartPositionChannel = new AddressChannelViewModel(
-            "采集起始位置",
+            "过滤起始位置",
             "D3016",
             PlcDataType.Int32,
             requireHoldingRegister: true,
             availableDataTypes: IntegerDataTypes,
             unit: "mm",
-            role: "位置过滤下界");
+            role: "有效区间下界");
         EndPositionChannel = new AddressChannelViewModel(
-            "采集结束位置",
+            "过滤结束位置",
             "D3018",
             PlcDataType.Int32,
             requireHoldingRegister: true,
             availableDataTypes: IntegerDataTypes,
             unit: "mm",
-            role: "位置过滤上界");
+            role: "有效区间上界");
         AshSpreadStartChannel = new AddressChannelViewModel(
             "撒灰起点",
             "D100",
@@ -975,7 +977,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             requireHoldingRegister: true,
             availableDataTypes: IntegerDataTypes,
             unit: "mm",
-            role: "程序信息");
+            role: "程序信息 · 起点");
         AshSpreadEndChannel = new AddressChannelViewModel(
             "撒灰终点",
             "D200",
@@ -983,7 +985,15 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             requireHoldingRegister: true,
             availableDataTypes: IntegerDataTypes,
             unit: "mm",
-            role: "程序信息 · 长度=终点-起点");
+            role: "程序信息 · 终点");
+        AshSpreadCountChannel = new AddressChannelViewModel(
+            "撒灰次数",
+            "D250",
+            PlcDataType.UInt32,
+            requireHoldingRegister: true,
+            availableDataTypes: IntegerDataTypes,
+            unit: "次",
+            role: "程序信息 · 独立计数");
         AshPressStartChannel = new AddressChannelViewModel(
             "压灰起点",
             "D400",
@@ -991,7 +1001,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             requireHoldingRegister: true,
             availableDataTypes: IntegerDataTypes,
             unit: "mm",
-            role: "程序信息");
+            role: "程序信息 · 起点");
         AshPressEndChannel = new AddressChannelViewModel(
             "压灰终点",
             "D450",
@@ -999,7 +1009,15 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             requireHoldingRegister: true,
             availableDataTypes: IntegerDataTypes,
             unit: "mm",
-            role: "程序信息 · 长度=终点-起点");
+            role: "程序信息 · 终点");
+        AshPressCountChannel = new AddressChannelViewModel(
+            "压灰次数",
+            "D500",
+            PlcDataType.UInt32,
+            requireHoldingRegister: true,
+            availableDataTypes: IntegerDataTypes,
+            unit: "次",
+            role: "程序信息 · 独立计数");
         DistanceChannel.SetPositionDecimalPlaces(PositionDecimalPlaces);
         StartPositionChannel.SetPositionDecimalPlaces(PositionDecimalPlaces);
         EndPositionChannel.SetPositionDecimalPlaces(PositionDecimalPlaces);
@@ -1035,15 +1053,10 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     partial void OnSelectedPlcSeriesChanged(XinjePlcSeries value)
     {
-        TriggerChannel.SetPlcSeries(value);
-        CycleCountChannel.SetPlcSeries(value);
-        DistanceChannel.SetPlcSeries(value);
-        PressureChannel.SetPlcSeries(value);
-        VoltageChannel.SetPlcSeries(value);
-        CurrentChannel.SetPlcSeries(value);
-        PowerChannel.SetPlcSeries(value);
-        StartPositionChannel.SetPlcSeries(value);
-        EndPositionChannel.SetPlcSeries(value);
+        foreach (var channel in GetSettingsAddressChannels())
+        {
+            channel.SetPlcSeries(value);
+        }
         RefreshSettingsEditorState();
     }
 
@@ -1533,6 +1546,8 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         if (ReferenceEquals(channel, AshSpreadEndChannel)) return PlcReadbackChannelKeys.AshSpreadEnd;
         if (ReferenceEquals(channel, AshPressStartChannel)) return PlcReadbackChannelKeys.AshPressStart;
         if (ReferenceEquals(channel, AshPressEndChannel)) return PlcReadbackChannelKeys.AshPressEnd;
+        if (ReferenceEquals(channel, AshSpreadCountChannel)) return PlcReadbackChannelKeys.AshSpreadCount;
+        if (ReferenceEquals(channel, AshPressCountChannel)) return PlcReadbackChannelKeys.AshPressCount;
         return null;
     }
 
@@ -1624,6 +1639,8 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         Apply(AshSpreadEndChannel, PlcReadbackChannelKeys.AshSpreadEnd);
         Apply(AshPressStartChannel, PlcReadbackChannelKeys.AshPressStart);
         Apply(AshPressEndChannel, PlcReadbackChannelKeys.AshPressEnd);
+        Apply(AshSpreadCountChannel, PlcReadbackChannelKeys.AshSpreadCount);
+        Apply(AshPressCountChannel, PlcReadbackChannelKeys.AshPressCount);
 
         void Apply(AddressChannelViewModel channel, string key)
         {
@@ -1666,7 +1683,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     {
         if (!_dialogService.Confirm(
                 "恢复默认地址",
-                "将把全部 13 个通道的 PLC 地址与数据类型恢复为默认值，并覆盖当前尚未保存的地址修改。\n\n是否继续？"))
+                $"将把全部 {GetSettingsAddressChannels().Length} 个通道的 PLC 地址与数据类型恢复为默认值，并覆盖当前尚未保存的地址修改。\n\n是否继续？"))
         {
             return;
         }
@@ -2966,7 +2983,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             catch (Exception ex)
             {
                 _dispatcher.Invoke(() =>
-                    AppendLog($"读取撒灰/压灰程序位置失败，将按 0 填充: {ex.Message}", UiMessageSeverity.Warning));
+                    AppendLog($"读取撒灰/压灰程序信息失败，将按 0 填充: {ex.Message}", UiMessageSeverity.Warning));
                 programInfo = ProgramInfoPositions.Empty;
             }
 
@@ -3795,19 +3812,21 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         AddText("PLC 系列", saved.PlcSeries.ToString(), draft.PlcSeries.ToString());
         AddText("字节序", saved.ByteOrder.ToString(), draft.ByteOrder.ToString());
         AddText("读取间隔 (ms)", saved.SampleIntervalMs.ToString(), draft.SampleIntervalMs.ToString());
+        AddChannel("允许采集触发", saved.TriggerAddress, saved.TriggerDataType, draft.TriggerAddress, draft.TriggerDataType);
         AddChannel("吸灰次数", saved.CycleCountAddress, saved.CycleCountDataType, draft.CycleCountAddress, draft.CycleCountDataType);
-        AddChannel("触发通道", saved.TriggerAddress, saved.TriggerDataType, draft.TriggerAddress, draft.TriggerDataType);
-        AddChannel("距离通道", saved.DistanceAddress, saved.DistanceDataType, draft.DistanceAddress, draft.DistanceDataType);
-        AddChannel("压力通道", saved.PressureAddress, saved.PressureDataType, draft.PressureAddress, draft.PressureDataType);
-        AddChannel("电压通道", saved.VoltageAddress, saved.VoltageDataType, draft.VoltageAddress, draft.VoltageDataType);
-        AddChannel("电流通道", saved.CurrentAddress, saved.CurrentDataType, draft.CurrentAddress, draft.CurrentDataType);
-        AddChannel("功率通道", saved.PowerAddress, saved.PowerDataType, draft.PowerAddress, draft.PowerDataType);
-        AddChannel("起始位置", saved.StartPositionAddress, saved.StartPositionDataType, draft.StartPositionAddress, draft.StartPositionDataType);
-        AddChannel("结束位置", saved.EndPositionAddress, saved.EndPositionDataType, draft.EndPositionAddress, draft.EndPositionDataType);
+        AddChannel("吸灰器距离", saved.DistanceAddress, saved.DistanceDataType, draft.DistanceAddress, draft.DistanceDataType);
+        AddChannel("压力", saved.PressureAddress, saved.PressureDataType, draft.PressureAddress, draft.PressureDataType);
+        AddChannel("电压", saved.VoltageAddress, saved.VoltageDataType, draft.VoltageAddress, draft.VoltageDataType);
+        AddChannel("电流", saved.CurrentAddress, saved.CurrentDataType, draft.CurrentAddress, draft.CurrentDataType);
+        AddChannel("功率", saved.PowerAddress, saved.PowerDataType, draft.PowerAddress, draft.PowerDataType);
+        AddChannel("过滤起始位置", saved.StartPositionAddress, saved.StartPositionDataType, draft.StartPositionAddress, draft.StartPositionDataType);
+        AddChannel("过滤结束位置", saved.EndPositionAddress, saved.EndPositionDataType, draft.EndPositionAddress, draft.EndPositionDataType);
         AddChannel("撒灰起点", saved.AshSpreadStartAddress, saved.AshSpreadStartDataType, draft.AshSpreadStartAddress, draft.AshSpreadStartDataType);
         AddChannel("撒灰终点", saved.AshSpreadEndAddress, saved.AshSpreadEndDataType, draft.AshSpreadEndAddress, draft.AshSpreadEndDataType);
+        AddChannel("撒灰次数", saved.AshSpreadCountAddress, saved.AshSpreadCountDataType, draft.AshSpreadCountAddress, draft.AshSpreadCountDataType);
         AddChannel("压灰起点", saved.AshPressStartAddress, saved.AshPressStartDataType, draft.AshPressStartAddress, draft.AshPressStartDataType);
         AddChannel("压灰终点", saved.AshPressEndAddress, saved.AshPressEndDataType, draft.AshPressEndAddress, draft.AshPressEndDataType);
+        AddChannel("压灰次数", saved.AshPressCountAddress, saved.AshPressCountDataType, draft.AshPressCountAddress, draft.AshPressCountDataType);
         AddText("吸灰小数位", saved.PositionDecimalPlaces.ToString(), draft.PositionDecimalPlaces.ToString());
         AddText("撒灰小数位", saved.AshSpreadDecimalPlaces.ToString(), draft.AshSpreadDecimalPlaces.ToString());
         AddText("压灰小数位", saved.AshPressDecimalPlaces.ToString(), draft.AshPressDecimalPlaces.ToString());
@@ -3964,8 +3983,10 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         EndPositionChannel,
         AshSpreadStartChannel,
         AshSpreadEndChannel,
+        AshSpreadCountChannel,
         AshPressStartChannel,
-        AshPressEndChannel
+        AshPressEndChannel,
+        AshPressCountChannel
     ];
 
     private AcquisitionSettings BuildSettingsSnapshot() => new()
@@ -3999,10 +4020,14 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         AshSpreadStartDataType = AshSpreadStartChannel.DataType,
         AshSpreadEndAddress = AshSpreadEndChannel.AddressText.Trim(),
         AshSpreadEndDataType = AshSpreadEndChannel.DataType,
+        AshSpreadCountAddress = AshSpreadCountChannel.AddressText.Trim(),
+        AshSpreadCountDataType = AshSpreadCountChannel.DataType,
         AshPressStartAddress = AshPressStartChannel.AddressText.Trim(),
         AshPressStartDataType = AshPressStartChannel.DataType,
         AshPressEndAddress = AshPressEndChannel.AddressText.Trim(),
         AshPressEndDataType = AshPressEndChannel.DataType,
+        AshPressCountAddress = AshPressCountChannel.AddressText.Trim(),
+        AshPressCountDataType = AshPressCountChannel.DataType,
         AshSpreadDecimalPlaces = PositionValueFormat.ClampDecimalPlaces(AshSpreadDecimalPlaces),
         AshPressDecimalPlaces = PositionValueFormat.ClampDecimalPlaces(AshPressDecimalPlaces),
         PositionDecimalPlaces = PositionValueFormat.ClampDecimalPlaces(PositionDecimalPlaces),
@@ -4084,10 +4109,14 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         left.AshSpreadStartDataType == right.AshSpreadStartDataType &&
         string.Equals(left.AshSpreadEndAddress, right.AshSpreadEndAddress, StringComparison.Ordinal) &&
         left.AshSpreadEndDataType == right.AshSpreadEndDataType &&
+        string.Equals(left.AshSpreadCountAddress, right.AshSpreadCountAddress, StringComparison.Ordinal) &&
+        left.AshSpreadCountDataType == right.AshSpreadCountDataType &&
         string.Equals(left.AshPressStartAddress, right.AshPressStartAddress, StringComparison.Ordinal) &&
         left.AshPressStartDataType == right.AshPressStartDataType &&
         string.Equals(left.AshPressEndAddress, right.AshPressEndAddress, StringComparison.Ordinal) &&
         left.AshPressEndDataType == right.AshPressEndDataType &&
+        string.Equals(left.AshPressCountAddress, right.AshPressCountAddress, StringComparison.Ordinal) &&
+        left.AshPressCountDataType == right.AshPressCountDataType &&
         left.AshSpreadDecimalPlaces == right.AshSpreadDecimalPlaces &&
         left.AshPressDecimalPlaces == right.AshPressDecimalPlaces &&
         left.PositionDecimalPlaces == right.PositionDecimalPlaces &&
@@ -4183,6 +4212,10 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         AshSpreadEndChannel.AddressText = s.AshSpreadEndAddress;
         AshSpreadEndChannel.DataType = s.AshSpreadEndDataType;
 
+        AshSpreadCountChannel.SetPlcSeries(s.PlcSeries);
+        AshSpreadCountChannel.AddressText = s.AshSpreadCountAddress;
+        AshSpreadCountChannel.DataType = s.AshSpreadCountDataType;
+
         AshPressStartChannel.SetPlcSeries(s.PlcSeries);
         AshPressStartChannel.AddressText = s.AshPressStartAddress;
         AshPressStartChannel.DataType = s.AshPressStartDataType;
@@ -4190,6 +4223,10 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         AshPressEndChannel.SetPlcSeries(s.PlcSeries);
         AshPressEndChannel.AddressText = s.AshPressEndAddress;
         AshPressEndChannel.DataType = s.AshPressEndDataType;
+
+        AshPressCountChannel.SetPlcSeries(s.PlcSeries);
+        AshPressCountChannel.AddressText = s.AshPressCountAddress;
+        AshPressCountChannel.DataType = s.AshPressCountDataType;
 
         var places = PositionValueFormat.ClampDecimalPlaces(s.PositionDecimalPlaces);
         DistanceChannel.SetPositionDecimalPlaces(places);
