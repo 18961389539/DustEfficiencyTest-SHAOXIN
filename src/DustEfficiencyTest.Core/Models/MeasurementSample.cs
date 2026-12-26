@@ -16,9 +16,12 @@ public sealed record MeasurementSample(
     double CycleElapsedMs = 0,
     float ScaleWeight = 0,
     double StartPosition = 0,
-    double EndPosition = 0)
+    double EndPosition = 0,
+    ForceDirection ForceDirection = ForceDirection.Unknown)
 {
     public bool IsInPositionRange => Distance > StartPosition && Distance < EndPosition;
+
+    public string ForceDirectionText => ForceDirection.ToDisplayText();
 }
 
 public sealed record TestSessionSummary(

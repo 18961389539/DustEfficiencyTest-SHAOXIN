@@ -260,6 +260,74 @@
                 </DataTrigger>
             </Style.Triggers>
         </Style>
+
+        <!-- 顶部“更多”下拉菜单的深色外观 -->
+        <Style x:Key="HeaderContextMenuStyle" TargetType="ContextMenu">
+            <Setter Property="Background" Value="#161B22" />
+            <Setter Property="BorderBrush" Value="#30363D" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Foreground" Value="#E6EDF3" />
+            <Setter Property="Padding" Value="3" />
+            <Setter Property="MinWidth" Value="188" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ContextMenu">
+                        <Border Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="6"
+                                Padding="{TemplateBinding Padding}">
+                            <StackPanel IsItemsHost="True"
+                                        KeyboardNavigation.DirectionalNavigation="Cycle" />
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="HeaderMenuItemStyle" TargetType="MenuItem">
+            <Setter Property="Foreground" Value="#E6EDF3" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Padding" Value="10,7" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="MenuItem">
+                        <Border x:Name="ItemBorder"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="4"
+                                Margin="2,1"
+                                Padding="{TemplateBinding Padding}">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <ContentPresenter Grid.Column="0"
+                                                  ContentSource="Header"
+                                                  RecognizesAccessKey="True"
+                                                  VerticalAlignment="Center" />
+                                <TextBlock Grid.Column="1"
+                                           Text="{TemplateBinding InputGestureText}"
+                                           Foreground="#6E7681"
+                                           FontSize="11"
+                                           Margin="24,0,0,0"
+                                           VerticalAlignment="Center" />
+                            </Grid>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsHighlighted" Value="True">
+                                <Setter TargetName="ItemBorder" Property="Background" Value="#21262D" />
+                                <Setter Property="Foreground" Value="#FFFFFF" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.45" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
     </Window.Resources>
 
     <mah:MetroWindow.InputBindings>
@@ -527,14 +595,15 @@
                             Style="{StaticResource SecondaryButtonStyle}"
                             Margin="0,0,8,0"
                             AutomationProperties.AcceleratorKey="Ctrl+O"
-                            ToolTip="打开 PLC 通讯、采集和地址配置 (Ctrl+O)" />
+                            ToolTip="打开 PLC 通讯、采集和地址配置，需输入密码 (Ctrl+O)" />
 
-                    <Button Command="{Binding OpenSimulationToolsCommand}"
+                    <Button x:Name="MoreActionsButton"
                             Style="{StaticResource SecondaryButtonStyle}"
-                            Margin="0,0,8,0"
-                            AutomationProperties.Name="打开演示和调试工具"
-                            AutomationProperties.AcceleratorKey="Ctrl+D"
-                            ToolTip="打开仿真 PLC 与调试操作面板 (Ctrl+D)">
+                            Click="OnMoreActionsClick"
+                            Margin="0,0,2,0"
+                            AutomationProperties.Name="更多操作"
+                            AutomationProperties.AcceleratorKey="Ctrl+D / Ctrl+R / Ctrl+Shift+C"
+                            ToolTip="演示 / 调试工具 (Ctrl+D)、重置缩放 (Ctrl+R)、清空曲线 (Ctrl+Shift+C)">
                         <StackPanel Orientation="Horizontal">
                             <Ellipse Width="7"
                                      Height="7"
@@ -542,21 +611,44 @@
                                      Margin="0,0,6,0"
                                      VerticalAlignment="Center"
                                      Visibility="{Binding UseSimulator, Converter={StaticResource BoolToVisibilityConverter}}" />
-                            <TextBlock Text="演示 / 调试工具" />
+                            <TextBlock Text="更多" VerticalAlignment="Center" />
+                            <TextBlock Text="&#xE70D;"
+                                       FontFamily="Segoe MDL2 Assets"
+                                       FontSize="9"
+                                       Margin="5,1,0,0"
+                                       VerticalAlignment="Center" />
                         </StackPanel>
+                        <Button.ContextMenu>
+                            <!-- 通过 PlacementTarget 取按钮的 DataContext（窗口的 MainViewModel） -->
+                            <ContextMenu Style="{StaticResource HeaderContextMenuStyle}"
+                                         DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
+                                <ContextMenu.Resources>
+                                    <Style TargetType="Separator">
+                                        <Setter Property="Template">
+                                            <Setter.Value>
+                                                <ControlTemplate TargetType="Separator">
+                                                    <Border Height="1" Background="#30363D" Margin="6,4" />
+                                                </ControlTemplate>
+                                            </Setter.Value>
+                                        </Setter>
+                                    </Style>
+                                </ContextMenu.Resources>
+                                <MenuItem Header="演示 / 调试工具"
+                                          InputGestureText="Ctrl+D"
+                                          Command="{Binding OpenSimulationToolsCommand}"
+                                          Style="{StaticResource HeaderMenuItemStyle}" />
+                                <Separator />
+                                <MenuItem Header="重置缩放"
+                                          InputGestureText="Ctrl+R"
+                                          Command="{Binding ResetZoomCommand}"
+                                          Style="{StaticResource HeaderMenuItemStyle}" />
+                                <MenuItem Header="清空曲线"
+                                          InputGestureText="Ctrl+Shift+C"
+                                          Command="{Binding ClearChartsCommand}"
+                                          Style="{StaticResource HeaderMenuItemStyle}" />
+                            </ContextMenu>
+                        </Button.ContextMenu>
                     </Button>
-
-                    <Button Content="重置缩放"
-                            Command="{Binding ResetZoomCommand}"
-                            Style="{StaticResource SecondaryButtonStyle}"
-                            Margin="0,0,6,0"
-                            AutomationProperties.AcceleratorKey="Ctrl+R"
-                            ToolTip="恢复四张曲线的自动缩放范围 (Ctrl+R)" />
-                    <Button Content="清空曲线"
-                            Command="{Binding ClearChartsCommand}"
-                            Style="{StaticResource SecondaryButtonStyle}"
-                            AutomationProperties.AcceleratorKey="Ctrl+Shift+C"
-                            ToolTip="清空当前视图及采集曲线 (Ctrl+Shift+C)" />
                 </WrapPanel>
             </DockPanel>
         </Border>
@@ -1733,6 +1825,7 @@
                                     <DataGrid.Columns>
                                         <DataGridTextColumn Header="#" Binding="{Binding SampleIndex}" Width="36" />
                                         <DataGridTextColumn Header="次数" Binding="{Binding CycleNumber}" Width="38" />
+                                        <DataGridTextColumn Header="方向" Binding="{Binding ForceDirectionText}" Width="42" />
                                         <DataGridTextColumn Header="距离 (mm)" Binding="{Binding Distance}" Width="58" />
                                         <DataGridTextColumn Header="压力 (N)" Binding="{Binding Pressure, StringFormat=F2}" Width="58" />
                                         <DataGridTextColumn Header="电压 (V)" Binding="{Binding Voltage, StringFormat=F2}" Width="58" />

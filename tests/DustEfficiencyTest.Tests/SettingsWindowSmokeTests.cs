@@ -33,6 +33,8 @@ public sealed class SettingsWindowSmokeTests
                 Assert.NotNull(plcAddressView.ResolveErrorTarget(new SettingsValidationErrorInfo(
                     "msg", SettingsErrorSection.PlcAddress, PlcReadbackChannelKeys.EndPosition, null)));
                 Assert.NotNull(plcAddressView.ResolveErrorTarget(new SettingsValidationErrorInfo(
+                    "msg", SettingsErrorSection.PlcAddress, PlcReadbackChannelKeys.ForceDirection, null)));
+                Assert.NotNull(plcAddressView.ResolveErrorTarget(new SettingsValidationErrorInfo(
                     "msg", SettingsErrorSection.PlcAddress, PlcReadbackChannelKeys.AshSpreadCount, null)));
                 Assert.NotNull(plcAddressView.ResolveErrorTarget(new SettingsValidationErrorInfo(
                     "msg", SettingsErrorSection.PlcAddress, PlcReadbackChannelKeys.AshPressCount, null)));

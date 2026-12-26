@@ -89,50 +89,8 @@ public sealed partial class DataExportService
                 throw new InvalidOperationException("Excel 模板中未找到工作表。");
             }
 
-            var mainSheet = sheets.First();
-            var mainWorksheetPart = (WorksheetPart)workbookPart.GetPartById(mainSheet.Id!);
-            // 模板主表默认名为「60312测试记录」，改为实际会话名（与 PDF 的页脚/标题一致，也便于在 Excel 中辨认）。
-            // 定义名称（如 _xlnm.Print_Area）里也带有旧表名，需要一并替换，否则 Excel/ClosedXML 会报找不到工作表。
-            var oldMainSheetName = mainSheet.Name?.Value;
-            var mainSheetName = SanitizeSheetName(session.SessionName);
-            if (string.Equals(mainSheetName, DetailSheetName, StringComparison.OrdinalIgnoreCase))
-            {
-                // 主表与会话名相同（极端情况：会话名恰好叫「原始数据明细」）时加后缀，避免与明细表重名
-                mainSheetName = SanitizeSheetName(mainSheetName + "_1");
-            }
-
-            if (!string.IsNullOrWhiteSpace(mainSheetName) &&
-                !string.Equals(oldMainSheetName, mainSheetName, StringComparison.Ordinal))
-            {
-                mainSheet.Name = mainSheetName;
-                RenameSheetReferences(workbookPart, oldMainSheetName, mainSheetName);
-            }
-
             var cycleGroups = BuildCycleGroups(validSamples);
-            PrepareAdditionalCycleColumns(mainWorksheetPart.Worksheet, cycleGroups.Count);
-            NormalizeTemplateLabels(workbookPart, mainWorksheetPart.Worksheet);
-            CleanupTemplateLayout(workbookPart, mainWorksheetPart.Worksheet, cycleGroups.Count);
-            var timeColumnStyleIndex = EnsureTimeColumnPrecisionStyle(workbookPart);
-
-            var mainWriter = new WorksheetWriter(mainWorksheetPart);
-            FillHeaderArea(mainWriter, session, validSamples, cycleGroups);
-            FillCyclesArea(mainWriter, cycleGroups, timeColumnStyleIndex, session.PositionDecimalPlaces, cancellationToken);
-            FillResultArea(mainWriter, session, validSamples, cycleGroups);
-            ApplyMainSheetLayout(mainWorksheetPart.Worksheet, session, cycleGroups.Count);
-            mainWorksheetPart.Worksheet.Save();
-
-            if (sheets.Count >= 2)
-            {
-                var detailSheet = sheets[1];
-                detailSheet.Name = DetailSheetName;
-                var detailPart = (WorksheetPart)workbookPart.GetPartById(detailSheet.Id!);
-                FillRawDetailsSheet(detailPart, session, validSamples, cancellationToken);
-                detailPart.Worksheet.Save();
-            }
-
-            UpdateChartRanges(workbookPart, mainSheet.Name?.Value, cycleGroups);
-            // 移除模板中多余的空工作表（如残留的 Sheet2），并清理对应部件与关系，保持导出文件整洁
-            RemoveUnusedSheets(workbookPart, sheetsElement, mainSheet, sheets);
+            WriteLegacyFormatSheets(workbookPart, sheetsElement, sheets, session, validSamples, cycleGroups, cancellationToken);
             FixExtendedFileProperties(document);
 
             workbookPart.Workbook.Save();
@@ -292,15 +250,15 @@ public sealed partial class DataExportService
                 session.CreviceLengthMeters);
 
             cancellationToken.ThrowIfCancellationRequested();
-            var pdfBytes = PdfReportBuilder.Build(
+            var pdfBytes = LegacyPdfReportBuilder.Build(
                 session,
                 validSamples,
-                samples.Count,
                 header,
                 energy,
-                weighingTexts,
                 calculation,
-                GetWeighingTitles(session.TestMode));
+                dustWeight,
+                binEmpty,
+                binAfter);
 
             cancellationToken.ThrowIfCancellationRequested();
             var directory = Path.GetDirectoryName(filePath);
@@ -2286,6 +2244,28 @@ public sealed partial class DataExportService
             cell.DataType = double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out _)
                 ? null
                 : CellValues.String;
+        }
+
+        /// <summary>写入带缓存值的公式单元格（Excel 打开时仍会重算，缓存值保证其他读取器也能看到结果）。</summary>
+        public void SetFormulaCell(string cellReference, string formula, double cachedValue)
+        {
+            var cell = GetOrCreateCell(cellReference);
+            cell.CellFormula = new CellFormula(formula);
+            cell.CellValue = new CellValue(cachedValue.ToString("R", CultureInfo.InvariantCulture));
+            cell.DataType = null;
+        }
+
+        /// <summary>更新已有公式单元格的缓存结果值，不改变公式本身。</summary>
+        public void UpdateCachedValue(string cellReference, double cachedValue)
+        {
+            var cell = GetOrCreateCell(cellReference);
+            if (cell.CellFormula is null)
+            {
+                return;
+            }
+
+            cell.CellValue = new CellValue(cachedValue.ToString("R", CultureInfo.InvariantCulture));
+            cell.DataType = null;
         }
 
         /// <summary>

@@ -20,6 +20,8 @@ public sealed class MeasurementPointEntity
     public float ScaleWeight { get; set; }
     public double StartPosition { get; set; }
     public double EndPosition { get; set; }
+    /// <summary>施力方向：1=推力，2=拉力，0=未知（旧数据）。</summary>
+    public int ForceDirection { get; set; }
 
     public TestSessionEntity? TestSession { get; set; }
 
@@ -37,7 +39,8 @@ public sealed class MeasurementPointEntity
         CycleElapsedMs: CycleElapsedMs,
         ScaleWeight: ScaleWeight,
         StartPosition: StartPosition,
-        EndPosition: EndPosition);
+        EndPosition: EndPosition,
+        ForceDirection: (ForceDirection)ForceDirection);
 
     public static MeasurementPointEntity FromSample(int sessionId, MeasurementSample sample) => new()
     {
@@ -55,6 +58,7 @@ public sealed class MeasurementPointEntity
         CycleElapsedMs = sample.CycleElapsedMs,
         ScaleWeight = sample.ScaleWeight,
         StartPosition = sample.StartPosition,
-        EndPosition = sample.EndPosition
+        EndPosition = sample.EndPosition,
+        ForceDirection = (int)sample.ForceDirection
     };
 }

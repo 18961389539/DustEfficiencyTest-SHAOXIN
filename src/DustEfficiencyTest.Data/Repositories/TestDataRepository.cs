@@ -258,6 +258,8 @@ public sealed class TestDataRepository : ITestDataRepository
             await EnsureColumnAsync(connection, "PlcConfigs", "StartPositionDataType", "INTEGER NOT NULL DEFAULT 2", cancellationToken);
             await EnsureColumnAsync(connection, "PlcConfigs", "EndPositionAddress", "TEXT NOT NULL DEFAULT 'D3018'", cancellationToken);
             await EnsureColumnAsync(connection, "PlcConfigs", "EndPositionDataType", "INTEGER NOT NULL DEFAULT 2", cancellationToken);
+            await EnsureColumnAsync(connection, "PlcConfigs", "ForceDirectionAddress", "TEXT NOT NULL DEFAULT 'D3034'", cancellationToken);
+            await EnsureColumnAsync(connection, "PlcConfigs", "ForceDirectionDataType", "INTEGER NOT NULL DEFAULT 2", cancellationToken);
             await EnsureColumnAsync(connection, "PlcConfigs", "AshSpreadStartAddress", "TEXT NOT NULL DEFAULT 'D100'", cancellationToken);
             await EnsureColumnAsync(connection, "PlcConfigs", "AshSpreadStartDataType", "INTEGER NOT NULL DEFAULT 2", cancellationToken);
             await EnsureColumnAsync(connection, "PlcConfigs", "AshSpreadEndAddress", "TEXT NOT NULL DEFAULT 'D200'", cancellationToken);
@@ -333,6 +335,7 @@ public sealed class TestDataRepository : ITestDataRepository
             await EnsureColumnAsync(connection, "MeasurementPoints", "ScaleWeight", "REAL NOT NULL DEFAULT 0", cancellationToken);
             await EnsureColumnAsync(connection, "MeasurementPoints", "StartPosition", "INTEGER NOT NULL DEFAULT 0", cancellationToken);
             await EnsureColumnAsync(connection, "MeasurementPoints", "EndPosition", "INTEGER NOT NULL DEFAULT 0", cancellationToken);
+            await EnsureColumnAsync(connection, "MeasurementPoints", "ForceDirection", "INTEGER NOT NULL DEFAULT 0", cancellationToken);
 
             await using var migrateDefaultsCommand = connection.CreateCommand();
             migrateDefaultsCommand.CommandText = """

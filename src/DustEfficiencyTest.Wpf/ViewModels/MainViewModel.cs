@@ -23,6 +23,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 {
     private const int ReconnectDelaySeconds = 2;
     private const int PersistenceBatchSize = 50;
+    private const string SettingsAccessPassword = "123456";
     public const int MainHistoryMaxDisplayCount = 10;
     private readonly object _activityLogSync = new();
 
@@ -72,10 +73,10 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     private readonly IDialogService _dialogService;
     private readonly IDispatcherService _dispatcher;
 
-    private readonly Dictionary<int, LineSeries> _pressureSeriesByCycle = new();
-    private readonly Dictionary<int, LineSeries> _voltageSeriesByCycle = new();
-    private readonly Dictionary<int, LineSeries> _currentSeriesByCycle = new();
-    private readonly Dictionary<int, LineSeries> _powerSeriesByCycle = new();
+    private readonly Dictionary<(int CycleNumber, ForceDirection Direction), LineSeries> _pressureSeriesByCycle = new();
+    private readonly Dictionary<(int CycleNumber, ForceDirection Direction), LineSeries> _voltageSeriesByCycle = new();
+    private readonly Dictionary<(int CycleNumber, ForceDirection Direction), LineSeries> _currentSeriesByCycle = new();
+    private readonly Dictionary<(int CycleNumber, ForceDirection Direction), LineSeries> _powerSeriesByCycle = new();
     private readonly List<Axis> _sharedPlotXAxes = new();
     private readonly Dictionary<PlotModel, LineAnnotation> _plotCursorAnnotations = new();
 
@@ -147,6 +148,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     public AddressChannelViewModel PowerChannel { get; }
     public AddressChannelViewModel StartPositionChannel { get; }
     public AddressChannelViewModel EndPositionChannel { get; }
+    public AddressChannelViewModel ForceDirectionChannel { get; }
     public AddressChannelViewModel AshSpreadStartChannel { get; }
     public AddressChannelViewModel AshSpreadEndChannel { get; }
     public AddressChannelViewModel AshPressStartChannel { get; }
@@ -745,7 +747,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     };
     public bool IsChartHoverVisible => ChartHoverSample is not null && !IsChartEmpty;
     public string ChartHoverSummaryText => ChartHoverSample is { } sample
-        ? $"第 {sample.CycleNumber} 次  ·  距离 {PositionValueFormat.Format(sample.Distance, PositionDecimalPlaces)} mm  ·  压力 {sample.Pressure:F2} N  ·  电压 {sample.Voltage:F2} V  ·  电流 {sample.Current:F2} A  ·  功率 {sample.Power:F2} W"
+        ? $"第 {sample.CycleNumber} 次{(sample.ForceDirection == ForceDirection.Unknown ? string.Empty : $" · {sample.ForceDirectionText}")}  ·  距离 {PositionValueFormat.Format(sample.Distance, PositionDecimalPlaces)} mm  ·  压力 {sample.Pressure:F2} N  ·  电压 {sample.Voltage:F2} V  ·  电流 {sample.Current:F2} A  ·  功率 {sample.Power:F2} W"
         : string.Empty;
     public bool HasSelectedHistorySelection => SelectedHistorySession is not null;
     public bool HasNoVisibleHistorySessions => VisibleHistorySessions.Count == 0;
@@ -970,6 +972,23 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             availableDataTypes: IntegerDataTypes,
             unit: "mm",
             role: "有效区间上界");
+        ForceDirectionChannel = new AddressChannelViewModel(
+            "施力方向",
+            "D3034",
+            PlcDataType.Int32,
+            requireHoldingRegister: true,
+            availableDataTypes: IntegerDataTypes,
+            role: "1 推力 / 2 拉力 · 区分曲线",
+            probeValueFormatter: readback =>
+            {
+                var raw = (int)Math.Round(readback.Value);
+                return ForceDirectionExtensions.FromPlcValue(readback.Value) switch
+                {
+                    ForceDirection.Push => $"{raw}（推力）",
+                    ForceDirection.Pull => $"{raw}（拉力）",
+                    _ => $"{raw}（未知方向，1=推力 / 2=拉力）"
+                };
+            });
         AshSpreadStartChannel = new AddressChannelViewModel(
             "撒灰起点",
             "D100",
@@ -1262,6 +1281,11 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     [RelayCommand]
     private void OpenSettings()
     {
+        if (!_dialogService.PromptPassword("系统设置验证", "请输入密码以打开系统设置。", SettingsAccessPassword))
+        {
+            return;
+        }
+
         _isSettingsDialogOpen = true;
         SettingsSaveSucceeded = false;
         SettingsProbeHasResult = false;
@@ -1542,6 +1566,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         if (ReferenceEquals(channel, PowerChannel)) return PlcReadbackChannelKeys.Power;
         if (ReferenceEquals(channel, StartPositionChannel)) return PlcReadbackChannelKeys.StartPosition;
         if (ReferenceEquals(channel, EndPositionChannel)) return PlcReadbackChannelKeys.EndPosition;
+        if (ReferenceEquals(channel, ForceDirectionChannel)) return PlcReadbackChannelKeys.ForceDirection;
         if (ReferenceEquals(channel, AshSpreadStartChannel)) return PlcReadbackChannelKeys.AshSpreadStart;
         if (ReferenceEquals(channel, AshSpreadEndChannel)) return PlcReadbackChannelKeys.AshSpreadEnd;
         if (ReferenceEquals(channel, AshPressStartChannel)) return PlcReadbackChannelKeys.AshPressStart;
@@ -1579,7 +1604,8 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
                     SettingsProbeSucceeded = true;
                     SettingsProbeHasResult = true;
                     SettingsProbeMessage =
-                        $"读取成功：允许采集={result.TriggerValue}，吸灰次数={result.CycleCount}，距离={PositionValueFormat.Format(result.Distance, PositionDecimalPlaces)} mm，" +
+                        $"读取成功：允许采集={result.TriggerValue}，吸灰次数={result.CycleCount}，施力方向={result.ForceDirection.ToDisplayText()}，" +
+                        $"距离={PositionValueFormat.Format(result.Distance, PositionDecimalPlaces)} mm，" +
                         $"压力={result.Pressure:F2} N，电压={result.Voltage:F2} V，电流={result.Current:F2} A，" +
                         $"功率={result.Power:F2} W。此次仅测试 PLC 数据，不读取电子秤。";
                     ApplyProbeReadbacks(result);
@@ -1635,6 +1661,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         Apply(PowerChannel, PlcReadbackChannelKeys.Power);
         Apply(StartPositionChannel, PlcReadbackChannelKeys.StartPosition);
         Apply(EndPositionChannel, PlcReadbackChannelKeys.EndPosition);
+        Apply(ForceDirectionChannel, PlcReadbackChannelKeys.ForceDirection);
         Apply(AshSpreadStartChannel, PlcReadbackChannelKeys.AshSpreadStart);
         Apply(AshSpreadEndChannel, PlcReadbackChannelKeys.AshSpreadEnd);
         Apply(AshPressStartChannel, PlcReadbackChannelKeys.AshPressStart);
@@ -3111,9 +3138,12 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
                 InvalidateAllPlots();
             }
 
+            var directionText = sampleWithSerialScale.ForceDirection == ForceDirection.Unknown
+                ? string.Empty
+                : $"（{sampleWithSerialScale.ForceDirectionText}）";
             SetStatusMessage(
                 sampleWithSerialScale.IsInPositionRange
-                    ? $"正在采集第 {sampleWithSerialScale.CycleNumber} 次曲线 (同图共 {ActiveCurveCount} 条)"
+                    ? $"正在采集第 {sampleWithSerialScale.CycleNumber} 次曲线{directionText} (同图共 {ActiveCurveCount} 条)"
                     : $"第 {sampleWithSerialScale.CycleNumber} 次等待进入有效位置区间 ({PositionValueFormat.Format(sampleWithSerialScale.StartPosition, PositionDecimalPlaces)} < {PositionValueFormat.Format(sampleWithSerialScale.Distance, PositionDecimalPlaces)} < {PositionValueFormat.Format(sampleWithSerialScale.EndPosition, PositionDecimalPlaces)})",
                 UiMessageSeverity.Info);
         });
@@ -3410,33 +3440,44 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             return;
         }
 
-        GetOrCreateCycleSeries(PressurePlotModel, _pressureSeriesByCycle, sample.CycleNumber, "压力", "N")
+        // 曲线按「次数 + 施力方向」分组：同一次采集中的推力段与拉力段分别成线，避免跨方向连线。
+        var seriesKey = (sample.CycleNumber, sample.ForceDirection);
+        GetOrCreateCycleSeries(PressurePlotModel, _pressureSeriesByCycle, seriesKey, "压力", "N")
             .Points.Add(new DataPoint(sample.Distance, sample.Pressure));
-        GetOrCreateCycleSeries(VoltagePlotModel, _voltageSeriesByCycle, sample.CycleNumber, "电压", "V")
+        GetOrCreateCycleSeries(VoltagePlotModel, _voltageSeriesByCycle, seriesKey, "电压", "V")
             .Points.Add(new DataPoint(sample.Distance, sample.Voltage));
-        GetOrCreateCycleSeries(CurrentPlotModel, _currentSeriesByCycle, sample.CycleNumber, "电流", "A")
+        GetOrCreateCycleSeries(CurrentPlotModel, _currentSeriesByCycle, seriesKey, "电流", "A")
             .Points.Add(new DataPoint(sample.Distance, sample.Current));
-        GetOrCreateCycleSeries(PowerPlotModel, _powerSeriesByCycle, sample.CycleNumber, "功率", "W")
+        GetOrCreateCycleSeries(PowerPlotModel, _powerSeriesByCycle, seriesKey, "功率", "W")
             .Points.Add(new DataPoint(sample.Distance, sample.Power));
     }
 
     private static LineSeries GetOrCreateCycleSeries(
         PlotModel model,
-        IDictionary<int, LineSeries> seriesByCycle,
-        int cycleNumber,
+        IDictionary<(int CycleNumber, ForceDirection Direction), LineSeries> seriesByCycle,
+        (int CycleNumber, ForceDirection Direction) key,
         string metricName,
         string unit)
     {
-        if (seriesByCycle.TryGetValue(cycleNumber, out var existing))
+        if (seriesByCycle.TryGetValue(key, out var existing))
         {
             return existing;
         }
 
-        var color = CycleColors[(Math.Max(1, cycleNumber) - 1) % CycleColors.Length];
+        var cycleNumber = Math.Max(1, key.CycleNumber);
+        var color = CycleColors[(cycleNumber - 1) % CycleColors.Length];
+        var directionSuffix = key.Direction switch
+        {
+            ForceDirection.Push => " · 推力",
+            ForceDirection.Pull => " · 拉力",
+            _ => string.Empty
+        };
         var series = new LineSeries
         {
-            Title = $"第 {cycleNumber} 次",
+            Title = $"第 {cycleNumber} 次{directionSuffix}",
             Color = color,
+            // 拉力段用虚线，与同色实线的推力段区分（同一次采集内同时存在推力/拉力时仍可分辨）。
+            LineStyle = key.Direction == ForceDirection.Pull ? LineStyle.Dash : LineStyle.Solid,
             StrokeThickness = 2.0,
             MarkerType = MarkerType.Circle,
             MarkerSize = 2.5,
@@ -3447,7 +3488,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
         model.Series.Add(series);
         SetLegendVisibility(model, model.Series.Count > 1);
-        seriesByCycle.Add(cycleNumber, series);
+        seriesByCycle.Add(key, series);
         return series;
     }
 
@@ -3821,6 +3862,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         AddChannel("功率", saved.PowerAddress, saved.PowerDataType, draft.PowerAddress, draft.PowerDataType);
         AddChannel("过滤起始位置", saved.StartPositionAddress, saved.StartPositionDataType, draft.StartPositionAddress, draft.StartPositionDataType);
         AddChannel("过滤结束位置", saved.EndPositionAddress, saved.EndPositionDataType, draft.EndPositionAddress, draft.EndPositionDataType);
+        AddChannel("施力方向", saved.ForceDirectionAddress, saved.ForceDirectionDataType, draft.ForceDirectionAddress, draft.ForceDirectionDataType);
         AddChannel("撒灰起点", saved.AshSpreadStartAddress, saved.AshSpreadStartDataType, draft.AshSpreadStartAddress, draft.AshSpreadStartDataType);
         AddChannel("撒灰终点", saved.AshSpreadEndAddress, saved.AshSpreadEndDataType, draft.AshSpreadEndAddress, draft.AshSpreadEndDataType);
         AddChannel("撒灰次数", saved.AshSpreadCountAddress, saved.AshSpreadCountDataType, draft.AshSpreadCountAddress, draft.AshSpreadCountDataType);
@@ -3981,6 +4023,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         PowerChannel,
         StartPositionChannel,
         EndPositionChannel,
+        ForceDirectionChannel,
         AshSpreadStartChannel,
         AshSpreadEndChannel,
         AshSpreadCountChannel,
@@ -4016,6 +4059,8 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         StartPositionDataType = StartPositionChannel.DataType,
         EndPositionAddress = EndPositionChannel.AddressText.Trim(),
         EndPositionDataType = EndPositionChannel.DataType,
+        ForceDirectionAddress = ForceDirectionChannel.AddressText.Trim(),
+        ForceDirectionDataType = ForceDirectionChannel.DataType,
         AshSpreadStartAddress = AshSpreadStartChannel.AddressText.Trim(),
         AshSpreadStartDataType = AshSpreadStartChannel.DataType,
         AshSpreadEndAddress = AshSpreadEndChannel.AddressText.Trim(),
@@ -4105,6 +4150,8 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         left.StartPositionDataType == right.StartPositionDataType &&
         string.Equals(left.EndPositionAddress, right.EndPositionAddress, StringComparison.Ordinal) &&
         left.EndPositionDataType == right.EndPositionDataType &&
+        string.Equals(left.ForceDirectionAddress, right.ForceDirectionAddress, StringComparison.Ordinal) &&
+        left.ForceDirectionDataType == right.ForceDirectionDataType &&
         string.Equals(left.AshSpreadStartAddress, right.AshSpreadStartAddress, StringComparison.Ordinal) &&
         left.AshSpreadStartDataType == right.AshSpreadStartDataType &&
         string.Equals(left.AshSpreadEndAddress, right.AshSpreadEndAddress, StringComparison.Ordinal) &&
@@ -4203,6 +4250,10 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         EndPositionChannel.SetPlcSeries(s.PlcSeries);
         EndPositionChannel.AddressText = s.EndPositionAddress;
         EndPositionChannel.DataType = s.EndPositionDataType;
+
+        ForceDirectionChannel.SetPlcSeries(s.PlcSeries);
+        ForceDirectionChannel.AddressText = s.ForceDirectionAddress;
+        ForceDirectionChannel.DataType = s.ForceDirectionDataType;
 
         AshSpreadStartChannel.SetPlcSeries(s.PlcSeries);
         AshSpreadStartChannel.AddressText = s.AshSpreadStartAddress;

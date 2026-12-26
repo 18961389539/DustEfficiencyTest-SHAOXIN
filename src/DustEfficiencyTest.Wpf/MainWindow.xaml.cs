@@ -145,6 +145,20 @@ public partial class MainWindow : MetroWindow
         Close();
     }
 
+    private void OnMoreActionsClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { ContextMenu: { } menu } button)
+        {
+            return;
+        }
+
+        menu.PlacementTarget = button;
+        menu.Placement = PlacementMode.Bottom;
+        menu.HorizontalOffset = 0;
+        menu.VerticalOffset = 4;
+        menu.IsOpen = true;
+    }
+
     private void EnterFullScreen()
     {
         if (_isFullScreen)

@@ -23,6 +23,7 @@ public partial class PlcAddressSettingsView : UserControl
             [PlcReadbackChannelKeys.Power] = PowerChannelCard,
             [PlcReadbackChannelKeys.StartPosition] = StartPositionChannelCard,
             [PlcReadbackChannelKeys.EndPosition] = EndPositionChannelCard,
+            [PlcReadbackChannelKeys.ForceDirection] = ForceDirectionChannelCard,
             [PlcReadbackChannelKeys.AshSpreadStart] = AshSpreadStartChannelCard,
             [PlcReadbackChannelKeys.AshSpreadEnd] = AshSpreadEndChannelCard,
             [PlcReadbackChannelKeys.AshSpreadCount] = AshSpreadCountChannelCard,

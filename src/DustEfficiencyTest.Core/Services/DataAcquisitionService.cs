@@ -46,6 +46,7 @@ public static class PlcReadbackChannelKeys
     public const string Power = "Power";
     public const string StartPosition = "StartPosition";
     public const string EndPosition = "EndPosition";
+    public const string ForceDirection = "ForceDirection";
     public const string AshSpreadStart = "AshSpreadStart";
     public const string AshSpreadEnd = "AshSpreadEnd";
     public const string AshPressStart = "AshPressStart";
@@ -69,7 +70,8 @@ public sealed record PlcReadbackResult(
     float Power,
     double StartPosition,
     double EndPosition,
-    IReadOnlyDictionary<string, PlcChannelReadback> ChannelReadbacks);
+    IReadOnlyDictionary<string, PlcChannelReadback> ChannelReadbacks,
+    ForceDirection ForceDirection = ForceDirection.Unknown);
 
 /// <summary>
 /// 每个轮询周期读取到的实时数值，无论当前是否处于采集周期内都会发布，
@@ -85,6 +87,7 @@ public sealed class LiveReadingsEventArgs : EventArgs
     public float Power { get; init; }
     public double StartPosition { get; init; }
     public double EndPosition { get; init; }
+    public ForceDirection ForceDirection { get; init; }
     public bool IsInPositionRange => Distance > StartPosition && Distance < EndPosition;
 }
 
@@ -195,6 +198,8 @@ public sealed class DataAcquisitionService : IAsyncDisposable
         ValidateHoldingRegisterChannel("采集起始位置", settings.StartPositionAddress, settings.StartPositionDataType, settings.PlcSeries);
         EnsureIntegerDataType("采集结束位置", settings.EndPositionDataType);
         ValidateHoldingRegisterChannel("采集结束位置", settings.EndPositionAddress, settings.EndPositionDataType, settings.PlcSeries);
+        EnsureIntegerDataType("施力方向", settings.ForceDirectionDataType);
+        ValidateHoldingRegisterChannel("施力方向", settings.ForceDirectionAddress, settings.ForceDirectionDataType, settings.PlcSeries);
         EnsureIntegerDataType("撒灰起点", settings.AshSpreadStartDataType);
         ValidateHoldingRegisterChannel("撒灰起点", settings.AshSpreadStartAddress, settings.AshSpreadStartDataType, settings.PlcSeries);
         EnsureIntegerDataType("撒灰终点", settings.AshSpreadEndDataType);
@@ -412,7 +417,8 @@ public sealed class DataAcquisitionService : IAsyncDisposable
             reading.Power,
             reading.StartPosition,
             reading.EndPosition,
-            channelReadbacks);
+            channelReadbacks,
+            reading.ForceDirection);
     }
 
     public async Task<PlcChannelReadback> TestReadChannelAsync(
@@ -433,6 +439,7 @@ public sealed class DataAcquisitionService : IAsyncDisposable
                 PlcReadbackChannelKeys.Power => (settings.PowerAddress, settings.PowerDataType),
                 PlcReadbackChannelKeys.StartPosition => (settings.StartPositionAddress, settings.StartPositionDataType),
                 PlcReadbackChannelKeys.EndPosition => (settings.EndPositionAddress, settings.EndPositionDataType),
+                PlcReadbackChannelKeys.ForceDirection => (settings.ForceDirectionAddress, settings.ForceDirectionDataType),
                 PlcReadbackChannelKeys.AshSpreadStart => (settings.AshSpreadStartAddress, settings.AshSpreadStartDataType),
                 PlcReadbackChannelKeys.AshSpreadEnd => (settings.AshSpreadEndAddress, settings.AshSpreadEndDataType),
                 PlcReadbackChannelKeys.AshPressStart => (settings.AshPressStartAddress, settings.AshPressStartDataType),
@@ -609,7 +616,8 @@ public sealed class DataAcquisitionService : IAsyncDisposable
                         Current = reading.Current,
                         Power = reading.Power,
                         StartPosition = reading.StartPosition,
-                        EndPosition = reading.EndPosition
+                        EndPosition = reading.EndPosition,
+                        ForceDirection = reading.ForceDirection
                     });
 
                     if (!cycleActive && triggerValue == cfg.TriggerStartValue)
@@ -804,7 +812,8 @@ public sealed class DataAcquisitionService : IAsyncDisposable
                             CycleElapsedMs: Math.Round(cycleStopwatch.Elapsed.TotalMilliseconds, 1),
                             ScaleWeight: 0f,
                             StartPosition: reading.StartPosition,
-                            EndPosition: reading.EndPosition);
+                            EndPosition: reading.EndPosition,
+                            ForceDirection: reading.ForceDirection);
 
                         SampleReceived?.Invoke(this, sample);
                     }
@@ -954,6 +963,7 @@ public sealed class DataAcquisitionService : IAsyncDisposable
         public required ChannelDescriptor Power { get; init; }
         public required ChannelDescriptor StartPosition { get; init; }
         public required ChannelDescriptor EndPosition { get; init; }
+        public required ChannelDescriptor ForceDirection { get; init; }
         public required ReadBatch[] Batches { get; init; }
     }
 
@@ -980,6 +990,7 @@ public sealed class DataAcquisitionService : IAsyncDisposable
         rawChannels.Add((PlcReadbackChannelKeys.Power, XinjeAddressConverter.Convert(cfg.PowerAddress, cfg.PlcSeries).ModbusAddress, XinjeAddressConverter.GetRegisterCount(cfg.PowerDataType), cfg.PowerDataType));
         rawChannels.Add((PlcReadbackChannelKeys.StartPosition, XinjeAddressConverter.Convert(cfg.StartPositionAddress, cfg.PlcSeries).ModbusAddress, XinjeAddressConverter.GetRegisterCount(cfg.StartPositionDataType), cfg.StartPositionDataType));
         rawChannels.Add((PlcReadbackChannelKeys.EndPosition, XinjeAddressConverter.Convert(cfg.EndPositionAddress, cfg.PlcSeries).ModbusAddress, XinjeAddressConverter.GetRegisterCount(cfg.EndPositionDataType), cfg.EndPositionDataType));
+        rawChannels.Add((PlcReadbackChannelKeys.ForceDirection, XinjeAddressConverter.Convert(cfg.ForceDirectionAddress, cfg.PlcSeries).ModbusAddress, XinjeAddressConverter.GetRegisterCount(cfg.ForceDirectionDataType), cfg.ForceDirectionDataType));
 
         // Group nearby holding registers into minimal Modbus FC03 reads (max 100 registers per batch)
         var ordered = rawChannels.OrderBy(c => c.Start).ToList();
@@ -1037,6 +1048,7 @@ public sealed class DataAcquisitionService : IAsyncDisposable
             Power = descriptors[PlcReadbackChannelKeys.Power],
             StartPosition = descriptors[PlcReadbackChannelKeys.StartPosition],
             EndPosition = descriptors[PlcReadbackChannelKeys.EndPosition],
+            ForceDirection = descriptors[PlcReadbackChannelKeys.ForceDirection],
             Batches = batches.ToArray()
         };
     }
@@ -1126,6 +1138,8 @@ public sealed class DataAcquisitionService : IAsyncDisposable
         var power = (float)DecodeChannel(plan.Power, batchRegisters, plan.ByteOrder, captured);
         var startPosition = PositionValueFormat.FromRaw(DecodeChannel(plan.StartPosition, batchRegisters, plan.ByteOrder, captured), positionDecimals);
         var endPosition = PositionValueFormat.FromRaw(DecodeChannel(plan.EndPosition, batchRegisters, plan.ByteOrder, captured), positionDecimals);
+        var forceDirection = ForceDirectionExtensions.FromPlcValue(
+            DecodeChannel(plan.ForceDirection, batchRegisters, plan.ByteOrder, captured));
 
         var reading = new MeasurementReading(
             RawCycleCount: rawCycleCount,
@@ -1135,7 +1149,8 @@ public sealed class DataAcquisitionService : IAsyncDisposable
             Current: current,
             Power: power,
             StartPosition: startPosition,
-            EndPosition: endPosition);
+            EndPosition: endPosition,
+            ForceDirection: forceDirection);
 
         return new PlcChannelSnapshot(triggerValue, reading, captured);
     }
@@ -1148,7 +1163,8 @@ public sealed class DataAcquisitionService : IAsyncDisposable
         float Current,
         float Power,
         double StartPosition,
-        double EndPosition);
+        double EndPosition,
+        ForceDirection ForceDirection);
 
     private void SetState(AcquisitionState state)
     {

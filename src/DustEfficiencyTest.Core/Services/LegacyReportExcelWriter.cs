@@ -1,0 +1,662 @@
+using System.Globalization;
+using DocumentFormat.OpenXml;
+using DocumentFormat.OpenXml.Packaging;
+using DocumentFormat.OpenXml.Spreadsheet;
+using DustEfficiencyTest.Core.Models;
+using C = DocumentFormat.OpenXml.Drawing.Charts;
+
+namespace DustEfficiencyTest.Core.Services;
+
+public sealed partial class DataExportService
+{
+    private const int LegacyCycleRowCount = 26;
+    private const int LegacyBlockRowCount = 13;
+    private const int LegacyChartRowEnd = 38;
+    private const int LegacyPrintAreaLastRow = 73;
+    private const int LegacyExtraCycleStartColumn = 22; // V 列（周期 6 起点）
+
+    internal sealed record CycleGrid(
+        double[] Times,
+        double[] Positions,
+        double[] Powers,
+        double[] Forces,
+        string[] TimeTexts,
+        string[] PositionTexts,
+        string[] PowerTexts,
+        string[] ForceTexts);
+
+    private static void WriteLegacyFormatSheets(
+        WorkbookPart workbookPart,
+        Sheets sheetsElement,
+        List<Sheet> sheets,
+        TestSessionSummary session,
+        IReadOnlyList<MeasurementSample> validSamples,
+        IReadOnlyList<(int CycleNumber, List<MeasurementSample> AllPoints, List<MeasurementSample> CurvePoints)> cycleGroups,
+        CancellationToken cancellationToken)
+    {
+        var maxCycles = Math.Max(TemplateCycleCount, cycleGroups.Count);
+        var grids = BuildCycleGrids(cycleGroups, session.PositionDecimalPlaces, maxCycles);
+
+        // 模板前两张表分别为中文、英文记录表（与旧版报表一致，表名保持 60312测试记录 / 60312 Test Record）。
+        var contentSheets = sheets.Take(2).ToList();
+        for (var sheetIndex = 0; sheetIndex < contentSheets.Count; sheetIndex++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var sheet = contentSheets[sheetIndex];
+            var isEnglish = sheetIndex == 1;
+            var worksheetPart = (WorksheetPart)workbookPart.GetPartById(sheet.Id!);
+            var writer = new WorksheetWriter(worksheetPart);
+
+            if (maxCycles > TemplateCycleCount)
+            {
+                PrepareLegacyExtraCycleColumns(writer, maxCycles, isEnglish);
+            }
+
+            FillLegacyHeader(writer, session, validSamples, cycleGroups, isEnglish);
+            FillLegacyCycles(writer, grids, cycleGroups, maxCycles);
+            FillLegacyResult(writer, session, validSamples, cycleGroups, grids, maxCycles, isEnglish);
+            UpdateLegacyFormulaCaches(writer, grids, maxCycles, isEnglish, cycleGroups);
+            worksheetPart.Worksheet.Save();
+        }
+
+        UpdateLegacyCharts(workbookPart, contentSheets, grids, maxCycles);
+        UpdateLegacyPrintArea(workbookPart, maxCycles);
+        EnableFullRecalculation(workbookPart);
+
+        // 移除模板中残留的空工作表（Sheet1 / Sheet2）。
+        RemoveUnusedSheets(workbookPart, sheetsElement, sheets[0], sheets);
+    }
+
+    internal static List<CycleGrid> BuildCycleGrids(
+        IReadOnlyList<(int CycleNumber, List<MeasurementSample> AllPoints, List<MeasurementSample> CurvePoints)> cycleGroups,
+        int positionDecimalPlaces,
+        int maxCycles)
+    {
+        var grids = new List<CycleGrid>(maxCycles);
+        for (var j = 0; j < maxCycles; j++)
+        {
+            var points = j < cycleGroups.Count
+                ? FitToTemplateRows(cycleGroups[j].AllPoints)
+                : new List<MeasurementSample>();
+            var times = new double[LegacyCycleRowCount];
+            var positions = new double[LegacyCycleRowCount];
+            var powers = new double[LegacyCycleRowCount];
+            var forces = new double[LegacyCycleRowCount];
+            var timeTexts = new string[LegacyCycleRowCount];
+            var positionTexts = new string[LegacyCycleRowCount];
+            var powerTexts = new string[LegacyCycleRowCount];
+            var forceTexts = new string[LegacyCycleRowCount];
+
+            for (var k = 0; k < LegacyCycleRowCount; k++)
+            {
+                if (k < points.Count)
+                {
+                    var pt = points[k];
+                    timeTexts[k] = pt.CycleElapsedMs.ToString("F1", CultureInfo.InvariantCulture);
+                    positionTexts[k] = PositionValueFormat.Format(pt.Distance, positionDecimalPlaces);
+                    powerTexts[k] = pt.Power.ToString("F2", CultureInfo.InvariantCulture);
+                    forceTexts[k] = pt.Pressure.ToString("F2", CultureInfo.InvariantCulture);
+                }
+                else
+                {
+                    // 旧版报表的原始数据区每周期固定 26 行（前后两段各 13 行），空行保留时间序列与 0 值。
+                    timeTexts[k] = (((k % LegacyBlockRowCount) + 1) * 100).ToString("F1", CultureInfo.InvariantCulture);
+                    positionTexts[k] = "0";
+                    powerTexts[k] = "0";
+                    forceTexts[k] = "0";
+                }
+
+                times[k] = ParseNumber(timeTexts[k], ((k % LegacyBlockRowCount) + 1) * 100d);
+                positions[k] = ParseNumber(positionTexts[k], 0d);
+                powers[k] = ParseNumber(powerTexts[k], 0d);
+                forces[k] = ParseNumber(forceTexts[k], 0d);
+            }
+
+            grids.Add(new CycleGrid(
+                times,
+                positions,
+                powers,
+                forces,
+                timeTexts,
+                positionTexts,
+                powerTexts,
+                forceTexts));
+        }
+
+        return grids;
+    }
+
+    private static double ParseNumber(string text, double fallback) =>
+        double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var value) ? value : fallback;
+
+    private static void PrepareLegacyExtraCycleColumns(WorksheetWriter writer, int maxCycles, bool isEnglish)
+    {
+        var worksheet = writer.Worksheet;
+        var lastColumn = TemplateFirstCycleColumnIndex + maxCycles * CycleColumnSpan - 1;
+
+        // 1) 列宽：周期 6 起与周期 1 相同的列宽，其余尾部列保持原样。
+        var columns = worksheet.GetFirstChild<Columns>();
+        if (columns is not null)
+        {
+            foreach (var col in columns.Elements<Column>()
+                         .Where(c => (c.Min?.Value ?? 0u) >= LegacyExtraCycleStartColumn)
+                         .ToList())
+            {
+                columns.RemoveChild(col);
+            }
+
+            columns.AppendChild(new Column
+            {
+                Min = LegacyExtraCycleStartColumn,
+                Max = (uint)lastColumn,
+                Width = 10.74,
+                Style = 2,
+                CustomWidth = true
+            });
+            if (lastColumn < 257)
+            {
+                columns.AppendChild(new Column
+                {
+                    Min = (uint)(lastColumn + 1),
+                    Max = 257,
+                    Width = 7.99,
+                    Style = 1,
+                    CustomWidth = false
+                });
+            }
+        }
+
+        var mergeCells = worksheet.GetFirstChild<MergeCells>();
+        for (var j = TemplateCycleCount; j < maxCycles; j++)
+        {
+            var targetStart = TemplateFirstCycleColumnIndex + j * CycleColumnSpan;
+            for (var offset = 0; offset < CycleColumnSpan; offset++)
+            {
+                var sourceCol = ColumnFromNumber(TemplateFirstCycleColumnIndex + offset);
+                var targetCol = ColumnFromNumber(targetStart + offset);
+                for (var row = 13; row <= TemplateCycleRowEnd; row++)
+                {
+                    var style = writer.GetCellStyle($"{sourceCol}{row}");
+                    if (style.HasValue)
+                    {
+                        writer.SetCellStyle($"{targetCol}{row}", style.Value);
+                    }
+                }
+            }
+
+            // 第 42/43 行：功率列放均值标签、移动阻力列放 AVERAGE 公式。
+            var powerCol = ColumnFromNumber(targetStart + PowerColumnOffset);
+            var forceCol = ColumnFromNumber(targetStart + PressureColumnOffset);
+            foreach (var (row, labelSource, formulaSource) in new[]
+                     {
+                         (42, "D42", "E42"),
+                         (43, "D43", "E43")
+                     })
+            {
+                var labelStyle = writer.GetCellStyle(labelSource);
+                if (labelStyle.HasValue)
+                {
+                    writer.SetCellStyle($"{powerCol}{row}", labelStyle.Value);
+                }
+
+                var formulaStyle = writer.GetCellStyle(formulaSource);
+                if (formulaStyle.HasValue)
+                {
+                    writer.SetCellStyle($"{forceCol}{row}", formulaStyle.Value);
+                }
+            }
+
+            if (mergeCells is not null)
+            {
+                var mergeRef = $"{ColumnFromNumber(targetStart)}13:{ColumnFromNumber(targetStart + CycleColumnSpan - 1)}13";
+                if (!mergeCells.Elements<MergeCell>()
+                        .Any(m => string.Equals(m.Reference?.Value, mergeRef, StringComparison.OrdinalIgnoreCase)))
+                {
+                    mergeCells.AppendChild(new MergeCell { Reference = mergeRef });
+                }
+            }
+
+            writer.SetCell($"{ColumnFromNumber(targetStart)}13", $"周期：{j + 1}");
+            writer.SetCell($"{ColumnFromNumber(targetStart)}14", isEnglish ? "Time" : "时间");
+            writer.SetCell($"{ColumnFromNumber(targetStart + 1)}14", isEnglish ? "Location" : "位置");
+            writer.SetCell($"{ColumnFromNumber(targetStart + 2)}14", isEnglish ? "Power" : "功率");
+            writer.SetCell($"{ColumnFromNumber(targetStart + 3)}14", isEnglish ? "Force" : "移动阻力");
+            writer.SetCell($"{ColumnFromNumber(targetStart)}15", "ms");
+            writer.SetCell($"{ColumnFromNumber(targetStart + 1)}15", "mm");
+            writer.SetCell($"{ColumnFromNumber(targetStart + 2)}15", "W");
+            writer.SetCell($"{ColumnFromNumber(targetStart + 3)}15", "N");
+        }
+
+        if (mergeCells is not null)
+        {
+            mergeCells.Count = (uint)mergeCells.Elements<MergeCell>().Count();
+        }
+    }
+
+    private static void FillLegacyHeader(
+        WorksheetWriter writer,
+        TestSessionSummary session,
+        IReadOnlyList<MeasurementSample> samples,
+        IReadOnlyList<(int CycleNumber, List<MeasurementSample> AllPoints, List<MeasurementSample> CurvePoints)> cycleGroups,
+        bool isEnglish)
+    {
+        var header = ResolveHeaderSummary(session, samples, cycleGroups);
+        var values = new Dictionary<string, string>
+        {
+            ["R2"] = session.SessionName,
+            ["R3"] = "—",
+            ["R4"] = isEnglish ? "Laboratory" : "实验室",
+            ["R5"] = "IEC 60312",
+            ["R6"] = "OP001",
+            ["D8"] = isEnglish ? "Dust collection performance test" : "吸灰器吸灰能力测试",
+            ["H8"] = PositionValueFormat.Format(header.AshSpreadStart, header.AshSpreadDecimalPlaces),
+            ["L8"] = PositionValueFormat.Format(header.AshSpreadLength, header.AshSpreadDecimalPlaces),
+            ["P8"] = header.AshSpreadCount.ToString(CultureInfo.InvariantCulture),
+            ["T8"] = PositionValueFormat.Format(header.AshPressStart, header.AshPressDecimalPlaces),
+            ["D9"] = PositionValueFormat.Format(header.AshPressLength, header.AshPressDecimalPlaces),
+            ["H9"] = header.AshPressCount.ToString(CultureInfo.InvariantCulture),
+            ["L9"] = PositionValueFormat.Format(header.StartPosition, session.PositionDecimalPlaces),
+            ["P9"] = PositionValueFormat.Format(header.Length, session.PositionDecimalPlaces),
+            ["T9"] = header.VacuumCount.ToString(CultureInfo.InvariantCulture),
+            ["D11"] = (header.AverageVoltage > 0 ? header.AverageVoltage : 220f).ToString("F2", CultureInfo.InvariantCulture),
+            ["H11"] = "50",
+            ["L11"] = header.MaxPower.ToString("F2", CultureInfo.InvariantCulture),
+            ["P11"] = header.AveragePower.ToString("F2", CultureInfo.InvariantCulture),
+            ["T11"] = header.LatestVoltage.ToString("F2", CultureInfo.InvariantCulture)
+        };
+
+        foreach (var pair in values)
+        {
+            writer.SetCell(pair.Key, pair.Value);
+        }
+    }
+
+    private static void FillLegacyCycles(
+        WorksheetWriter writer,
+        IReadOnlyList<CycleGrid> grids,
+        IReadOnlyList<(int CycleNumber, List<MeasurementSample> AllPoints, List<MeasurementSample> CurvePoints)> cycleGroups,
+        int maxCycles)
+    {
+        for (var j = 0; j < maxCycles; j++)
+        {
+            var grid = grids[j];
+            var timeCol = ColumnFromNumber(TemplateFirstCycleColumnIndex + j * CycleColumnSpan + TimeColumnOffset);
+            var posCol = ColumnFromNumber(TemplateFirstCycleColumnIndex + j * CycleColumnSpan + PositionColumnOffset);
+            var powerCol = ColumnFromNumber(TemplateFirstCycleColumnIndex + j * CycleColumnSpan + PowerColumnOffset);
+            var forceCol = ColumnFromNumber(TemplateFirstCycleColumnIndex + j * CycleColumnSpan + PressureColumnOffset);
+
+            if (j < cycleGroups.Count)
+            {
+                writer.SetCell($"{timeCol}13", $"周期：{cycleGroups[j].CycleNumber}");
+            }
+
+            for (var k = 0; k < LegacyCycleRowCount; k++)
+            {
+                var row = TemplateCycleRowStart + k;
+                writer.SetCell($"{timeCol}{row}", grid.TimeTexts[k]);
+                writer.SetCell($"{posCol}{row}", grid.PositionTexts[k]);
+                writer.SetCell($"{powerCol}{row}", grid.PowerTexts[k]);
+                writer.SetCell($"{forceCol}{row}", grid.ForceTexts[k]);
+            }
+        }
+    }
+
+    private static void FillLegacyResult(
+        WorksheetWriter writer,
+        TestSessionSummary session,
+        IReadOnlyList<MeasurementSample> samples,
+        IReadOnlyList<(int CycleNumber, List<MeasurementSample> AllPoints, List<MeasurementSample> CurvePoints)> cycleGroups,
+        IReadOnlyList<CycleGrid> grids,
+        int maxCycles,
+        bool isEnglish)
+    {
+        var energy = ComputeEnergySummary(session, cycleGroups);
+        var durationCells = new[] { "D45", "H45", "L45", "P45", "T45" };
+        var avgPowerCells = new[] { "D46", "H46", "L46", "P46", "T46" };
+        for (var i = 0; i < TemplateCycleCount; i++)
+        {
+            if (i < cycleGroups.Count && cycleGroups[i].AllPoints.Count > 0)
+            {
+                writer.SetCell(durationCells[i], energy.Cycles[i].DurationSeconds.ToString("F2", CultureInfo.InvariantCulture));
+                writer.SetCell(avgPowerCells[i], energy.Cycles[i].AveragePower.ToString("F2", CultureInfo.InvariantCulture));
+            }
+            else
+            {
+                writer.SetCell(durationCells[i], "0.00");
+                writer.SetCell(avgPowerCells[i], "0.00");
+            }
+        }
+
+        writer.SetCell("D47", energy.TotalDurationSeconds.ToString("F2", CultureInfo.InvariantCulture));
+        writer.SetCell("H47", energy.OverallAveragePower.ToString("F2", CultureInfo.InvariantCulture));
+        writer.SetCell("L47", energy.UnitEnergyConsumption.ToString("F2", CultureInfo.InvariantCulture));
+
+        // 周期 6 及以后：在第 42/43 行补齐拉力/推力均值标签与公式。
+        for (var j = TemplateCycleCount; j < maxCycles; j++)
+        {
+            var powerCol = ColumnFromNumber(TemplateFirstCycleColumnIndex + j * CycleColumnSpan + PowerColumnOffset);
+            var forceCol = ColumnFromNumber(TemplateFirstCycleColumnIndex + j * CycleColumnSpan + PressureColumnOffset);
+            var pullAverage = grids[j].Forces.Take(LegacyBlockRowCount).Average();
+            var pushAverage = grids[j].Forces.Skip(LegacyBlockRowCount).Take(LegacyBlockRowCount).Average();
+            writer.SetCell($"{powerCol}42", isEnglish ? "Average pull force" : "拉力均值");
+            writer.SetFormulaCell($"{forceCol}42", $"AVERAGE({forceCol}16:{forceCol}28)", pullAverage);
+            writer.SetCell($"{powerCol}43", isEnglish ? "Average push force" : "推力均值");
+            writer.SetFormulaCell($"{forceCol}43", $"AVERAGE({forceCol}29:{forceCol}41)", pushAverage);
+        }
+
+        var (dustWeight, binEmpty, binAfter) = ResolveWeighingResults(session, samples);
+        var calculation = DustCleaningCalculator.Calculate(
+            session.TestMode,
+            dustWeight,
+            binEmpty,
+            binAfter,
+            session.BrushWidthMillimeters,
+            session.CreviceLengthMeters);
+        var labels = GetLegacyWeighingLabels(session.TestMode, isEnglish);
+
+        writer.SetCell("B48", labels.SectionTitle);
+        writer.SetCell("B49", labels.BrushWidth);
+        writer.SetCell("D49", session.BrushWidthMillimeters.ToString("F2", CultureInfo.InvariantCulture));
+        writer.SetCell("F49", labels.DustWeight);
+        writer.SetCell("H49", dustWeight.ToString("F2", CultureInfo.InvariantCulture));
+        writer.SetCell("J49", labels.BinEmpty);
+        writer.SetCell("L49", binEmpty.ToString("F2", CultureInfo.InvariantCulture));
+        writer.SetCell("N49", labels.BinAfter);
+        writer.SetCell("P49", binAfter.ToString("F2", CultureInfo.InvariantCulture));
+        writer.SetCell("R49", labels.Ability);
+        writer.SetCell("T49", calculation.DustAbilityPercent.ToString("F2", CultureInfo.InvariantCulture));
+    }
+
+    internal sealed record LegacyWeighingLabels(
+        string SectionTitle,
+        string BrushWidth,
+        string DustWeight,
+        string BinEmpty,
+        string BinAfter,
+        string Ability);
+
+    internal static LegacyWeighingLabels GetLegacyWeighingLabels(TestMode mode, bool isEnglish)
+    {
+        if (isEnglish)
+        {
+            return mode switch
+            {
+                TestMode.FloorCrevice => new LegacyWeighingLabels(
+                    "Floor crevice dust removal ability：",
+                    "Brush Width（mm）",
+                    "Slat net weight（g）",
+                    "Slat with dust weight（g）",
+                    "Slat weight after cleaning（g）",
+                    "Dust removal rate（%）"),
+                TestMode.HardFloor => new LegacyWeighingLabels(
+                    "Hard floor dust removal ability：",
+                    "Brush Width（mm）",
+                    "Apply dust weight（g）",
+                    "Dry cloth net weight（g）",
+                    "Cloth weight after wiping（g）",
+                    "Dust removal rate（%）"),
+                _ => new LegacyWeighingLabels(
+                    "Vacuuming ability of carpet：",
+                    "Brush Width（mm）",
+                    "Apply dust weight（g）",
+                    "Dust weight-Original（g）",
+                    "Dust weight-After（g）",
+                    "Vacuuming rate（%）")
+            };
+        }
+
+        return mode switch
+        {
+            TestMode.FloorCrevice => new LegacyWeighingLabels(
+                "地板缝吸灰能力：",
+                "地刷宽度（mm）",
+                "板条净重（g）",
+                "板条和灰总重（g）",
+                "吸灰后板条重量（g）",
+                "除尘能力（%）"),
+            TestMode.HardFloor => new LegacyWeighingLabels(
+                "硬地板吸灰能力：",
+                "地刷宽度（mm）",
+                "施加灰尘重量（g）",
+                "干布净重（g）",
+                "擦拭后干布重（g）",
+                "吸灰率（%）"),
+            _ => new LegacyWeighingLabels(
+                "地毯吸尘能力：",
+                "地刷宽度（mm）",
+                "施加灰尘重量（g）",
+                "储尘器初始重量（g）",
+                "吸尘后储尘器重量（g）",
+                "吸尘率（%）")
+        };
+    }
+
+    private static void UpdateLegacyFormulaCaches(
+        WorksheetWriter writer,
+        IReadOnlyList<CycleGrid> grids,
+        int maxCycles,
+        bool isEnglish,
+        IReadOnlyList<(int CycleNumber, List<MeasurementSample> AllPoints, List<MeasurementSample> CurvePoints)> cycleGroups)
+    {
+        var pullAverages = new double[maxCycles];
+        var pushAverages = new double[maxCycles];
+        for (var j = 0; j < maxCycles; j++)
+        {
+            var grid = grids[j];
+            pullAverages[j] = grid.Forces.Take(LegacyBlockRowCount).Average();
+            pushAverages[j] = grid.Forces.Skip(LegacyBlockRowCount).Take(LegacyBlockRowCount).Average();
+            var forceCol = ColumnFromNumber(TemplateFirstCycleColumnIndex + j * CycleColumnSpan + PressureColumnOffset);
+            writer.UpdateCachedValue($"{forceCol}42", pullAverages[j]);
+            writer.UpdateCachedValue($"{forceCol}43", pushAverages[j]);
+        }
+
+        var totalPull = pullAverages.Average();
+        var totalPush = pushAverages.Average();
+        writer.UpdateCachedValue("P47", totalPull);
+        writer.UpdateCachedValue("T47", totalPush);
+
+        if (maxCycles > TemplateCycleCount)
+        {
+            var avgCells42 = new List<string>();
+            var avgCells43 = new List<string>();
+            for (var j = 0; j < maxCycles; j++)
+            {
+                var forceCol = ColumnFromNumber(TemplateFirstCycleColumnIndex + j * CycleColumnSpan + PressureColumnOffset);
+                avgCells42.Add($"{forceCol}42");
+                avgCells43.Add($"{forceCol}43");
+            }
+
+            writer.SetFormulaCell("P47", $"AVERAGE({string.Join(',', avgCells42)})", totalPull);
+            writer.SetFormulaCell("T47", $"AVERAGE({string.Join(',', avgCells43)})", totalPush);
+        }
+    }
+
+    private static void UpdateLegacyCharts(
+        WorkbookPart workbookPart,
+        IReadOnlyList<Sheet> contentSheets,
+        IReadOnlyList<CycleGrid> grids,
+        int maxCycles)
+    {
+        for (var index = 0; index < contentSheets.Count; index++)
+        {
+            var sheet = contentSheets[index];
+            var sheetName = sheet.Name?.Value;
+            if (string.IsNullOrWhiteSpace(sheetName))
+            {
+                continue;
+            }
+
+            var worksheetPart = (WorksheetPart)workbookPart.GetPartById(sheet.Id!);
+            var chartPart = worksheetPart.DrawingsPart?.ChartParts.FirstOrDefault();
+            if (chartPart?.ChartSpace is null)
+            {
+                continue;
+            }
+
+            var scatterChart = chartPart.ChartSpace
+                .Descendants<C.ScatterChart>()
+                .FirstOrDefault();
+            if (scatterChart is null)
+            {
+                continue;
+            }
+
+            var seriesElements = scatterChart
+                .Elements<C.ScatterChartSeries>()
+                .ToList();
+            if (seriesElements.Count == 0)
+            {
+                continue;
+            }
+
+            var templateSeries = seriesElements.ToList();
+            var seriesAnchor = scatterChart
+                .Elements()
+                .FirstOrDefault(e => e is C.DataLabels or C.AxisId);
+
+            for (var i = 0; i < maxCycles; i++)
+            {
+                C.ScatterChartSeries series;
+                if (i < seriesElements.Count)
+                {
+                    series = seriesElements[i];
+                }
+                else
+                {
+                    series = (C.ScatterChartSeries)templateSeries[i % templateSeries.Count].CloneNode(true);
+                    if (seriesAnchor is not null)
+                    {
+                        scatterChart.InsertBefore(series, seriesAnchor);
+                    }
+                    else
+                    {
+                        scatterChart.AppendChild(series);
+                    }
+
+                    var idx = series.GetFirstChild<C.Index>();
+                    if (idx is not null)
+                    {
+                        idx.Val = (uint)i;
+                    }
+
+                    var order = series.GetFirstChild<C.Order>();
+                    if (order is not null)
+                    {
+                        order.Val = (uint)i;
+                    }
+
+                    var title = series.GetFirstChild<C.SeriesText>();
+                    if (title is not null)
+                    {
+                        title.Remove();
+                        series.InsertAfter(new C.SeriesText(new C.NumericValue($"周期{i + 1}功率")), order ?? (OpenXmlElement?)idx ?? series.FirstChild);
+                    }
+                }
+
+                var posCol = ColumnFromNumber(TemplateFirstCycleColumnIndex + i * CycleColumnSpan + PositionColumnOffset);
+                var powerCol = ColumnFromNumber(TemplateFirstCycleColumnIndex + i * CycleColumnSpan + PowerColumnOffset);
+                var quotedSheet = $"'{sheetName.Replace("'", "''", StringComparison.Ordinal)}'";
+                var xFormula = $"{quotedSheet}!${posCol}${TemplateCycleRowStart}:${posCol}${LegacyChartRowEnd}";
+                var yFormula = $"{quotedSheet}!${powerCol}${TemplateCycleRowStart}:${powerCol}${LegacyChartRowEnd}";
+
+                var xRef = series.GetFirstChild<C.XValues>()?.NumberReference;
+                var yRef = series.GetFirstChild<C.YValues>()?.NumberReference;
+                var chartPointCount = LegacyChartRowEnd - TemplateCycleRowStart + 1;
+                if (xRef is not null)
+                {
+                    UpdateNumberReference(
+                        xRef,
+                        xFormula,
+                        grids[i].Positions.Take(chartPointCount).ToList());
+                }
+
+                if (yRef is not null)
+                {
+                    UpdateNumberReference(
+                        yRef,
+                        yFormula,
+                        grids[i].Powers.Take(chartPointCount).ToList());
+                }
+            }
+
+            for (var i = maxCycles; i < seriesElements.Count; i++)
+            {
+                seriesElements[i].Remove();
+            }
+
+            chartPart.ChartSpace.Save();
+        }
+    }
+
+    private static void UpdateNumberReference(C.NumberReference numberReference, string formula, IReadOnlyList<double> values)
+    {
+        numberReference.Formula ??= new C.Formula();
+        numberReference.Formula.Text = formula;
+        var cache = numberReference.NumberingCache;
+        if (cache is null)
+        {
+            cache = new C.NumberingCache();
+            numberReference.AppendChild(cache);
+        }
+
+        cache.FormatCode ??= new C.FormatCode("General");
+        cache.PointCount = new C.PointCount { Val = (uint)values.Count };
+        cache.RemoveAllChildren<C.NumericPoint>();
+        for (var i = 0; i < values.Count; i++)
+        {
+            cache.AppendChild(new C.NumericPoint
+            {
+                Index = (uint)i,
+                NumericValue = new C.NumericValue(values[i].ToString("0.######", CultureInfo.InvariantCulture))
+            });
+        }
+    }
+
+    private static void UpdateLegacyPrintArea(WorkbookPart workbookPart, int maxCycles)
+    {
+        if (maxCycles <= TemplateCycleCount)
+        {
+            return;
+        }
+
+        var definedNames = workbookPart.Workbook.DefinedNames;
+        if (definedNames is null)
+        {
+            return;
+        }
+
+        var lastColumn = ColumnFromNumber(TemplateFirstCycleColumnIndex + maxCycles * CycleColumnSpan - 1);
+        foreach (var definedName in definedNames.Elements<DefinedName>())
+        {
+            if (!string.Equals(definedName.Name?.Value, "_xlnm.Print_Area", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var text = definedName.Text ?? string.Empty;
+            var lastColon = text.LastIndexOf(':');
+            var lastExclamation = text.LastIndexOf('!');
+            if (lastColon <= lastExclamation)
+            {
+                continue;
+            }
+
+            var endRef = text[(lastColon + 1)..];
+            var dollarParts = endRef.Split('$');
+            var endRow = dollarParts.Length >= 4 ? dollarParts[^1] : LegacyPrintAreaLastRow.ToString(CultureInfo.InvariantCulture);
+            definedName.Text = $"{text[..(lastColon + 1)]}${lastColumn}${endRow}";
+        }
+    }
+
+    private static void EnableFullRecalculation(WorkbookPart workbookPart)
+    {
+        var calculationProperties = workbookPart.Workbook.CalculationProperties;
+        if (calculationProperties is null)
+        {
+            calculationProperties = new CalculationProperties();
+            workbookPart.Workbook.AppendChild(calculationProperties);
+        }
+
+        calculationProperties.FullCalculationOnLoad = true;
+    }
+}

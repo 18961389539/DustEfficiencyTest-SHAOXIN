@@ -10,6 +10,7 @@ public sealed partial class AddressChannelViewModel : ObservableObject
 {
     private readonly bool _requireHoldingRegister;
     private readonly bool _allowEmpty;
+    private readonly Func<PlcChannelReadback, string>? _probeValueFormatter;
     private XinjePlcSeries _plcSeries = XinjePlcSeries.XD_XL;
 
     public string Label { get; }
@@ -95,13 +96,15 @@ public sealed partial class AddressChannelViewModel : ObservableObject
         IReadOnlyList<PlcDataType>? availableDataTypes = null,
         bool allowEmpty = false,
         string unit = "",
-        string role = "")
+        string role = "",
+        Func<PlcChannelReadback, string>? probeValueFormatter = null)
     {
         Label = label;
         Unit = unit;
         RoleText = role;
         _requireHoldingRegister = requireHoldingRegister;
         _allowEmpty = allowEmpty;
+        _probeValueFormatter = probeValueFormatter;
         AvailableDataTypes = availableDataTypes ?? Enum.GetValues<PlcDataType>();
         _addressText = initialAddress;
         _dataType = initialDataType;
@@ -161,6 +164,11 @@ public sealed partial class AddressChannelViewModel : ObservableObject
         if (readback.IsCoil)
         {
             return readback.Value != 0 ? "ON（1）" : "OFF（0）";
+        }
+
+        if (_probeValueFormatter is not null)
+        {
+            return _probeValueFormatter(readback);
         }
 
         var valueText = DataType switch

@@ -213,6 +213,11 @@ public sealed class SimulatedPlcClient : IPlcClient
         WriteTypedValue(_settings.PowerAddress, _settings.PowerDataType, power);
         WriteTypedValue(_settings.StartPositionAddress, _settings.StartPositionDataType, startPosition * positionScale);
         WriteTypedValue(_settings.EndPositionAddress, _settings.EndPositionDataType, endPosition * positionScale);
+        // 以有效区间的中点为界模拟方向切换：前半段为推力 (1)，后半段为拉力 (2)。
+        var direction = distance <= (startPosition + endPosition) / 2.0 * positionScale
+            ? ForceDirectionExtensions.PushPlcValue
+            : ForceDirectionExtensions.PullPlcValue;
+        WriteTypedValue(_settings.ForceDirectionAddress, _settings.ForceDirectionDataType, direction);
 
         var ashSpreadScale = PositionValueFormat.ScaleFactor(_settings.AshSpreadDecimalPlaces);
         var ashPressScale = PositionValueFormat.ScaleFactor(_settings.AshPressDecimalPlaces);

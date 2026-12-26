@@ -175,12 +175,13 @@
                                        Foreground="{StaticResource BrushTextPrimary}"
                                        FontSize="12"
                                        FontWeight="SemiBold" />
-                            <TextBlock Text="距离作为曲线 X 轴，压力、电压、电流、功率分别绘制四条曲线"
+                            <TextBlock Text="距离为曲线 X 轴，压力/电压/电流/功率各绘一条曲线；施力方向 1=推力、2=拉力，用于区分推力与拉力曲线"
                                        Foreground="{StaticResource BrushTextMuted}"
                                        FontSize="11"
                                        Margin="12,0,0,0"
                                        VerticalAlignment="Center"
-                                       TextTrimming="CharacterEllipsis" />
+                                       TextTrimming="CharacterEllipsis"
+                                       ToolTip="曲线按「采集次数 + 施力方向」分别绘制：推力段为实线，拉力段为虚线，图例显示「第 N 次 · 推力 / 拉力」。" />
                         </DockPanel>
                     </Border>
 
@@ -198,6 +199,9 @@
                                     ContentTemplate="{StaticResource AddressChannelTemplate}" />
                     <ContentControl x:Name="PowerChannelCard"
                                     Content="{Binding PowerChannel}"
+                                    ContentTemplate="{StaticResource AddressChannelTemplate}" />
+                    <ContentControl x:Name="ForceDirectionChannelCard"
+                                    Content="{Binding ForceDirectionChannel}"
                                     ContentTemplate="{StaticResource AddressChannelTemplate}" />
 
                     <Border Style="{StaticResource CompactGroupHeaderStyle}">

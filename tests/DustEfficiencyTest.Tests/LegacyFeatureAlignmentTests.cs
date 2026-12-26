@@ -192,13 +192,21 @@ public sealed class LegacyFeatureAlignmentTests : IDisposable
         await new DataExportService().ExportToExcelAsync(outputPath, summary, samples);
 
         using var workbook = new XLWorkbook(outputPath);
-        var worksheet = workbook.Worksheet("硬地板验证");
-        Assert.Equal("硬地板模式", worksheet.Cell("R5").GetString());
-        Assert.Equal("硬地板吸灰能力：", worksheet.Cell("B46").GetString());
-        Assert.Equal("干布净重（g）", worksheet.Cell("F47").GetString());
-        Assert.Equal("擦拭后干布重（g）", worksheet.Cell("J47").GetString());
-        Assert.Equal(8.82d, worksheet.Cell("P47").GetValue<double>(), precision: 2);
-        Assert.Equal(90.00d, worksheet.Cell("T47").GetValue<double>(), precision: 2);
+        Assert.Equal(2, workbook.Worksheets.Count);
+        var worksheet = workbook.Worksheet("60312测试记录");
+        Assert.Equal("IEC 60312", worksheet.Cell("R5").GetString());
+        Assert.Equal("吸灰器吸灰能力测试", worksheet.Cell("D8").GetString());
+        Assert.Equal("硬地板吸灰能力：", worksheet.Cell("B48").GetString());
+        Assert.Equal("地刷宽度（mm）", worksheet.Cell("B49").GetString());
+        Assert.Equal("施加灰尘重量（g）", worksheet.Cell("F49").GetString());
+        Assert.Equal("干布净重（g）", worksheet.Cell("J49").GetString());
+        Assert.Equal("擦拭后干布重（g）", worksheet.Cell("N49").GetString());
+        Assert.Equal("吸灰率（%）", worksheet.Cell("R49").GetString());
+        Assert.Equal(280.00d, worksheet.Cell("D49").GetValue<double>(), precision: 2);
+        Assert.Equal(9.80d, worksheet.Cell("H49").GetValue<double>(), precision: 2);
+        Assert.Equal(50.00d, worksheet.Cell("L49").GetValue<double>(), precision: 2);
+        Assert.Equal(50.98d, worksheet.Cell("P49").GetValue<double>(), precision: 2);
+        Assert.Equal(90.00d, worksheet.Cell("T49").GetValue<double>(), precision: 2);
     }
 
     [Fact]
@@ -237,13 +245,18 @@ public sealed class LegacyFeatureAlignmentTests : IDisposable
         await new DataExportService().ExportToExcelAsync(outputPath, summary, samples);
 
         using var workbook = new XLWorkbook(outputPath);
-        var worksheet = workbook.Worksheet("地板缝验证");
-        Assert.Equal("地板缝模式", worksheet.Cell("R5").GetString());
-        Assert.Equal("地板缝吸灰能力：", worksheet.Cell("B46").GetString());
-        Assert.Equal("板条净重（g）", worksheet.Cell("B47").GetString());
-        Assert.Equal(25d, worksheet.Cell("P47").GetValue<double>(), precision: 2);
-        Assert.Equal(210.45d, worksheet.Cell("T47").GetValue<double>(), precision: 2);
-        Assert.Equal(2.98d, worksheet.Cell("L45").GetValue<double>(), precision: 2);
+        var worksheet = workbook.Worksheet("60312测试记录");
+        Assert.Equal("IEC 60312", worksheet.Cell("R5").GetString());
+        Assert.Equal("地板缝吸灰能力：", worksheet.Cell("B48").GetString());
+        Assert.Equal("板条净重（g）", worksheet.Cell("F49").GetString());
+        Assert.Equal("板条和灰总重（g）", worksheet.Cell("J49").GetString());
+        Assert.Equal("吸灰后板条重量（g）", worksheet.Cell("N49").GetString());
+        Assert.Equal("除尘能力（%）", worksheet.Cell("R49").GetString());
+        Assert.Equal(500.00d, worksheet.Cell("H49").GetValue<double>(), precision: 2);
+        Assert.Equal(530.00d, worksheet.Cell("L49").GetValue<double>(), precision: 2);
+        Assert.Equal(505.00d, worksheet.Cell("P49").GetValue<double>(), precision: 2);
+        Assert.Equal(210.45d, worksheet.Cell("T49").GetValue<double>(), precision: 2);
+        Assert.Equal(2.98d, worksheet.Cell("L47").GetValue<double>(), precision: 2);
     }
 
     [Fact]

@@ -25,6 +25,16 @@ public sealed class WpfDialogService : IDialogService
         window.ShowDialog();
     }
 
+    public bool PromptPassword(string title, string message, string expectedPassword)
+    {
+        var window = new PasswordPromptWindow(expectedPassword, message)
+        {
+            Title = title,
+            Owner = Application.Current?.MainWindow
+        };
+        return window.ShowDialog() == true;
+    }
+
     public void ShowHistoryData()
     {
         if (_historyWindow is not null && _historyWindow.IsLoaded)

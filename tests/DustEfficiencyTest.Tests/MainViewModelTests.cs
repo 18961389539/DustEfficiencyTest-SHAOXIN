@@ -9,6 +9,7 @@ using DustEfficiencyTest.Wpf.Services;
 using DustEfficiencyTest.Wpf.Converters;
 using DustEfficiencyTest.Wpf.ViewModels;
 using Microsoft.EntityFrameworkCore;
+using OxyPlot;
 using OxyPlot.Series;
 
 namespace DustEfficiencyTest.Tests;
@@ -119,6 +120,7 @@ public sealed class MainViewModelTests : IDisposable
         Assert.Equal("D3012", vm.PowerChannel.AddressText);
         Assert.Equal("D3016", vm.StartPositionChannel.AddressText);
         Assert.Equal("D3018", vm.EndPositionChannel.AddressText);
+        Assert.Equal("D3034", vm.ForceDirectionChannel.AddressText);
         Assert.Equal("D100", vm.AshSpreadStartChannel.AddressText);
         Assert.Equal("D200", vm.AshSpreadEndChannel.AddressText);
         Assert.Equal("D250", vm.AshSpreadCountChannel.AddressText);
@@ -134,6 +136,7 @@ public sealed class MainViewModelTests : IDisposable
         Assert.Equal("功率曲线 · W", vm.PowerChannel.MetaText);
         Assert.Equal("有效区间下界 · mm", vm.StartPositionChannel.MetaText);
         Assert.Equal("有效区间上界 · mm", vm.EndPositionChannel.MetaText);
+        Assert.Equal("1 推力 / 2 拉力 · 区分曲线", vm.ForceDirectionChannel.MetaText);
         Assert.Equal("程序信息 · 起点 · mm", vm.AshSpreadStartChannel.MetaText);
         Assert.Equal("程序信息 · 终点 · mm", vm.AshSpreadEndChannel.MetaText);
         Assert.Equal("程序信息 · 独立计数 · 次", vm.AshSpreadCountChannel.MetaText);
@@ -159,6 +162,10 @@ public sealed class MainViewModelTests : IDisposable
         vm.RestoreDefaultAddressesCommand.Execute(null);
         Assert.Equal("D3004", vm.DistanceChannel.AddressText);
         Assert.Equal(PlcDataType.Int32, vm.DistanceChannel.DataType);
+        vm.ForceDirectionChannel.AddressText = "D3040";
+        Assert.True(vm.IsSettingsDirty);
+        vm.RestoreDefaultAddressesCommand.Execute(null);
+        Assert.Equal("D3034", vm.ForceDirectionChannel.AddressText);
         Assert.False(vm.IsSettingsDirty);
         Assert.Null(vm.GetFirstSettingsError());
 
@@ -195,8 +202,16 @@ public sealed class MainViewModelTests : IDisposable
         Assert.Contains("D3004", vm.PressurePlotModel.Axes[0].ToolTip);
         Assert.Contains("D3006", vm.PressurePlotModel.Axes[1].ToolTip);
 
+        dialog.PasswordResult = false;
+        vm.OpenSettingsCommand.Execute(null);
+        Assert.Null(dialog.SettingsDataContext);
+        Assert.Single(dialog.PasswordPrompts);
+        Assert.Equal("123456", dialog.PasswordPrompts[0].ExpectedPassword);
+
+        dialog.PasswordResult = true;
         vm.OpenSettingsCommand.Execute(null);
         Assert.Same(vm, dialog.SettingsDataContext);
+        Assert.Equal(2, dialog.PasswordPrompts.Count);
 
         vm.IpAddress = "not-an-ip";
         vm.Port = 70000;
@@ -269,6 +284,9 @@ public sealed class MainViewModelTests : IDisposable
         Assert.Contains("0x", vm.PressureChannel.ProbeRawText);
         Assert.True(vm.EndPositionChannel.HasProbeResult);
         Assert.Equal("440 mm", vm.EndPositionChannel.ProbeValueText);
+        Assert.True(vm.ForceDirectionChannel.HasProbeResult);
+        Assert.Equal("1（推力）", vm.ForceDirectionChannel.ProbeValueText);
+        Assert.Contains("施力方向=推力", vm.SettingsProbeMessage);
 
         // 修改配置后旧的通道试读结果立即失效
         vm.DistanceChannel.AddressText = "D3020";
@@ -299,24 +317,31 @@ public sealed class MainViewModelTests : IDisposable
         Assert.Equal(240, vm.CurrentPlotModel.Axes[0].ActualMaximum);
         vm.ResetZoomCommand.Execute(null);
 
-        // Start trigger D3002 = 1 with D3000 = 1 -> 1 curve; step D3000 = 2..10 -> 10 curves on same 4 charts!
+        // Start trigger D3002 = 1 with D3000 = 1 -> 1 cycle split into push (solid) and pull (dashed) 2 curves;
+        // step D3000 = 2..10 -> 20 curves on same 4 charts!
         vm.SimTriggerOnCommand.Execute(null);
-        await WaitUntilAsync(() => vm.ActiveCurveCount == 1 && vm.CurrentCycleNumber == 1, TimeSpan.FromSeconds(3));
-        Assert.Single(vm.PressurePlotModel.Series);
+        await WaitUntilAsync(() => vm.ActiveCurveCount == 2 && vm.CurrentCycleNumber == 1, TimeSpan.FromSeconds(3));
+        Assert.Equal(2, vm.PressurePlotModel.Series.Count);
+        var pushSeries = vm.PressurePlotModel.Series.Cast<LineSeries>().Single(s => s.Title == "第 1 次 · 推力");
+        var pullSeries = vm.PressurePlotModel.Series.Cast<LineSeries>().Single(s => s.Title == "第 1 次 · 拉力");
+        Assert.Equal(LineStyle.Solid, pushSeries.LineStyle);
+        Assert.Equal(LineStyle.Dash, pullSeries.LineStyle);
+        Assert.All(pushSeries.Points, point => Assert.InRange(point.X, 20, 230));
+        Assert.All(pullSeries.Points, point => Assert.InRange(point.X, 240, 440));
         Assert.False(vm.IsChartEmpty);
 
         for (var cycle = 2; cycle <= 10; cycle++)
         {
             vm.SimNextCycleCommand.Execute(null);
             await WaitUntilAsync(
-                () => vm.ActiveCurveCount == cycle && vm.CurrentCycleNumber == cycle,
+                () => vm.ActiveCurveCount == cycle * 2 && vm.CurrentCycleNumber == cycle,
                 TimeSpan.FromSeconds(3));
         }
 
-        Assert.Equal(10, vm.PressurePlotModel.Series.Count);
-        Assert.Equal(10, vm.VoltagePlotModel.Series.Count);
-        Assert.Equal(10, vm.CurrentPlotModel.Series.Count);
-        Assert.Equal(10, vm.PowerPlotModel.Series.Count);
+        Assert.Equal(20, vm.PressurePlotModel.Series.Count);
+        Assert.Equal(20, vm.VoltagePlotModel.Series.Count);
+        Assert.Equal(20, vm.CurrentPlotModel.Series.Count);
+        Assert.Equal(20, vm.PowerPlotModel.Series.Count);
         Assert.All(vm.PressurePlotModel.Series.Cast<LineSeries>(), series => Assert.NotEmpty(series.Points));
 
         // End trigger D3002 = 0 -> saves all 10 curves in 1 session
@@ -459,17 +484,21 @@ public sealed class MainViewModelTests : IDisposable
             TimeSpan.FromSeconds(10));
 
         Assert.True(vm.UseSimulator);
-        Assert.Equal(3, vm.ActiveCurveCount);
-        Assert.Equal(3, vm.PressurePlotModel.Series.Count);
-        Assert.Equal(3, vm.VoltagePlotModel.Series.Count);
-        Assert.Equal(3, vm.CurrentPlotModel.Series.Count);
-        Assert.Equal(3, vm.PowerPlotModel.Series.Count);
+        // 每次采集模拟前半程推力、后半程拉力，各自成一条曲线：3 次 = 6 条曲线
+        Assert.Equal(6, vm.ActiveCurveCount);
+        Assert.Equal(6, vm.PressurePlotModel.Series.Count);
+        Assert.Equal(6, vm.VoltagePlotModel.Series.Count);
+        Assert.Equal(6, vm.CurrentPlotModel.Series.Count);
+        Assert.Equal(6, vm.PowerPlotModel.Series.Count);
+        Assert.Contains(vm.PressurePlotModel.Series.Cast<LineSeries>(), s => s.Title == "第 1 次 · 推力");
+        Assert.Contains(vm.PressurePlotModel.Series.Cast<LineSeries>(), s => s.Title == "第 1 次 · 拉力");
         Assert.NotNull(vm.LastDataReceivedAt);
         Assert.Equal(0, vm.ReconnectCountdownSeconds);
         vm.UpdateChartHover(200);
         Assert.True(vm.IsChartHoverVisible);
         Assert.NotNull(vm.ChartHoverSample);
         Assert.Contains("距离", vm.ChartHoverSummaryText);
+        Assert.Contains("推力", vm.ChartHoverSummaryText);
         Assert.Single(vm.PressurePlotModel.Annotations);
         Assert.Single(vm.VoltagePlotModel.Annotations);
         Assert.Single(vm.CurrentPlotModel.Annotations);
@@ -486,6 +515,14 @@ public sealed class MainViewModelTests : IDisposable
         var (_, persistedSamples) = await repo.GetSessionSamplesAsync(vm.HistorySessions[0].Id);
         Assert.NotEmpty(persistedSamples);
         Assert.All(persistedSamples, sample => Assert.Equal(55.5f, sample.ScaleWeight, precision: 2));
+        // 施力方向随采样点落库：推力段位于前半程，拉力段位于后半程
+        Assert.Contains(persistedSamples, sample => sample.ForceDirection == ForceDirection.Push);
+        Assert.Contains(persistedSamples, sample => sample.ForceDirection == ForceDirection.Pull);
+        Assert.All(persistedSamples, sample => Assert.NotEqual(ForceDirection.Unknown, sample.ForceDirection));
+        Assert.All(persistedSamples.Where(sample => sample.ForceDirection == ForceDirection.Push), sample => Assert.True(sample.Distance <= 230));
+        Assert.All(persistedSamples.Where(sample => sample.ForceDirection == ForceDirection.Pull), sample => Assert.True(sample.Distance > 230));
+        Assert.Contains(vm.RecentSamples, sample => sample.ForceDirectionText == "推力");
+        Assert.Contains(vm.RecentSamples, sample => sample.ForceDirectionText == "拉力");
     }
 
     [Fact]
@@ -506,16 +543,16 @@ public sealed class MainViewModelTests : IDisposable
         await WaitUntilAsync(() => vm.AcquisitionState == AcquisitionState.MonitoringTrigger, TimeSpan.FromSeconds(5));
 
         vm.SimTriggerOnCommand.Execute(null);
-        await WaitUntilAsync(() => vm.ActiveCurveCount == 1, TimeSpan.FromSeconds(3));
-        vm.SimNextCycleCommand.Execute(null);
         await WaitUntilAsync(() => vm.ActiveCurveCount == 2, TimeSpan.FromSeconds(3));
-        Assert.Equal(2, vm.PressurePlotModel.Series.Count);
+        vm.SimNextCycleCommand.Execute(null);
+        await WaitUntilAsync(() => vm.ActiveCurveCount == 4, TimeSpan.FromSeconds(3));
+        Assert.Equal(4, vm.PressurePlotModel.Series.Count);
 
         vm.SimTriggerOffCommand.Execute(null);
         await WaitUntilAsync(
             () => vm.AcquisitionState == AcquisitionState.MonitoringTrigger && vm.HistorySessions.Count == 1,
             TimeSpan.FromSeconds(3));
-        Assert.Equal(2, vm.ActiveCurveCount);
+        Assert.Equal(4, vm.ActiveCurveCount);
 
         // PLC 次数归零：现有的四条曲线、采样点与计数都应被清除。
         acq.SetSimulatorCycleCount(0);
@@ -566,10 +603,10 @@ public sealed class MainViewModelTests : IDisposable
         Assert.Equal(0, vm.CollectedSampleCount);
         Assert.Empty(vm.PressurePlotModel.Series);
 
-        // 触发后曲线和采样点才开始产生
+        // 触发后曲线和采样点才开始产生（模拟器一次采集分推力/拉力两段）
         vm.SimTriggerOnCommand.Execute(null);
         await WaitUntilAsync(
-            () => vm.ActiveCurveCount == 1 && vm.RecentSamples.Count > 0,
+            () => vm.ActiveCurveCount == 2 && vm.RecentSamples.Count > 0,
             TimeSpan.FromSeconds(3));
     }
 
@@ -1896,12 +1933,16 @@ public sealed class MainViewModelTests : IDisposable
         vm.AshSpreadCountChannel.AddressText = "D260";
         Assert.Contains("撒灰次数地址 D250 → D260", vm.SettingsChangeSummaryFull);
 
+        vm.ForceDirectionChannel.AddressText = "D3040";
+        Assert.Contains("施力方向地址 D3034 → D3040", vm.SettingsChangeSummaryFull);
+
         vm.ScalePortName = string.Empty;
         Assert.Contains("电子秤串口 COM2 → 自动选择", vm.SettingsChangeSummaryFull);
 
         vm.IpAddress = "192.168.6.6";
         vm.DistanceChannel.AddressText = "D3004";
         vm.AshSpreadCountChannel.AddressText = "D250";
+        vm.ForceDirectionChannel.AddressText = "D3034";
         vm.ScalePortName = "COM2";
         Assert.False(vm.IsSettingsDirty);
         Assert.Equal(string.Empty, vm.SettingsChangeSummary);
@@ -2048,6 +2089,7 @@ public sealed class MainViewModelTests : IDisposable
         Assert.Equal("450.000 mm", vm.AshPressEndChannel.ProbeValueText);
         Assert.Equal("2 次", vm.AshSpreadCountChannel.ProbeValueText);
         Assert.Equal("3 次", vm.AshPressCountChannel.ProbeValueText);
+        Assert.Equal("1（推力）", vm.ForceDirectionChannel.ProbeValueText);
         Assert.Contains("距离=20.00 mm", vm.SettingsProbeMessage);
 
         vm.LatestDistance = 123.45;
@@ -2170,10 +2212,17 @@ public sealed class MainViewModelTests : IDisposable
         public string? LastFolderBrowserInitialDirectory { get; private set; }
         public string? OpenedFilePath { get; set; }
         public object? SettingsDataContext { get; private set; }
+        public bool PasswordResult { get; set; } = true;
+        public List<(string Title, string Message, string ExpectedPassword)> PasswordPrompts { get; } = new();
         public int HistoryDataOpenCount { get; private set; }
         public bool ConfirmResult { get; set; } = true;
         public List<string> ConfirmTitles { get; } = new();
         public void ShowSettings(object dataContext) => SettingsDataContext = dataContext;
+        public bool PromptPassword(string title, string message, string expectedPassword)
+        {
+            PasswordPrompts.Add((title, message, expectedPassword));
+            return PasswordResult;
+        }
         public void ShowHistoryData() => HistoryDataOpenCount++;
         public string? ShowSaveFileDialog(string title, string filter, string defaultFileName) => SavePathToReturn;
         public string? ShowOpenFileDialog(string title, string filter) => OpenPathToReturn;

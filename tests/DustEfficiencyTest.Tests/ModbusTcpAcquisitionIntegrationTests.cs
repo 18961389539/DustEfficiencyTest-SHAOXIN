@@ -38,6 +38,8 @@ public sealed class ModbusTcpAcquisitionIntegrationTests
         Assert.Equal(2000d, readback.ChannelReadbacks[PlcReadbackChannelKeys.AshSpreadEnd].Value);
         Assert.Equal(400000d, readback.ChannelReadbacks[PlcReadbackChannelKeys.AshPressStart].Value);
         Assert.Equal(450000d, readback.ChannelReadbacks[PlcReadbackChannelKeys.AshPressEnd].Value);
+        Assert.Equal(1d, readback.ChannelReadbacks[PlcReadbackChannelKeys.ForceDirection].Value);
+        Assert.Equal(ForceDirection.Push, readback.ForceDirection);
 
         var programInfo = await service.ReadProgramPositionsAsync(settings);
         Assert.Equal(100d, programInfo.AshSpreadStart);
@@ -70,7 +72,8 @@ public sealed class ModbusTcpAcquisitionIntegrationTests
             {
                 lock (samples)
                 {
-                    return samples.Count >= 3;
+                    return samples.Any(s => s.ForceDirection == ForceDirection.Push)
+                        && samples.Any(s => s.ForceDirection == ForceDirection.Pull);
                 }
             },
             TimeSpan.FromSeconds(3));
@@ -82,6 +85,17 @@ public sealed class ModbusTcpAcquisitionIntegrationTests
                 Assert.Equal(20d, s.StartPosition);
                 Assert.Equal(440d, s.EndPosition);
                 Assert.Equal(Math.Round(s.Distance / 20d) * 20d, s.Distance, 4);
+                if (s.ForceDirection == ForceDirection.Push)
+                {
+                    Assert.True(s.Distance <= 230d);
+                    Assert.Equal("推力", s.ForceDirectionText);
+                }
+                else
+                {
+                    Assert.Equal(ForceDirection.Pull, s.ForceDirection);
+                    Assert.True(s.Distance > 230d);
+                    Assert.Equal("拉力", s.ForceDirectionText);
+                }
             });
         }
 
@@ -138,11 +152,17 @@ public sealed class ModbusTcpAcquisitionIntegrationTests
         Assert.Equal(2d, spreadCount.Value);
         var pressCount = await service.TestReadChannelAsync(settings, PlcReadbackChannelKeys.AshPressCount);
         Assert.Equal(3d, pressCount.Value);
+        var forceDirection = await service.TestReadChannelAsync(settings, PlcReadbackChannelKeys.ForceDirection);
+        Assert.Equal(1d, forceDirection.Value);
 
         Assert.Throws<ArgumentException>(() => DataAcquisitionService.ValidateSettings(
             new AcquisitionSettings { AshSpreadCountAddress = "M10" }));
         Assert.Throws<ArgumentException>(() => DataAcquisitionService.ValidateSettings(
             new AcquisitionSettings { AshPressCountDataType = PlcDataType.Float32 }));
+        Assert.Throws<ArgumentException>(() => DataAcquisitionService.ValidateSettings(
+            new AcquisitionSettings { ForceDirectionAddress = "M10" }));
+        Assert.Throws<ArgumentException>(() => DataAcquisitionService.ValidateSettings(
+            new AcquisitionSettings { ForceDirectionDataType = PlcDataType.Float32 }));
     }
 
     [Fact]
@@ -444,6 +464,13 @@ public sealed class ModbusTcpAcquisitionIntegrationTests
             TimeSpan.FromSeconds(2));
         Assert.Equal(1, sessionStarts);
 
+        // 方向寄存器为 2 时采样点标记为拉力
+        lock (samples)
+        {
+            Assert.NotEmpty(samples);
+            Assert.All(samples, s => Assert.Equal(ForceDirection.Pull, s.ForceDirection));
+        }
+
         // Active acquisition: resetting the PLC cycle count to 0 clears old curves and starts a new session.
         client.CycleCount = 0;
         await WaitUntilAsync(() => Volatile.Read(ref sessionStarts) == 2, TimeSpan.FromSeconds(2));
@@ -525,11 +552,11 @@ public sealed class ModbusTcpAcquisitionIntegrationTests
         }
 
         Assert.NotEmpty(reads);
-        // 默认地址 D3000~D3019 连续，触发值 D3002 也并入同一批，每轮仅 1 条 FC03 请求
+        // 默认地址 D3000~D3019 与施力方向 D3034~D3035 连续合并，触发值 D3002 也并入同一批，每轮仅 1 条 FC03 请求
         Assert.All(reads, r =>
         {
             Assert.Equal((ushort)3000, r.Start);
-            Assert.Equal((ushort)20, r.Count);
+            Assert.Equal((ushort)36, r.Count);
         });
         Assert.Equal(0, client.CoilReadCount);
 
@@ -545,6 +572,7 @@ public sealed class ModbusTcpAcquisitionIntegrationTests
             Assert.Equal(1800f, sample.Power, 2);
             Assert.Equal(20, sample.StartPosition);
             Assert.Equal(500, sample.EndPosition);
+            Assert.Equal(ForceDirection.Push, sample.ForceDirection);
         }
     }
 
@@ -552,6 +580,13 @@ public sealed class ModbusTcpAcquisitionIntegrationTests
     {
         private int _trigger;
         private int _cycleCount = 1;
+        private int _forceDirection = ForceDirectionExtensions.PushPlcValue;
+
+        public int ForceDirection
+        {
+            get => Volatile.Read(ref _forceDirection);
+            set => Volatile.Write(ref _forceDirection, value);
+        }
 
         public List<(ushort Start, ushort Count)> Reads { get; } = new();
         public int CoilReadCount { get; private set; }
@@ -638,6 +673,7 @@ public sealed class ModbusTcpAcquisitionIntegrationTests
             SetFloat32(3012, 1800f);
             SetInt32(3016, 20);
             SetInt32(3018, 500);
+            SetInt32(3034, ForceDirection);
             return Task.FromResult(result);
         }
 
@@ -736,6 +772,7 @@ public sealed class ModbusTcpAcquisitionIntegrationTests
             SetFloat32(3012, 1800f);
             SetInt32(3016, 20);
             SetInt32(3018, 500);
+            SetInt32(3034, ForceDirectionExtensions.PullPlcValue);
             return Task.FromResult(result);
         }
 

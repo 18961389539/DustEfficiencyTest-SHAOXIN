@@ -36,6 +36,21 @@ public partial class App : Application
             return;
         }
 
+        var deviceBinding = DeviceBindingGuard.ValidateCurrentDevice();
+        if (!deviceBinding.IsValid)
+        {
+            var deviceText = string.IsNullOrWhiteSpace(deviceBinding.CurrentDeviceId)
+                ? string.Empty
+                : $"\n当前设备标识：{deviceBinding.CurrentDeviceId}";
+            MessageBox.Show(
+                $"本程序仅允许在已授权的设备上运行。\n{deviceBinding.Message}{deviceText}",
+                "设备验证失败",
+                MessageBoxButton.OK,
+                MessageBoxImage.Error);
+            Shutdown(1);
+            return;
+        }
+
         var services = new ServiceCollection();
         ConfigureServices(services);
         _serviceProvider = services.BuildServiceProvider();

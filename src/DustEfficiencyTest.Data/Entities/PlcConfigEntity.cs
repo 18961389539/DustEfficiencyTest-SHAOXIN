@@ -44,6 +44,9 @@ public sealed class PlcConfigEntity
     public string EndPositionAddress { get; set; } = "D3018";
     public PlcDataType EndPositionDataType { get; set; } = PlcDataType.Int32;
 
+    public string ForceDirectionAddress { get; set; } = "D3034";
+    public PlcDataType ForceDirectionDataType { get; set; } = PlcDataType.Int32;
+
     public string AshSpreadStartAddress { get; set; } = "D100";
     public PlcDataType AshSpreadStartDataType { get; set; } = PlcDataType.Int32;
     public string AshSpreadEndAddress { get; set; } = "D200";
@@ -113,6 +116,8 @@ public sealed class PlcConfigEntity
         StartPositionDataType = StartPositionDataType,
         EndPositionAddress = EndPositionAddress,
         EndPositionDataType = EndPositionDataType,
+        ForceDirectionAddress = ForceDirectionAddress,
+        ForceDirectionDataType = ForceDirectionDataType,
         AshSpreadStartAddress = AshSpreadStartAddress,
         AshSpreadStartDataType = AshSpreadStartDataType,
         AshSpreadEndAddress = AshSpreadEndAddress,
@@ -176,6 +181,8 @@ public sealed class PlcConfigEntity
         StartPositionDataType = settings.StartPositionDataType;
         EndPositionAddress = settings.EndPositionAddress;
         EndPositionDataType = settings.EndPositionDataType;
+        ForceDirectionAddress = settings.ForceDirectionAddress;
+        ForceDirectionDataType = settings.ForceDirectionDataType;
         AshSpreadStartAddress = settings.AshSpreadStartAddress;
         AshSpreadStartDataType = settings.AshSpreadStartDataType;
         AshSpreadEndAddress = settings.AshSpreadEndAddress;

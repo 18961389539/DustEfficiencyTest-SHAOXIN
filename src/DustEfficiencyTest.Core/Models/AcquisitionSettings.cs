@@ -47,6 +47,10 @@ public sealed class AcquisitionSettings
     public string EndPositionAddress { get; set; } = "D3018";
     public PlcDataType EndPositionDataType { get; set; } = PlcDataType.Int32;
 
+    /// <summary>施力方向地址（曲线区分推力/拉力：1=推力，2=拉力，默认 D3034）。</summary>
+    public string ForceDirectionAddress { get; set; } = "D3034";
+    public PlcDataType ForceDirectionDataType { get; set; } = PlcDataType.Int32;
+
     /// <summary>撒灰起点地址（报表程序信息，默认 D100）。</summary>
     public string AshSpreadStartAddress { get; set; } = "D100";
     public PlcDataType AshSpreadStartDataType { get; set; } = PlcDataType.Int32;

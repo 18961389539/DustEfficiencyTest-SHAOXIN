@@ -82,6 +82,7 @@ public class HistoryWindowSmokeTests
     private sealed class StubDialogService : IDialogService
     {
         public void ShowSettings(object dataContext) { }
+        public bool PromptPassword(string title, string message, string expectedPassword) => true;
         public void ShowHistoryData() { }
         public string? ShowSaveFileDialog(string title, string filter, string defaultFileName) => null;
         public string? ShowOpenFileDialog(string title, string filter) => null;
