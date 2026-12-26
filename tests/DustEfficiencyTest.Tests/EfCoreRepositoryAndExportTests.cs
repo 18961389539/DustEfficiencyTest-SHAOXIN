@@ -173,6 +173,7 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         // Detail sheet has 17 raw columns (整体相对时间 removed, three weighing results appended per row)
         var detailSheet = wb.Worksheet("原始数据明细");
         Assert.Equal(17, detailSheet.LastColumnUsed()!.ColumnNumber());
+        Assert.Equal("周期", detailSheet.Cell(1, 1).GetString());
         Assert.Equal("本次相对时间 (ms)", detailSheet.Cell(1, 4).GetString());
         Assert.Equal("距离 (D3004)", detailSheet.Cell(1, 6).GetString());
         Assert.Equal("是", detailSheet.Cell(2, 9).GetString());
@@ -453,6 +454,10 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         var detailSheet = wb.Worksheet("原始数据明细");
         Assert.Equal(3, detailSheet.LastRowUsed()!.RowNumber());
         Assert.Equal(17, detailSheet.LastColumnUsed()!.ColumnNumber());
+        Assert.Equal("周期", detailSheet.Cell(1, 1).GetString());
+        // 周期列取 PLC 采集次数寄存器值（CycleNumber），而非原始采样序号（SampleIndex）
+        Assert.Equal(1, detailSheet.Cell(2, 1).GetValue<int>());
+        Assert.Equal(2, detailSheet.Cell(3, 1).GetValue<int>());
         Assert.Equal(100.0, detailSheet.Cell(2, 6).GetValue<double>(), precision: 2);
         Assert.Equal("是", detailSheet.Cell(2, 9).GetString());
         Assert.Equal(250.0, detailSheet.Cell(3, 6).GetValue<double>(), precision: 2);
@@ -605,7 +610,7 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         Assert.Contains("/Type /Catalog", text);
         Assert.Contains("/Type /Page", text);
 
-        // PDF 中的「压灰次数」固定为 0（与 Excel 一致），不应误用吸灰次数 2；单位写法与 Excel 一致为 Hz
+        // 程序信息：撒灰/压灰/吸灰各自小数位，次数均取吸灰实际次数 2；单位写法与 Excel 一致为 Hz
         var programRows = PdfReportBuilder.BuildProgramInfoRows(
             new DataExportService.HeaderSummary(
                 StartPosition: 20,
@@ -615,16 +620,23 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
                 MaxPower: 2f,
                 AveragePower: 1.9f,
                 LatestVoltage: 222f,
-                AverageVoltage: 221f));
-        Assert.Equal(new[] { "撒灰", "0.00", "0.00", "0" }, programRows[0]);
-        Assert.Equal(new[] { "压灰", "0.00", "0", "0" }, programRows[1]);
-        Assert.Equal(new[] { "吸灰", "20.00", "380.00", "2" }, programRows[2]);
+                AverageVoltage: 221f,
+                AshSpreadStart: 100,
+                AshSpreadLength: 100,
+                AshPressStart: 400,
+                AshPressLength: 50,
+                AshSpreadDecimalPlaces: 2,
+                AshPressDecimalPlaces: 1),
+            positionDecimalPlaces: 0);
+        Assert.Equal(new[] { "撒灰", "100.00", "100.00", "2" }, programRows[0]);
+        Assert.Equal(new[] { "压灰", "400.0", "50.0", "2" }, programRows[1]);
+        Assert.Equal(new[] { "吸灰", "20", "380", "2" }, programRows[2]);
         Assert.Equal("工作频率（Hz）", PdfReportBuilder.ElectricalHeaders[1]);
 
-        // PDF 明细表列头：已移除「采集次数」「触发」「电子秤 (串口)」，只保留其余 10 列
+        // PDF 明细表列头：第一列为「周期」（取 PLC 采集次数寄存器值），已移除「采集次数」「触发」「电子秤 (串口)」
         var detailHeaders = PdfReportBuilder.GetRawDetailHeaders();
         Assert.Equal(
-            new[] { "序号", "采集时间", "本次相对时间 (ms)", "距离", "起始位置", "结束位置", "移动阻力", "电压", "电流", "功率" },
+            new[] { "周期", "采集时间", "本次相对时间 (ms)", "距离", "起始位置", "结束位置", "移动阻力", "电压", "电流", "功率" },
             detailHeaders);
         Assert.DoesNotContain("采集次数", detailHeaders);
         Assert.DoesNotContain("触发", detailHeaders);
@@ -837,6 +849,119 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         Assert.Contains("<c:order val=\"0\" />", chartXml);
         Assert.Contains("<c:idx val=\"9\" />", chartXml);
         Assert.Contains("<c:order val=\"9\" />", chartXml);
+    }
+
+    [Fact]
+    public async Task ExportService_PositionDecimalPlaces_FormatsExcelAndPdfPositions()
+    {
+        var exportService = new DataExportService();
+        var session = new TestSessionSummary(
+            Id: 9,
+            SessionName: "能效测试_位置小数位",
+            StartTime: new DateTime(2026, 12, 26, 15, 0, 0),
+            EndTime: new DateTime(2026, 12, 26, 15, 0, 2),
+            SampleIntervalMs: 100,
+            PlcIp: "192.168.6.6",
+            PlcPort: 502,
+            TriggerAddress: "D3002",
+            DistanceAddress: "D3004",
+            PressureAddress: "D3006",
+            VoltageAddress: "D3008",
+            CurrentAddress: "D3010",
+            PowerAddress: "D3012",
+            SampleCount: 2,
+            CycleCountAddress: "D3000",
+            TargetCycleCount: 1,
+            CompletedCycleCount: 1,
+            ScaleAddress: "D3014",
+            StartPositionAddress: "D3016",
+            EndPositionAddress: "D3018",
+            PositionDecimalPlaces: 2,
+            TestMode: TestMode.Carpet);
+
+        var samples = new[]
+        {
+            new MeasurementSample(1, session.StartTime, 100, 1, 123.45, 3.5f, 220f, 8f, 1.7f,
+                CycleNumber: 1, CycleElapsedMs: 100, StartPosition: 20.00, EndPosition: 440.00),
+            new MeasurementSample(2, session.StartTime.AddMilliseconds(100), 200, 1, 200.50, 3.6f, 220f, 8f, 1.7f,
+                CycleNumber: 1, CycleElapsedMs: 200, StartPosition: 20.00, EndPosition: 440.00)
+        };
+
+        var xlsxPath = Path.Combine(_tempDir, "position_decimals.xlsx");
+        await exportService.ExportToExcelAsync(xlsxPath, session, samples);
+        using var wb = new XLWorkbook(xlsxPath);
+        var report = wb.Worksheet("能效测试_位置小数位");
+        var detail = wb.Worksheet("原始数据明细");
+        Assert.Equal(20d, report.Cell("L9").GetDouble(), precision: 2);
+        Assert.Equal(420d, report.Cell("P9").GetDouble(), precision: 2);
+        Assert.Equal(123.45d, detail.Cell("F2").GetDouble(), precision: 2);
+        Assert.Equal(20d, detail.Cell("G2").GetDouble(), precision: 2);
+        Assert.Equal(440d, detail.Cell("H2").GetDouble(), precision: 2);
+        Assert.Equal(123.45d, report.Cell("C16").GetDouble(), precision: 2);
+
+        var pdfPath = Path.Combine(_tempDir, "position_decimals.pdf");
+        await exportService.ExportToPdfAsync(pdfPath, session, samples);
+        Assert.True(new FileInfo(pdfPath).Length > 1000);
+        var rows = PdfReportBuilder.BuildProgramInfoRows(
+            new DataExportService.HeaderSummary(20, 440, 420, 1, 2f, 1.8f, 220f, 220f), 2);
+        Assert.Equal(new[] { "吸灰", "20.00", "420.00", "1" }, rows[2]);
+    }
+
+    [Fact]
+    public async Task ExportService_ProgramInfo_UsesIndependentDecimalsForAshSpreadAshPressAndVacuum()
+    {
+        var exportService = new DataExportService();
+        var session = new TestSessionSummary(
+            Id: 10,
+            SessionName: "能效测试_程序信息",
+            StartTime: new DateTime(2026, 12, 26, 16, 0, 0),
+            EndTime: new DateTime(2026, 12, 26, 16, 0, 2),
+            SampleIntervalMs: 100,
+            PlcIp: "192.168.6.6",
+            PlcPort: 502,
+            TriggerAddress: "D3002",
+            DistanceAddress: "D3004",
+            PressureAddress: "D3006",
+            VoltageAddress: "D3008",
+            CurrentAddress: "D3010",
+            PowerAddress: "D3012",
+            SampleCount: 2,
+            CycleCountAddress: "D3000",
+            TargetCycleCount: 6,
+            CompletedCycleCount: 6,
+            StartPositionAddress: "D3016",
+            EndPositionAddress: "D3018",
+            PositionDecimalPlaces: 2,
+            AshSpreadStart: 100.25,
+            AshSpreadEnd: 200.75,
+            AshPressStart: 400.125,
+            AshPressEnd: 450.375,
+            AshSpreadDecimalPlaces: 1,
+            AshPressDecimalPlaces: 3);
+
+        var samples = new[]
+        {
+            new MeasurementSample(1, session.StartTime, 100, 1, 600.45, 3.5f, 220f, 8f, 1.7f,
+                CycleNumber: 1, CycleElapsedMs: 100, StartPosition: 500.00, EndPosition: 800.00)
+        };
+
+        var xlsxPath = Path.Combine(_tempDir, "program_info.xlsx");
+        await exportService.ExportToExcelAsync(xlsxPath, session, samples);
+        using var wb = new XLWorkbook(xlsxPath);
+        var report = wb.Worksheet(session.SessionName);
+        Assert.Equal(100.2d, report.Cell("H8").GetDouble(), precision: 3);
+        Assert.Equal(100.5d, report.Cell("L8").GetDouble(), precision: 3);
+        Assert.Equal(6, report.Cell("P8").GetValue<int>());
+        Assert.Equal(400.125d, report.Cell("T8").GetDouble(), precision: 3);
+        Assert.Equal(50.25d, report.Cell("D9").GetDouble(), precision: 3);
+        Assert.Equal(6, report.Cell("H9").GetValue<int>());
+        Assert.Equal(500d, report.Cell("L9").GetDouble(), precision: 2);
+        Assert.Equal(300d, report.Cell("P9").GetDouble(), precision: 2);
+        Assert.Equal(6, report.Cell("T9").GetValue<int>());
+
+        var pdfPath = Path.Combine(_tempDir, "program_info.pdf");
+        await exportService.ExportToPdfAsync(pdfPath, session, samples);
+        Assert.True(new FileInfo(pdfPath).Length > 1000);
     }
 
     [Fact]

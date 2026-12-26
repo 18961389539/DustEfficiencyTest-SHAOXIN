@@ -22,7 +22,11 @@ public partial class PlcAddressSettingsView : UserControl
             [PlcReadbackChannelKeys.Current] = CurrentChannelCard,
             [PlcReadbackChannelKeys.Power] = PowerChannelCard,
             [PlcReadbackChannelKeys.StartPosition] = StartPositionChannelCard,
-            [PlcReadbackChannelKeys.EndPosition] = EndPositionChannelCard
+            [PlcReadbackChannelKeys.EndPosition] = EndPositionChannelCard,
+            [PlcReadbackChannelKeys.AshSpreadStart] = AshSpreadStartChannelCard,
+            [PlcReadbackChannelKeys.AshSpreadEnd] = AshSpreadEndChannelCard,
+            [PlcReadbackChannelKeys.AshPressStart] = AshPressStartChannelCard,
+            [PlcReadbackChannelKeys.AshPressEnd] = AshPressEndChannelCard
         };
     }
 

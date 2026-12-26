@@ -230,6 +230,74 @@
                             </Grid>
                         </Border>
 
+                        <Border Style="{StaticResource SettingsCardStyle}"
+                                Padding="10,8"
+                                Margin="0,0,0,12">
+                            <StackPanel>
+                                <TextBlock Text="位置类通道小数位（撒灰 / 压灰 / 吸灰分别设置）"
+                                           Foreground="{StaticResource BrushTextPrimary}"
+                                           FontSize="12"
+                                           FontWeight="SemiBold" />
+                                <TextBlock Text="三组各自按 10^n 缩放对应的 PLC 整数寄存器（0 位时不缩放），互不关联；报表中的起点与长度使用各自小数位，次数与吸灰一致。"
+                                           Foreground="{StaticResource BrushTextMuted}"
+                                           FontSize="11"
+                                           TextWrapping="Wrap"
+                                           Margin="0,3,0,8" />
+                                <WrapPanel Orientation="Horizontal">
+                                    <StackPanel Orientation="Horizontal"
+                                                VerticalAlignment="Center"
+                                                Margin="0,0,20,0">
+                                        <TextBlock Text="撒灰小数位"
+                                                   Foreground="{StaticResource BrushTextMuted}"
+                                                   FontSize="11.5"
+                                                   VerticalAlignment="Center"
+                                                   Margin="0,0,8,0" />
+                                        <ComboBox ItemsSource="{Binding PositionDecimalPlaceOptions}"
+                                                  SelectedItem="{Binding AshSpreadDecimalPlaces}"
+                                                  Style="{StaticResource StandardComboBoxStyle}"
+                                                  Height="28"
+                                                  Width="64"
+                                                  FontSize="11.5"
+                                                  AutomationProperties.Name="撒灰小数位"
+                                                  ToolTip="撒灰起点、撒灰终点及报表撒灰起点/长度共用此小数位；PLC 整数寄存器按 10^n 缩放" />
+                                    </StackPanel>
+                                    <StackPanel Orientation="Horizontal"
+                                                VerticalAlignment="Center"
+                                                Margin="0,0,20,0">
+                                        <TextBlock Text="压灰小数位"
+                                                   Foreground="{StaticResource BrushTextMuted}"
+                                                   FontSize="11.5"
+                                                   VerticalAlignment="Center"
+                                                   Margin="0,0,8,0" />
+                                        <ComboBox ItemsSource="{Binding PositionDecimalPlaceOptions}"
+                                                  SelectedItem="{Binding AshPressDecimalPlaces}"
+                                                  Style="{StaticResource StandardComboBoxStyle}"
+                                                  Height="28"
+                                                  Width="64"
+                                                  FontSize="11.5"
+                                                  AutomationProperties.Name="压灰小数位"
+                                                  ToolTip="压灰起点、压灰终点及报表压灰起点/长度共用此小数位；PLC 整数寄存器按 10^n 缩放" />
+                                    </StackPanel>
+                                    <StackPanel Orientation="Horizontal"
+                                                VerticalAlignment="Center">
+                                        <TextBlock Text="吸灰小数位"
+                                                   Foreground="{StaticResource BrushTextMuted}"
+                                                   FontSize="11.5"
+                                                   VerticalAlignment="Center"
+                                                   Margin="0,0,8,0" />
+                                        <ComboBox ItemsSource="{Binding PositionDecimalPlaceOptions}"
+                                                  SelectedItem="{Binding PositionDecimalPlaces}"
+                                                  Style="{StaticResource StandardComboBoxStyle}"
+                                                  Height="28"
+                                                  Width="64"
+                                                  FontSize="11.5"
+                                                  AutomationProperties.Name="吸灰小数位"
+                                                  ToolTip="吸尘器距离、采集起始位置、采集结束位置及报表吸灰起点/长度共用此小数位；PLC 整数寄存器按 10^n 缩放" />
+                                    </StackPanel>
+                                </WrapPanel>
+                            </StackPanel>
+                        </Border>
+
                         <Border Style="{StaticResource SettingsCardStyle}">
                             <StackPanel>
                                 <Border Style="{StaticResource AddressTableHeaderStyle}"
@@ -341,6 +409,34 @@
                                                 ContentTemplate="{StaticResource AddressChannelTemplate}" />
                                 <ContentControl x:Name="EndPositionChannelCard"
                                                 Content="{Binding EndPositionChannel}"
+                                                ContentTemplate="{StaticResource AddressChannelTemplate}" />
+
+                                <Border Style="{StaticResource CompactGroupHeaderStyle}">
+                                    <DockPanel>
+                                        <TextBlock Text="程序信息地址（撒灰 / 压灰）"
+                                                   Foreground="{StaticResource BrushTextPrimary}"
+                                                   FontSize="12"
+                                                   FontWeight="SemiBold" />
+                                        <TextBlock Text="报表起点取自起点地址，长度=终点-起点；次数与吸灰一致"
+                                                   Foreground="{StaticResource BrushTextMuted}"
+                                                   FontSize="11"
+                                                   Margin="12,0,0,0"
+                                                   VerticalAlignment="Center"
+                                                   TextTrimming="CharacterEllipsis" />
+                                    </DockPanel>
+                                </Border>
+
+                                <ContentControl x:Name="AshSpreadStartChannelCard"
+                                                Content="{Binding AshSpreadStartChannel}"
+                                                ContentTemplate="{StaticResource AddressChannelTemplate}" />
+                                <ContentControl x:Name="AshSpreadEndChannelCard"
+                                                Content="{Binding AshSpreadEndChannel}"
+                                                ContentTemplate="{StaticResource AddressChannelTemplate}" />
+                                <ContentControl x:Name="AshPressStartChannelCard"
+                                                Content="{Binding AshPressStartChannel}"
+                                                ContentTemplate="{StaticResource AddressChannelTemplate}" />
+                                <ContentControl x:Name="AshPressEndChannelCard"
+                                                Content="{Binding AshPressEndChannel}"
                                                 ContentTemplate="{StaticResource AddressChannelTemplate}" />
                             </StackPanel>
                         </Border>

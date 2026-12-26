@@ -71,6 +71,16 @@ public sealed partial class AddressChannelViewModel : ObservableObject
     [ObservableProperty]
     private string _probeTimeText = string.Empty;
 
+    /// <summary>试读显示小数位数（仅位置类定点通道使用）。</summary>
+    [ObservableProperty]
+    private int _displayDecimalPlaces = AcquisitionLimits.PositionDecimalPlacesMin;
+
+    /// <summary>是否把整数寄存器按 10^n 缩放解释为工程值。</summary>
+    [ObservableProperty]
+    private bool _useFixedPointScaling;
+
+    private PlcChannelReadback? _lastReadback;
+
     public bool IsDataTypeSelectable => !IsCoilChannel;
 
     public string ProbeButtonText => IsProbing ? "读取中…" : "试读";
@@ -101,11 +111,30 @@ public sealed partial class AddressChannelViewModel : ObservableObject
     public void SetProbeResult(PlcChannelReadback readback)
     {
         ArgumentNullException.ThrowIfNull(readback);
+        _lastReadback = readback;
         IsProbeError = false;
         ProbeValueText = FormatProbeValue(readback);
         ProbeRawText = readback.RawRegisters;
         ProbeTimeText = DateTime.Now.ToString("HH:mm:ss");
         HasProbeResult = true;
+    }
+
+    public void SetPositionDecimalPlaces(int decimalPlaces)
+    {
+        UseFixedPointScaling = true;
+        DisplayDecimalPlaces = PositionValueFormat.ClampDecimalPlaces(decimalPlaces);
+        if (_lastReadback is not null)
+        {
+            ProbeValueText = FormatProbeValue(_lastReadback);
+        }
+    }
+
+    partial void OnDisplayDecimalPlacesChanged(int value)
+    {
+        if (_lastReadback is not null)
+        {
+            ProbeValueText = FormatProbeValue(_lastReadback);
+        }
     }
 
     public void SetProbeError(string message)
@@ -119,6 +148,7 @@ public sealed partial class AddressChannelViewModel : ObservableObject
 
     public void ClearProbeResult()
     {
+        _lastReadback = null;
         IsProbeError = false;
         HasProbeResult = false;
         ProbeValueText = string.Empty;
@@ -136,7 +166,9 @@ public sealed partial class AddressChannelViewModel : ObservableObject
         var valueText = DataType switch
         {
             PlcDataType.Int16 or PlcDataType.UInt16 or PlcDataType.Int32 or PlcDataType.UInt32 =>
-                Math.Round(readback.Value).ToString("F0", CultureInfo.InvariantCulture),
+                UseFixedPointScaling
+                    ? PositionValueFormat.Format(PositionValueFormat.FromRaw(readback.Value, DisplayDecimalPlaces), DisplayDecimalPlaces)
+                    : Math.Round(readback.Value).ToString("F0", CultureInfo.InvariantCulture),
             PlcDataType.Float32 => readback.Value.ToString("F2", CultureInfo.InvariantCulture),
             _ => readback.Value.ToString("G", CultureInfo.InvariantCulture)
         };

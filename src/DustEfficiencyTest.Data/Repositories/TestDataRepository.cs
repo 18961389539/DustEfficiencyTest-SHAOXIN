@@ -60,9 +60,11 @@ public sealed class TestDataRepository : ITestDataRepository
         float dustWeight = 0,
         float binEmptyWeight = 0,
         float binAfterWeight = 0,
+        ProgramInfoPositions? programInfo = null,
         CancellationToken cancellationToken = default)
     {
         await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+        var effectiveProgramInfo = programInfo ?? ProgramInfoPositions.Empty;
         var entity = new TestSessionEntity
         {
             SessionName = $"能效测试_{startTime:yyyyMMdd_HHmmss}",
@@ -82,6 +84,13 @@ public sealed class TestDataRepository : ITestDataRepository
             ScaleAddress = $"串口:{settings.ScalePortName}",
             StartPositionAddress = settings.StartPositionAddress,
             EndPositionAddress = settings.EndPositionAddress,
+            PositionDecimalPlaces = settings.PositionDecimalPlaces,
+            AshSpreadDecimalPlaces = settings.AshSpreadDecimalPlaces,
+            AshPressDecimalPlaces = settings.AshPressDecimalPlaces,
+            AshSpreadStartPosition = effectiveProgramInfo.AshSpreadStart,
+            AshSpreadEndPosition = effectiveProgramInfo.AshSpreadEnd,
+            AshPressStartPosition = effectiveProgramInfo.AshPressStart,
+            AshPressEndPosition = effectiveProgramInfo.AshPressEnd,
             DustWeight = dustWeight,
             BinEmptyWeight = binEmptyWeight,
             BinAfterWeight = binAfterWeight,
@@ -247,6 +256,17 @@ public sealed class TestDataRepository : ITestDataRepository
             await EnsureColumnAsync(connection, "PlcConfigs", "StartPositionDataType", "INTEGER NOT NULL DEFAULT 2", cancellationToken);
             await EnsureColumnAsync(connection, "PlcConfigs", "EndPositionAddress", "TEXT NOT NULL DEFAULT 'D3018'", cancellationToken);
             await EnsureColumnAsync(connection, "PlcConfigs", "EndPositionDataType", "INTEGER NOT NULL DEFAULT 2", cancellationToken);
+            await EnsureColumnAsync(connection, "PlcConfigs", "AshSpreadStartAddress", "TEXT NOT NULL DEFAULT 'D100'", cancellationToken);
+            await EnsureColumnAsync(connection, "PlcConfigs", "AshSpreadStartDataType", "INTEGER NOT NULL DEFAULT 2", cancellationToken);
+            await EnsureColumnAsync(connection, "PlcConfigs", "AshSpreadEndAddress", "TEXT NOT NULL DEFAULT 'D200'", cancellationToken);
+            await EnsureColumnAsync(connection, "PlcConfigs", "AshSpreadEndDataType", "INTEGER NOT NULL DEFAULT 2", cancellationToken);
+            await EnsureColumnAsync(connection, "PlcConfigs", "AshPressStartAddress", "TEXT NOT NULL DEFAULT 'D400'", cancellationToken);
+            await EnsureColumnAsync(connection, "PlcConfigs", "AshPressStartDataType", "INTEGER NOT NULL DEFAULT 2", cancellationToken);
+            await EnsureColumnAsync(connection, "PlcConfigs", "AshPressEndAddress", "TEXT NOT NULL DEFAULT 'D450'", cancellationToken);
+            await EnsureColumnAsync(connection, "PlcConfigs", "AshPressEndDataType", "INTEGER NOT NULL DEFAULT 2", cancellationToken);
+            await EnsureColumnAsync(connection, "PlcConfigs", "AshSpreadDecimalPlaces", "INTEGER NOT NULL DEFAULT 0", cancellationToken);
+            await EnsureColumnAsync(connection, "PlcConfigs", "AshPressDecimalPlaces", "INTEGER NOT NULL DEFAULT 0", cancellationToken);
+            await EnsureColumnAsync(connection, "PlcConfigs", "PositionDecimalPlaces", "INTEGER NOT NULL DEFAULT 0", cancellationToken);
             await EnsureColumnAsync(connection, "PlcConfigs", "DustWeightAddress", "TEXT NOT NULL DEFAULT ''", cancellationToken);
             await EnsureColumnAsync(connection, "PlcConfigs", "DustWeightDataType", "INTEGER NOT NULL DEFAULT 4", cancellationToken);
             await EnsureColumnAsync(connection, "PlcConfigs", "BinEmptyWeightAddress", "TEXT NOT NULL DEFAULT ''", cancellationToken);
@@ -286,6 +306,13 @@ public sealed class TestDataRepository : ITestDataRepository
             await EnsureColumnAsync(connection, "TestSessions", "ScaleAddress", "TEXT NOT NULL DEFAULT 'D3014'", cancellationToken);
             await EnsureColumnAsync(connection, "TestSessions", "StartPositionAddress", "TEXT NOT NULL DEFAULT 'D3016'", cancellationToken);
             await EnsureColumnAsync(connection, "TestSessions", "EndPositionAddress", "TEXT NOT NULL DEFAULT 'D3018'", cancellationToken);
+            await EnsureColumnAsync(connection, "TestSessions", "PositionDecimalPlaces", "INTEGER NOT NULL DEFAULT 0", cancellationToken);
+            await EnsureColumnAsync(connection, "TestSessions", "AshSpreadDecimalPlaces", "INTEGER NOT NULL DEFAULT 0", cancellationToken);
+            await EnsureColumnAsync(connection, "TestSessions", "AshPressDecimalPlaces", "INTEGER NOT NULL DEFAULT 0", cancellationToken);
+            await EnsureColumnAsync(connection, "TestSessions", "AshSpreadStartPosition", "REAL NOT NULL DEFAULT 0", cancellationToken);
+            await EnsureColumnAsync(connection, "TestSessions", "AshSpreadEndPosition", "REAL NOT NULL DEFAULT 0", cancellationToken);
+            await EnsureColumnAsync(connection, "TestSessions", "AshPressStartPosition", "REAL NOT NULL DEFAULT 0", cancellationToken);
+            await EnsureColumnAsync(connection, "TestSessions", "AshPressEndPosition", "REAL NOT NULL DEFAULT 0", cancellationToken);
             await EnsureColumnAsync(connection, "TestSessions", "DustWeight", "REAL NOT NULL DEFAULT 0", cancellationToken);
             await EnsureColumnAsync(connection, "TestSessions", "BinEmptyWeight", "REAL NOT NULL DEFAULT 0", cancellationToken);
             await EnsureColumnAsync(connection, "TestSessions", "BinAfterWeight", "REAL NOT NULL DEFAULT 0", cancellationToken);

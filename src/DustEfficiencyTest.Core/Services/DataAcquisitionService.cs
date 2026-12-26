@@ -46,6 +46,10 @@ public static class PlcReadbackChannelKeys
     public const string Power = "Power";
     public const string StartPosition = "StartPosition";
     public const string EndPosition = "EndPosition";
+    public const string AshSpreadStart = "AshSpreadStart";
+    public const string AshSpreadEnd = "AshSpreadEnd";
+    public const string AshPressStart = "AshPressStart";
+    public const string AshPressEnd = "AshPressEnd";
 }
 
 public sealed record PlcChannelReadback(
@@ -56,13 +60,13 @@ public sealed record PlcChannelReadback(
 public sealed record PlcReadbackResult(
     int TriggerValue,
     int CycleCount,
-    int Distance,
+    double Distance,
     float Pressure,
     float Voltage,
     float Current,
     float Power,
-    int StartPosition,
-    int EndPosition,
+    double StartPosition,
+    double EndPosition,
     IReadOnlyDictionary<string, PlcChannelReadback> ChannelReadbacks);
 
 /// <summary>
@@ -72,13 +76,13 @@ public sealed record PlcReadbackResult(
 public sealed class LiveReadingsEventArgs : EventArgs
 {
     public DateTime Timestamp { get; init; }
-    public int Distance { get; init; }
+    public double Distance { get; init; }
     public float Pressure { get; init; }
     public float Voltage { get; init; }
     public float Current { get; init; }
     public float Power { get; init; }
-    public int StartPosition { get; init; }
-    public int EndPosition { get; init; }
+    public double StartPosition { get; init; }
+    public double EndPosition { get; init; }
     public bool IsInPositionRange => Distance > StartPosition && Distance < EndPosition;
 }
 
@@ -189,6 +193,17 @@ public sealed class DataAcquisitionService : IAsyncDisposable
         ValidateHoldingRegisterChannel("采集起始位置", settings.StartPositionAddress, settings.StartPositionDataType, settings.PlcSeries);
         EnsureIntegerDataType("采集结束位置", settings.EndPositionDataType);
         ValidateHoldingRegisterChannel("采集结束位置", settings.EndPositionAddress, settings.EndPositionDataType, settings.PlcSeries);
+        EnsureIntegerDataType("撒灰起点", settings.AshSpreadStartDataType);
+        ValidateHoldingRegisterChannel("撒灰起点", settings.AshSpreadStartAddress, settings.AshSpreadStartDataType, settings.PlcSeries);
+        EnsureIntegerDataType("撒灰终点", settings.AshSpreadEndDataType);
+        ValidateHoldingRegisterChannel("撒灰终点", settings.AshSpreadEndAddress, settings.AshSpreadEndDataType, settings.PlcSeries);
+        EnsureIntegerDataType("压灰起点", settings.AshPressStartDataType);
+        ValidateHoldingRegisterChannel("压灰起点", settings.AshPressStartAddress, settings.AshPressStartDataType, settings.PlcSeries);
+        EnsureIntegerDataType("压灰终点", settings.AshPressEndDataType);
+        ValidateHoldingRegisterChannel("压灰终点", settings.AshPressEndAddress, settings.AshPressEndDataType, settings.PlcSeries);
+        EnsurePositionDecimalPlaces("吸灰小数位", settings.PositionDecimalPlaces);
+        EnsurePositionDecimalPlaces("撒灰小数位", settings.AshSpreadDecimalPlaces);
+        EnsurePositionDecimalPlaces("压灰小数位", settings.AshPressDecimalPlaces);
         if (settings.BrushWidthMillimeters <= (float)AcquisitionLimits.BrushWidthMillimetersMin ||
             settings.BrushWidthMillimeters > (float)AcquisitionLimits.BrushWidthMillimetersMax)
         {
@@ -243,6 +258,15 @@ public sealed class DataAcquisitionService : IAsyncDisposable
 
     private static bool IsIntegerDataType(PlcDataType dataType) =>
         dataType is PlcDataType.Int16 or PlcDataType.UInt16 or PlcDataType.Int32 or PlcDataType.UInt32;
+
+    private static void EnsurePositionDecimalPlaces(string name, int decimalPlaces)
+    {
+        if (decimalPlaces is < AcquisitionLimits.PositionDecimalPlacesMin or > AcquisitionLimits.PositionDecimalPlacesMax)
+        {
+            throw new ArgumentException(
+                $"{name}必须在 {AcquisitionLimits.PositionDecimalPlacesMin}～{AcquisitionLimits.PositionDecimalPlacesMax} 之间。");
+        }
+    }
 
     public async Task ConnectAsync(AcquisitionSettings settings, CancellationToken cancellationToken = default)
     {
@@ -370,6 +394,7 @@ public sealed class DataAcquisitionService : IAsyncDisposable
 
         var channelReadbacks = new Dictionary<string, PlcChannelReadback>(StringComparer.Ordinal);
         var snapshot = await ReadAllChannelsAsync(client, settings, BuildChannelPlan(settings), cancellationToken, channelReadbacks).ConfigureAwait(false);
+        await ReadProgramChannelReadbacksAsync(client, settings, channelReadbacks, cancellationToken).ConfigureAwait(false);
         var reading = snapshot.Reading;
         return new PlcReadbackResult(
             snapshot.TriggerValue,
@@ -402,6 +427,10 @@ public sealed class DataAcquisitionService : IAsyncDisposable
                 PlcReadbackChannelKeys.Power => (settings.PowerAddress, settings.PowerDataType),
                 PlcReadbackChannelKeys.StartPosition => (settings.StartPositionAddress, settings.StartPositionDataType),
                 PlcReadbackChannelKeys.EndPosition => (settings.EndPositionAddress, settings.EndPositionDataType),
+                PlcReadbackChannelKeys.AshSpreadStart => (settings.AshSpreadStartAddress, settings.AshSpreadStartDataType),
+                PlcReadbackChannelKeys.AshSpreadEnd => (settings.AshSpreadEndAddress, settings.AshSpreadEndDataType),
+                PlcReadbackChannelKeys.AshPressStart => (settings.AshPressStartAddress, settings.AshPressStartDataType),
+                PlcReadbackChannelKeys.AshPressEnd => (settings.AshPressEndAddress, settings.AshPressEndDataType),
                 _ => throw new ArgumentOutOfRangeException(nameof(channelKey), channelKey, "未知的采集通道键。")
             };
         }
@@ -427,6 +456,71 @@ public sealed class DataAcquisitionService : IAsyncDisposable
             cancellationToken).ConfigureAwait(false);
         var value = RegisterValueDecoder.DecodeAsDouble(regs, spec.DataType, settings.ByteOrder);
         return new PlcChannelReadback(value, FormatRegisterWords(regs));
+    }
+
+    /// <summary>
+    /// 读取报表「程序信息」所需的撒灰、压灰起止位置（按各自小数位缩放为工程值 mm）。
+    /// 仅在新测试会话开始时调用一次，不加入高频轮询批次。
+    /// </summary>
+    public async Task<ProgramInfoPositions> ReadProgramPositionsAsync(
+        AcquisitionSettings settings,
+        CancellationToken cancellationToken = default)
+    {
+        ValidateSettings(settings);
+        var client = CreateClient(settings);
+        // 测试注入的共享 IPlcClient 实例与当前轮询共用时，不能再连接或释放它，否则会中断采集。
+        var ownsClient = !ReferenceEquals(client, _activeClient) || !client.IsConnected;
+        if (ownsClient)
+        {
+            await client.ConnectAsync(settings.IpAddress, settings.Port, cancellationToken).ConfigureAwait(false);
+        }
+
+        try
+        {
+            var raw = new Dictionary<string, PlcChannelReadback>(StringComparer.Ordinal);
+            await ReadProgramChannelReadbacksAsync(client, settings, raw, cancellationToken).ConfigureAwait(false);
+
+            return new ProgramInfoPositions(
+                AshSpreadStart: PositionValueFormat.FromRaw(raw[PlcReadbackChannelKeys.AshSpreadStart].Value, settings.AshSpreadDecimalPlaces),
+                AshSpreadEnd: PositionValueFormat.FromRaw(raw[PlcReadbackChannelKeys.AshSpreadEnd].Value, settings.AshSpreadDecimalPlaces),
+                AshPressStart: PositionValueFormat.FromRaw(raw[PlcReadbackChannelKeys.AshPressStart].Value, settings.AshPressDecimalPlaces),
+                AshPressEnd: PositionValueFormat.FromRaw(raw[PlcReadbackChannelKeys.AshPressEnd].Value, settings.AshPressDecimalPlaces));
+        }
+        finally
+        {
+            if (ownsClient)
+            {
+                await client.DisposeAsync().ConfigureAwait(false);
+            }
+        }
+    }
+
+    private static async Task ReadProgramChannelReadbacksAsync(
+        IPlcClient client,
+        AcquisitionSettings settings,
+        IDictionary<string, PlcChannelReadback> captured,
+        CancellationToken cancellationToken)
+    {
+        var specs = new (string Key, string Address, PlcDataType DataType)[]
+        {
+            (PlcReadbackChannelKeys.AshSpreadStart, settings.AshSpreadStartAddress, settings.AshSpreadStartDataType),
+            (PlcReadbackChannelKeys.AshSpreadEnd, settings.AshSpreadEndAddress, settings.AshSpreadEndDataType),
+            (PlcReadbackChannelKeys.AshPressStart, settings.AshPressStartAddress, settings.AshPressStartDataType),
+            (PlcReadbackChannelKeys.AshPressEnd, settings.AshPressEndAddress, settings.AshPressEndDataType)
+        };
+
+        foreach (var (key, address, dataType) in specs)
+        {
+            var map = XinjeAddressConverter.Convert(address, settings.PlcSeries, dataType);
+            var count = XinjeAddressConverter.GetRegisterCount(dataType);
+            var regs = await client.ReadHoldingRegistersAsync(
+                settings.SlaveId,
+                map.ModbusAddress,
+                count,
+                cancellationToken).ConfigureAwait(false);
+            var value = RegisterValueDecoder.DecodeAsDouble(regs, dataType, settings.ByteOrder);
+            captured[key] = new PlcChannelReadback(value, FormatRegisterWords(regs));
+        }
     }
 
     public void ResetSessionTracking()
@@ -1000,13 +1094,14 @@ public sealed class DataAcquisitionService : IAsyncDisposable
                 $"采集次数地址 {cfg.CycleCountAddress} 必须返回整数，当前读取值为 {rawCycleDouble}。");
         }
 
-        var distance = (int)Math.Round(DecodeChannel(plan.Distance, batchRegisters, plan.ByteOrder, captured));
+        var positionDecimals = PositionValueFormat.ClampDecimalPlaces(cfg.PositionDecimalPlaces);
+        var distance = PositionValueFormat.FromRaw(DecodeChannel(plan.Distance, batchRegisters, plan.ByteOrder, captured), positionDecimals);
         var pressure = (float)DecodeChannel(plan.Pressure, batchRegisters, plan.ByteOrder, captured);
         var voltage = (float)DecodeChannel(plan.Voltage, batchRegisters, plan.ByteOrder, captured);
         var current = (float)DecodeChannel(plan.Current, batchRegisters, plan.ByteOrder, captured);
         var power = (float)DecodeChannel(plan.Power, batchRegisters, plan.ByteOrder, captured);
-        var startPosition = (int)Math.Round(DecodeChannel(plan.StartPosition, batchRegisters, plan.ByteOrder, captured));
-        var endPosition = (int)Math.Round(DecodeChannel(plan.EndPosition, batchRegisters, plan.ByteOrder, captured));
+        var startPosition = PositionValueFormat.FromRaw(DecodeChannel(plan.StartPosition, batchRegisters, plan.ByteOrder, captured), positionDecimals);
+        var endPosition = PositionValueFormat.FromRaw(DecodeChannel(plan.EndPosition, batchRegisters, plan.ByteOrder, captured), positionDecimals);
 
         var reading = new MeasurementReading(
             RawCycleCount: rawCycleCount,
@@ -1023,13 +1118,13 @@ public sealed class DataAcquisitionService : IAsyncDisposable
 
     private readonly record struct MeasurementReading(
         int RawCycleCount,
-        int Distance,
+        double Distance,
         float Pressure,
         float Voltage,
         float Current,
         float Power,
-        int StartPosition,
-        int EndPosition);
+        double StartPosition,
+        double EndPosition);
 
     private void SetState(AcquisitionState state)
     {

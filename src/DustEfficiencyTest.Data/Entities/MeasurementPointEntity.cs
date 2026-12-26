@@ -10,7 +10,7 @@ public sealed class MeasurementPointEntity
     public DateTime Timestamp { get; set; }
     public double ElapsedMs { get; set; }
     public int TriggerValue { get; set; }
-    public int Distance { get; set; }
+    public double Distance { get; set; }
     public float Pressure { get; set; }
     public float Voltage { get; set; }
     public float Current { get; set; }
@@ -18,8 +18,8 @@ public sealed class MeasurementPointEntity
     public int CycleNumber { get; set; } = 1;
     public double CycleElapsedMs { get; set; }
     public float ScaleWeight { get; set; }
-    public int StartPosition { get; set; }
-    public int EndPosition { get; set; }
+    public double StartPosition { get; set; }
+    public double EndPosition { get; set; }
 
     public TestSessionEntity? TestSession { get; set; }
 

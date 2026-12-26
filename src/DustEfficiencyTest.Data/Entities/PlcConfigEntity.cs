@@ -44,6 +44,19 @@ public sealed class PlcConfigEntity
     public string EndPositionAddress { get; set; } = "D3018";
     public PlcDataType EndPositionDataType { get; set; } = PlcDataType.Int32;
 
+    public string AshSpreadStartAddress { get; set; } = "D100";
+    public PlcDataType AshSpreadStartDataType { get; set; } = PlcDataType.Int32;
+    public string AshSpreadEndAddress { get; set; } = "D200";
+    public PlcDataType AshSpreadEndDataType { get; set; } = PlcDataType.Int32;
+    public string AshPressStartAddress { get; set; } = "D400";
+    public PlcDataType AshPressStartDataType { get; set; } = PlcDataType.Int32;
+    public string AshPressEndAddress { get; set; } = "D450";
+    public PlcDataType AshPressEndDataType { get; set; } = PlcDataType.Int32;
+
+    public int AshSpreadDecimalPlaces { get; set; } = AcquisitionLimits.PositionDecimalPlacesMin;
+    public int AshPressDecimalPlaces { get; set; } = AcquisitionLimits.PositionDecimalPlacesMin;
+    public int PositionDecimalPlaces { get; set; } = AcquisitionLimits.PositionDecimalPlacesMin;
+
     public string DustWeightAddress { get; set; } = string.Empty;
     public PlcDataType DustWeightDataType { get; set; } = PlcDataType.Float32;
 
@@ -96,6 +109,17 @@ public sealed class PlcConfigEntity
         StartPositionDataType = StartPositionDataType,
         EndPositionAddress = EndPositionAddress,
         EndPositionDataType = EndPositionDataType,
+        AshSpreadStartAddress = AshSpreadStartAddress,
+        AshSpreadStartDataType = AshSpreadStartDataType,
+        AshSpreadEndAddress = AshSpreadEndAddress,
+        AshSpreadEndDataType = AshSpreadEndDataType,
+        AshPressStartAddress = AshPressStartAddress,
+        AshPressStartDataType = AshPressStartDataType,
+        AshPressEndAddress = AshPressEndAddress,
+        AshPressEndDataType = AshPressEndDataType,
+        AshSpreadDecimalPlaces = AshSpreadDecimalPlaces,
+        AshPressDecimalPlaces = AshPressDecimalPlaces,
+        PositionDecimalPlaces = PositionDecimalPlaces,
         DustWeightAddress = DustWeightAddress,
         DustWeightDataType = DustWeightDataType,
         BinEmptyWeightAddress = BinEmptyWeightAddress,
@@ -144,6 +168,17 @@ public sealed class PlcConfigEntity
         StartPositionDataType = settings.StartPositionDataType;
         EndPositionAddress = settings.EndPositionAddress;
         EndPositionDataType = settings.EndPositionDataType;
+        AshSpreadStartAddress = settings.AshSpreadStartAddress;
+        AshSpreadStartDataType = settings.AshSpreadStartDataType;
+        AshSpreadEndAddress = settings.AshSpreadEndAddress;
+        AshSpreadEndDataType = settings.AshSpreadEndDataType;
+        AshPressStartAddress = settings.AshPressStartAddress;
+        AshPressStartDataType = settings.AshPressStartDataType;
+        AshPressEndAddress = settings.AshPressEndAddress;
+        AshPressEndDataType = settings.AshPressEndDataType;
+        AshSpreadDecimalPlaces = settings.AshSpreadDecimalPlaces;
+        AshPressDecimalPlaces = settings.AshPressDecimalPlaces;
+        PositionDecimalPlaces = settings.PositionDecimalPlaces;
         DustWeightAddress = settings.DustWeightAddress;
         DustWeightDataType = settings.DustWeightDataType;
         BinEmptyWeightAddress = settings.BinEmptyWeightAddress;

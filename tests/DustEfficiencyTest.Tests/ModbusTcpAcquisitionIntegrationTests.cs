@@ -11,6 +11,125 @@ namespace DustEfficiencyTest.Tests;
 public sealed class ModbusTcpAcquisitionIntegrationTests
 {
     [Fact]
+    public async Task Acquisition_PositionDecimalPlaces_ScalesRawRegistersAndSamples()
+    {
+        var settings = new AcquisitionSettings
+        {
+            IpAddress = "127.0.0.1",
+            SampleIntervalMs = 25,
+            UseSimulator = true,
+            PositionDecimalPlaces = 2,
+            AshSpreadDecimalPlaces = 1,
+            AshPressDecimalPlaces = 3
+        };
+
+        await using var service = new DataAcquisitionService(useSim =>
+            useSim ? new SimulatedPlcClient() : new NModbusTcpClient());
+        await service.ConnectAsync(settings);
+
+        var readback = await service.TestReadOnceAsync(settings);
+        Assert.Equal(20d, readback.Distance);
+        Assert.Equal(20d, readback.StartPosition);
+        Assert.Equal(440d, readback.EndPosition);
+        Assert.Equal(2000d, readback.ChannelReadbacks[PlcReadbackChannelKeys.Distance].Value);
+        Assert.Equal(2000d, readback.ChannelReadbacks[PlcReadbackChannelKeys.StartPosition].Value);
+        Assert.Equal(44000d, readback.ChannelReadbacks[PlcReadbackChannelKeys.EndPosition].Value);
+        Assert.Equal(1000d, readback.ChannelReadbacks[PlcReadbackChannelKeys.AshSpreadStart].Value);
+        Assert.Equal(2000d, readback.ChannelReadbacks[PlcReadbackChannelKeys.AshSpreadEnd].Value);
+        Assert.Equal(400000d, readback.ChannelReadbacks[PlcReadbackChannelKeys.AshPressStart].Value);
+        Assert.Equal(450000d, readback.ChannelReadbacks[PlcReadbackChannelKeys.AshPressEnd].Value);
+
+        var programInfo = await service.ReadProgramPositionsAsync(settings);
+        Assert.Equal(100d, programInfo.AshSpreadStart);
+        Assert.Equal(200d, programInfo.AshSpreadEnd);
+        Assert.Equal(100d, programInfo.AshSpreadLength);
+        Assert.Equal(400d, programInfo.AshPressStart);
+        Assert.Equal(450d, programInfo.AshPressEnd);
+        Assert.Equal(50d, programInfo.AshPressLength);
+
+        await service.ConnectAsync(settings);
+
+        var samples = new List<MeasurementSample>();
+        var liveReadings = new List<LiveReadingsEventArgs>();
+        service.LiveReadingsReceived += (_, e) => liveReadings.Add(e);
+        service.SampleReceived += (_, sample) =>
+        {
+            lock (samples)
+            {
+                samples.Add(sample);
+            }
+        };
+
+        service.SetSimulatorTrigger(1);
+        service.StartMonitoring();
+
+        await WaitUntilAsync(
+            () =>
+            {
+                lock (samples)
+                {
+                    return samples.Count >= 3;
+                }
+            },
+            TimeSpan.FromSeconds(3));
+
+        lock (samples)
+        {
+            Assert.All(samples, s =>
+            {
+                Assert.Equal(20d, s.StartPosition);
+                Assert.Equal(440d, s.EndPosition);
+                Assert.Equal(Math.Round(s.Distance / 20d) * 20d, s.Distance, 4);
+            });
+        }
+
+        Assert.NotEmpty(liveReadings);
+        Assert.All(liveReadings, e =>
+        {
+            Assert.Equal(20d, e.StartPosition);
+            Assert.Equal(440d, e.EndPosition);
+        });
+
+        Assert.Throws<ArgumentException>(() => DataAcquisitionService.ValidateSettings(
+            new AcquisitionSettings { PositionDecimalPlaces = 5 }));
+        Assert.Throws<ArgumentException>(() => DataAcquisitionService.ValidateSettings(
+            new AcquisitionSettings { AshSpreadDecimalPlaces = 5 }));
+        Assert.Throws<ArgumentException>(() => DataAcquisitionService.ValidateSettings(
+            new AcquisitionSettings { AshPressDecimalPlaces = 5 }));
+    }
+
+    [Fact]
+    public async Task Acquisition_ProgramInfoAddresses_AreConfigurableAndScaledIndependently()
+    {
+        var settings = new AcquisitionSettings
+        {
+            IpAddress = "127.0.0.1",
+            SampleIntervalMs = 25,
+            UseSimulator = true,
+            PositionDecimalPlaces = 0,
+            AshSpreadDecimalPlaces = 2,
+            AshPressDecimalPlaces = 1,
+            AshSpreadStartAddress = "D110",
+            AshSpreadEndAddress = "D210",
+            AshPressStartAddress = "D410",
+            AshPressEndAddress = "D460"
+        };
+
+        await using var service = new DataAcquisitionService(useSim =>
+            useSim ? new SimulatedPlcClient() : new NModbusTcpClient());
+        await service.ConnectAsync(settings);
+
+        var programInfo = await service.ReadProgramPositionsAsync(settings);
+        Assert.Equal(100d, programInfo.AshSpreadStart);
+        Assert.Equal(200d, programInfo.AshSpreadEnd);
+        Assert.Equal(400d, programInfo.AshPressStart);
+        Assert.Equal(450d, programInfo.AshPressEnd);
+
+        var single = await service.TestReadChannelAsync(settings, PlcReadbackChannelKeys.AshSpreadEnd);
+        Assert.Equal(20000d, single.Value);
+    }
+
+    [Fact]
     public async Task Acquisition_TreatsZeroD312AsCycle1AndRejectsNegativeCount()
     {
         var client = new ZeroCycleCountPlcClient();

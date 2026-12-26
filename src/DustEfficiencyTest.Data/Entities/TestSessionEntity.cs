@@ -24,6 +24,13 @@ public sealed class TestSessionEntity
     public string ScaleAddress { get; set; } = "D3014";
     public string StartPositionAddress { get; set; } = "D3016";
     public string EndPositionAddress { get; set; } = "D3018";
+    public int PositionDecimalPlaces { get; set; } = AcquisitionLimits.PositionDecimalPlacesMin;
+    public double AshSpreadStartPosition { get; set; }
+    public double AshSpreadEndPosition { get; set; }
+    public double AshPressStartPosition { get; set; }
+    public double AshPressEndPosition { get; set; }
+    public int AshSpreadDecimalPlaces { get; set; } = AcquisitionLimits.PositionDecimalPlacesMin;
+    public int AshPressDecimalPlaces { get; set; } = AcquisitionLimits.PositionDecimalPlacesMin;
     public float DustWeight { get; set; }
     public float BinEmptyWeight { get; set; }
     public float BinAfterWeight { get; set; }
@@ -56,6 +63,13 @@ public sealed class TestSessionEntity
         ScaleAddress: ScaleAddress,
         StartPositionAddress: StartPositionAddress,
         EndPositionAddress: EndPositionAddress,
+        PositionDecimalPlaces: PositionDecimalPlaces,
+        AshSpreadStart: AshSpreadStartPosition,
+        AshSpreadEnd: AshSpreadEndPosition,
+        AshPressStart: AshPressStartPosition,
+        AshPressEnd: AshPressEndPosition,
+        AshSpreadDecimalPlaces: AshSpreadDecimalPlaces,
+        AshPressDecimalPlaces: AshPressDecimalPlaces,
         DustWeight: DustWeight,
         BinEmptyWeight: BinEmptyWeight,
         BinAfterWeight: BinAfterWeight,

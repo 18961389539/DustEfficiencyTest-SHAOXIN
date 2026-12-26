@@ -48,14 +48,20 @@ public sealed partial class DataExportService
         double UnitEnergyConsumption);
 
     public sealed record HeaderSummary(
-        int StartPosition,
-        int EndPosition,
-        int Length,
+        double StartPosition,
+        double EndPosition,
+        double Length,
         int VacuumCount,
         float MaxPower,
         float AveragePower,
         float LatestVoltage,
-        float AverageVoltage);
+        float AverageVoltage,
+        double AshSpreadStart = 0,
+        double AshSpreadLength = 0,
+        double AshPressStart = 0,
+        double AshPressLength = 0,
+        int AshSpreadDecimalPlaces = 0,
+        int AshPressDecimalPlaces = 0);
 
     public Task ExportToExcelAsync(
         string filePath,
@@ -108,7 +114,7 @@ public sealed partial class DataExportService
 
             var mainWriter = new WorksheetWriter(mainWorksheetPart);
             FillHeaderArea(mainWriter, session, validSamples, cycleGroups);
-            FillCyclesArea(mainWriter, cycleGroups, timeColumnStyleIndex, cancellationToken);
+            FillCyclesArea(mainWriter, cycleGroups, timeColumnStyleIndex, session.PositionDecimalPlaces, cancellationToken);
             FillResultArea(mainWriter, session, validSamples, cycleGroups);
             ApplyMainSheetLayout(mainWorksheetPart.Worksheet, session, cycleGroups.Count);
             mainWorksheetPart.Worksheet.Save();
@@ -374,7 +380,21 @@ public sealed partial class DataExportService
         var endPos = samples.Count > 0 ? samples[0].EndPosition : 0;
         var length = Math.Max(0, endPos - startPos);
         var vacuumCount = Math.Max(session.CompletedCycleCount, cycleGroups.Count);
-        return new HeaderSummary(startPos, endPos, length, vacuumCount, maxPower, avgPower, latestVoltage, avgVoltage);
+        return new HeaderSummary(
+            startPos,
+            endPos,
+            length,
+            vacuumCount,
+            maxPower,
+            avgPower,
+            latestVoltage,
+            avgVoltage,
+            AshSpreadStart: session.AshSpreadStart,
+            AshSpreadLength: Math.Max(0d, session.AshSpreadEnd - session.AshSpreadStart),
+            AshPressStart: session.AshPressStart,
+            AshPressLength: Math.Max(0d, session.AshPressEnd - session.AshPressStart),
+            AshSpreadDecimalPlaces: session.AshSpreadDecimalPlaces,
+            AshPressDecimalPlaces: session.AshPressDecimalPlaces);
     }
 
     public static string CreateUniqueReportPath(
@@ -1272,14 +1292,14 @@ public sealed partial class DataExportService
             ["R5"] = GetTestModeDisplayName(session.TestMode),
             ["R6"] = "OP001",
             ["D8"] = "吸尘器吸尘能力测试",
-            ["H8"] = "0.00",
-            ["L8"] = "0.00",
-            ["P8"] = "0",
-            ["T8"] = "0.00",
-            ["D9"] = "0.00",
-            ["H9"] = "0",
-            ["L9"] = header.StartPosition.ToString("F2", CultureInfo.InvariantCulture),
-            ["P9"] = header.Length.ToString("F2", CultureInfo.InvariantCulture),
+            ["H8"] = PositionValueFormat.Format(header.AshSpreadStart, header.AshSpreadDecimalPlaces),
+            ["L8"] = PositionValueFormat.Format(header.AshSpreadLength, header.AshSpreadDecimalPlaces),
+            ["P8"] = header.VacuumCount.ToString(CultureInfo.InvariantCulture),
+            ["T8"] = PositionValueFormat.Format(header.AshPressStart, header.AshPressDecimalPlaces),
+            ["D9"] = PositionValueFormat.Format(header.AshPressLength, header.AshPressDecimalPlaces),
+            ["H9"] = header.VacuumCount.ToString(CultureInfo.InvariantCulture),
+            ["L9"] = PositionValueFormat.Format(header.StartPosition, session.PositionDecimalPlaces),
+            ["P9"] = PositionValueFormat.Format(header.Length, session.PositionDecimalPlaces),
             ["T9"] = header.VacuumCount.ToString(CultureInfo.InvariantCulture),
             ["D11"] = (header.AverageVoltage > 0 ? header.AverageVoltage : 220f).ToString("F2", CultureInfo.InvariantCulture),
             ["H11"] = "50",
@@ -1298,6 +1318,7 @@ public sealed partial class DataExportService
         WorksheetWriter writer,
         IReadOnlyList<(int CycleNumber, List<MeasurementSample> AllPoints, List<MeasurementSample> CurvePoints)> cycleGroups,
         uint timeColumnStyleIndex,
+        int positionDecimalPlaces,
         CancellationToken cancellationToken)
     {
         var columnsToRender = Math.Max(TemplateCycleCount, cycleGroups.Count);
@@ -1339,7 +1360,7 @@ public sealed partial class DataExportService
                     var pt = rowPoints[k];
                     // 时间保留 1 位小数，与「原始数据明细」的「本次相对时间 (ms)」精度一致（原 F0 会取整）
                     writer.SetCell($"{timeCol}{row}", pt.CycleElapsedMs.ToString("F1", CultureInfo.InvariantCulture));
-                    writer.SetCell($"{posCol}{row}", pt.Distance.ToString("F2", CultureInfo.InvariantCulture));
+                    writer.SetCell($"{posCol}{row}", PositionValueFormat.Format(pt.Distance, positionDecimalPlaces));
                     writer.SetCell($"{powerCol}{row}", pt.Power.ToString("F2", CultureInfo.InvariantCulture));
                     writer.SetCell($"{pullCol}{row}", pt.Pressure.ToString("F2", CultureInfo.InvariantCulture));
                 }
@@ -1696,7 +1717,7 @@ public sealed partial class DataExportService
 
         var headers = new[]
         {
-            "序号",
+            "周期",
             "采集次数",
             "采集时间",
             "本次相对时间 (ms)",
@@ -1733,15 +1754,15 @@ public sealed partial class DataExportService
             cancellationToken.ThrowIfCancellationRequested();
             var row = i + 2;
             var s = samples[i];
-            writer.SetCell($"A{row}", s.SampleIndex.ToString(CultureInfo.InvariantCulture), bodyStyleIndex);
+            writer.SetCell($"A{row}", s.CycleNumber.ToString(CultureInfo.InvariantCulture), bodyStyleIndex);
             writer.SetCell($"B{row}", s.CycleNumber.ToString(CultureInfo.InvariantCulture), bodyStyleIndex);
             // 采集时间写成真正的日期时间数值（带 yyyy-mm-dd hh:mm:ss.000 格式），可排序/筛选/计算，而不是文本
             writer.SetDateTimeCell($"C{row}", s.Timestamp, dateTimeStyleIndex);
             writer.SetCell($"D{row}", s.CycleElapsedMs.ToString("F1", CultureInfo.InvariantCulture), bodyStyleIndex);
             writer.SetCell($"E{row}", s.TriggerValue.ToString(CultureInfo.InvariantCulture), bodyStyleIndex);
-            writer.SetCell($"F{row}", s.Distance.ToString(CultureInfo.InvariantCulture), bodyStyleIndex);
-            writer.SetCell($"G{row}", s.StartPosition.ToString(CultureInfo.InvariantCulture), bodyStyleIndex);
-            writer.SetCell($"H{row}", s.EndPosition.ToString(CultureInfo.InvariantCulture), bodyStyleIndex);
+            writer.SetCell($"F{row}", PositionValueFormat.Format(s.Distance, session.PositionDecimalPlaces), bodyStyleIndex);
+            writer.SetCell($"G{row}", PositionValueFormat.Format(s.StartPosition, session.PositionDecimalPlaces), bodyStyleIndex);
+            writer.SetCell($"H{row}", PositionValueFormat.Format(s.EndPosition, session.PositionDecimalPlaces), bodyStyleIndex);
             writer.SetCell($"I{row}", s.IsInPositionRange ? "是" : "否", bodyStyleIndex);
             writer.SetCell($"J{row}", Math.Round(s.Pressure, 4).ToString(CultureInfo.InvariantCulture), bodyStyleIndex);
             writer.SetCell($"K{row}", Math.Round(s.Voltage, 4).ToString(CultureInfo.InvariantCulture), bodyStyleIndex);

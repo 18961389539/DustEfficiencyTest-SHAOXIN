@@ -1965,6 +1965,77 @@ public sealed class MainViewModelTests : IDisposable
         Assert.Equal(string.Empty, vm.SettingsChangeSummary);
     }
 
+    [Fact]
+    public async Task ViewModel_PositionDecimalPlaces_AreIndependentPerProgramAndPersisted()
+    {
+        var factory = new TestDbContextFactory(_dbPath);
+        var repo = new TestDataRepository(factory);
+        var acq = new DataAcquisitionService(useSim => useSim ? new SimulatedPlcClient() : new NModbusTcpClient());
+        var dialog = new FakeDialogService();
+        var dispatcher = new InlineDispatcherService();
+
+        await using var vm = new MainViewModel(acq, repo, new DataExportService(), dialog, dispatcher);
+        await vm.InitializeAsync();
+
+        Assert.Equal(0, vm.PositionDecimalPlaces);
+        Assert.Equal(0, vm.AshSpreadDecimalPlaces);
+        Assert.Equal(0, vm.AshPressDecimalPlaces);
+        Assert.Equal(5, vm.PositionDecimalPlaceOptions.Count);
+        vm.PositionDecimalPlaces = 2;
+        vm.AshSpreadDecimalPlaces = 1;
+        vm.AshPressDecimalPlaces = 3;
+        Assert.True(vm.IsSettingsDirty);
+        Assert.Contains("吸灰小数位", vm.SettingsChangeSummary);
+        Assert.Contains("撒灰小数位", vm.SettingsChangeSummary);
+        Assert.Contains("压灰小数位", vm.SettingsChangeSummary);
+        foreach (var channel in new[] { vm.DistanceChannel, vm.StartPositionChannel, vm.EndPositionChannel })
+        {
+            Assert.True(channel.UseFixedPointScaling);
+            Assert.Equal(2, channel.DisplayDecimalPlaces);
+        }
+        foreach (var channel in new[] { vm.AshSpreadStartChannel, vm.AshSpreadEndChannel })
+        {
+            Assert.True(channel.UseFixedPointScaling);
+            Assert.Equal(1, channel.DisplayDecimalPlaces);
+        }
+        foreach (var channel in new[] { vm.AshPressStartChannel, vm.AshPressEndChannel })
+        {
+            Assert.True(channel.UseFixedPointScaling);
+            Assert.Equal(3, channel.DisplayDecimalPlaces);
+        }
+        Assert.False(vm.AshSpreadStartChannel.DisplayDecimalPlaces == vm.AshPressStartChannel.DisplayDecimalPlaces);
+
+        vm.UseSimulator = true;
+        await vm.SaveAndApplyConfigCommand.ExecuteAsync(null);
+        Assert.True(vm.SettingsSaveSucceeded);
+        var saved = await repo.GetOrCreateSettingsAsync();
+        Assert.Equal(2, saved.PositionDecimalPlaces);
+        Assert.Equal(1, saved.AshSpreadDecimalPlaces);
+        Assert.Equal(3, saved.AshPressDecimalPlaces);
+        Assert.Equal("D100", saved.AshSpreadStartAddress);
+        Assert.Equal("D200", saved.AshSpreadEndAddress);
+        Assert.Equal("D400", saved.AshPressStartAddress);
+        Assert.Equal("D450", saved.AshPressEndAddress);
+
+        await vm.TestSettingsReadOnceCommand.ExecuteAsync(null);
+        Assert.True(vm.SettingsProbeSucceeded);
+        Assert.Equal("20.00 mm", vm.DistanceChannel.ProbeValueText);
+        Assert.Equal("20.00 mm", vm.StartPositionChannel.ProbeValueText);
+        Assert.Equal("440.00 mm", vm.EndPositionChannel.ProbeValueText);
+        Assert.Equal("100.0 mm", vm.AshSpreadStartChannel.ProbeValueText);
+        Assert.Equal("200.0 mm", vm.AshSpreadEndChannel.ProbeValueText);
+        Assert.Equal("400.000 mm", vm.AshPressStartChannel.ProbeValueText);
+        Assert.Equal("450.000 mm", vm.AshPressEndChannel.ProbeValueText);
+        Assert.Contains("距离=20.00 mm", vm.SettingsProbeMessage);
+
+        vm.LatestDistance = 123.45;
+        vm.LatestStartPosition = 20;
+        vm.LatestEndPosition = 440;
+        Assert.Equal("123.45", vm.LatestDistanceText);
+        Assert.Equal("20.00", vm.LatestStartPositionText);
+        Assert.Equal("440.00", vm.LatestEndPositionText);
+    }
+
     private static async Task WaitUntilAsync(Func<bool> condition, TimeSpan timeout)
     {
         var deadline = DateTime.UtcNow + timeout;
@@ -2025,9 +2096,10 @@ public sealed class MainViewModelTests : IDisposable
         public Task<TestSessionSummary> CreateSessionAsync(
             DateTime startTime, AcquisitionSettings settings, int targetCycleCount = 1,
             float dustWeight = 0, float binEmptyWeight = 0, float binAfterWeight = 0,
+            ProgramInfoPositions? programInfo = null,
             CancellationToken cancellationToken = default) =>
             inner.CreateSessionAsync(startTime, settings, targetCycleCount, dustWeight,
-                binEmptyWeight, binAfterWeight, cancellationToken);
+                binEmptyWeight, binAfterWeight, programInfo, cancellationToken);
 
         public Task UpdateSessionWeightsAsync(
             int sessionId, float dustWeight, float binEmptyWeight, float binAfterWeight,

@@ -227,7 +227,7 @@ public sealed class CarpetCleaningEnergyCalculator
         var totalTimeMs = 0d;
         var havePrevious = false;
         var previousTime = 0d;
-        var previousDistance = 0;
+        var previousDistance = 0d;
         for (var i = 0; i < samples.Count; i++)
         {
             var sample = samples[i];

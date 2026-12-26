@@ -74,12 +74,12 @@ internal static class PdfReportBuilder
                 {
                     ComposeTitle(col);
                     ComposeSessionInfo(col, session);
-                    ComposeProgramInfo(col, header);
+                    ComposeProgramInfo(col, header, session.PositionDecimalPlaces);
                     ComposeElectricalInfo(col, header);
                     ComposeCyclesSummary(col, energy);
                     ComposeResistanceChart(col, validSamples);
                     ComposeEnergyAndWeighing(col, session, energy, weighingTexts, calculation, titles);
-                    ComposeRawDetails(col, validSamples, totalSampleCount);
+                    ComposeRawDetails(col, validSamples, totalSampleCount, session.PositionDecimalPlaces);
                 });
                 page.Footer().AlignCenter().Text(text =>
                 {
@@ -126,16 +126,30 @@ internal static class PdfReportBuilder
         });
     }
 
-    /// <summary>程序信息表格的三行（与 Excel 模板 D8~T9 一致：撒灰/压灰固定为 0，吸灰取实际起点/长度/次数）。</summary>
-    internal static IReadOnlyList<string[]> BuildProgramInfoRows(DataExportService.HeaderSummary h) => new[]
+    /// <summary>程序信息表格的三行（与 Excel 模板 D8~T9 一致：三组起点/长度按各自小数位，次数均取吸灰实际次数）。</summary>
+    internal static IReadOnlyList<string[]> BuildProgramInfoRows(
+        DataExportService.HeaderSummary h,
+        int positionDecimalPlaces = 0) => new[]
     {
-        new[] { "撒灰", "0.00", "0.00", "0" },
-        new[] { "压灰", "0.00", "0", "0" },
+        new[]
+        {
+            "撒灰",
+            PositionValueFormat.Format(h.AshSpreadStart, h.AshSpreadDecimalPlaces),
+            PositionValueFormat.Format(h.AshSpreadLength, h.AshSpreadDecimalPlaces),
+            h.VacuumCount.ToString(CultureInfo.InvariantCulture)
+        },
+        new[]
+        {
+            "压灰",
+            PositionValueFormat.Format(h.AshPressStart, h.AshPressDecimalPlaces),
+            PositionValueFormat.Format(h.AshPressLength, h.AshPressDecimalPlaces),
+            h.VacuumCount.ToString(CultureInfo.InvariantCulture)
+        },
         new[]
         {
             "吸灰",
-            h.StartPosition.ToString("F2", CultureInfo.InvariantCulture),
-            h.Length.ToString("F2", CultureInfo.InvariantCulture),
+            PositionValueFormat.Format(h.StartPosition, positionDecimalPlaces),
+            PositionValueFormat.Format(h.Length, positionDecimalPlaces),
             h.VacuumCount.ToString(CultureInfo.InvariantCulture)
         }
     };
@@ -145,10 +159,10 @@ internal static class PdfReportBuilder
         "额定电压（V）", "工作频率（Hz）", "最大输入功率（W）", "额定功率（W）", "测试电压（V）"
     };
 
-    private static void ComposeProgramInfo(ColumnDescriptor col, DataExportService.HeaderSummary h)
+    private static void ComposeProgramInfo(ColumnDescriptor col, DataExportService.HeaderSummary h, int positionDecimalPlaces)
     {
         SectionTitle(col, "程序信息：");
-        TableGrid(col, headers: new[] { "项目", "起点（mm）", "长度（mm）", "次数" }, BuildProgramInfoRows(h));
+        TableGrid(col, headers: new[] { "项目", "起点（mm）", "长度（mm）", "次数" }, BuildProgramInfoRows(h, positionDecimalPlaces));
     }
 
     private static void ComposeElectricalInfo(ColumnDescriptor col, DataExportService.HeaderSummary h)
@@ -215,7 +229,7 @@ internal static class PdfReportBuilder
     /// </summary>
     internal static string[] GetRawDetailHeaders() => new[]
     {
-        "序号",
+        "周期",
         "采集时间",
         "本次相对时间 (ms)",
         "距离",
@@ -550,7 +564,8 @@ internal static class PdfReportBuilder
     private static void ComposeRawDetails(
         ColumnDescriptor col,
         IReadOnlyList<MeasurementSample> validSamples,
-        int totalSampleCount)
+        int totalSampleCount,
+        int positionDecimalPlaces)
     {
         var totalText = totalSampleCount > validSamples.Count
             ? $"，总采样 {totalSampleCount} 条"
@@ -565,7 +580,7 @@ internal static class PdfReportBuilder
         if (totalSampleCount > validSamples.Count)
         {
             col.Item().PaddingBottom(3).Text(
-                    $"注：序号为原始采样序号；已过滤 {totalSampleCount - validSamples.Count} 条不在有效位置区间（起始位置 < 距离 < 结束位置）内的采样点，故序号不连续。")
+                    $"注：已过滤 {totalSampleCount - validSamples.Count} 条不在有效位置区间（起始位置 < 距离 < 结束位置）内的采样点；周期列为 PLC 采集次数寄存器读到的值。")
                 .FontSize(7.5f)
                 .FontColor(Colors.Grey.Darken1);
         }
@@ -592,12 +607,12 @@ internal static class PdfReportBuilder
 
             foreach (var s in validSamples)
             {
-                BodyCell(table, s.SampleIndex.ToString(CultureInfo.InvariantCulture));
+                BodyCell(table, s.CycleNumber.ToString(CultureInfo.InvariantCulture));
                 BodyCell(table, s.Timestamp.ToString("yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture));
                 BodyCell(table, s.CycleElapsedMs.ToString("F1", CultureInfo.InvariantCulture));
-                BodyCell(table, s.Distance.ToString(CultureInfo.InvariantCulture));
-                BodyCell(table, s.StartPosition.ToString(CultureInfo.InvariantCulture));
-                BodyCell(table, s.EndPosition.ToString(CultureInfo.InvariantCulture));
+                BodyCell(table, PositionValueFormat.Format(s.Distance, positionDecimalPlaces));
+                BodyCell(table, PositionValueFormat.Format(s.StartPosition, positionDecimalPlaces));
+                BodyCell(table, PositionValueFormat.Format(s.EndPosition, positionDecimalPlaces));
                 BodyCell(table, Math.Round(s.Pressure, 4).ToString(CultureInfo.InvariantCulture));
                 BodyCell(table, Math.Round(s.Voltage, 4).ToString(CultureInfo.InvariantCulture));
                 BodyCell(table, Math.Round(s.Current, 4).ToString(CultureInfo.InvariantCulture));

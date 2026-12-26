@@ -626,15 +626,15 @@
                         <StackPanel>
                             <TextBlock Text="移动距离" Style="{StaticResource MetricLabelStyle}" />
                             <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="{Binding LatestDistance}"
+                                <TextBlock Text="{Binding LatestDistanceText}"
                                            Style="{StaticResource MetricValueStyle}" />
                                 <TextBlock Text="mm" Style="{StaticResource MetricUnitStyle}" />
                             </StackPanel>
                             <TextBlock FontSize="10" Foreground="#8B949E">
                                 <Run Text="区间 (" />
-                                <Run Text="{Binding LatestStartPosition, Mode=OneWay}" />
+                                <Run Text="{Binding LatestStartPositionText, Mode=OneWay}" />
                                 <Run Text="," />
-                                <Run Text="{Binding LatestEndPosition, Mode=OneWay}" />
+                                <Run Text="{Binding LatestEndPositionText, Mode=OneWay}" />
                                 <Run Text=")" />
                             </TextBlock>
                         </StackPanel>

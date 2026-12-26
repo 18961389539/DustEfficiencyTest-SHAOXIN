@@ -47,6 +47,34 @@ public sealed class AcquisitionSettings
     public string EndPositionAddress { get; set; } = "D3018";
     public PlcDataType EndPositionDataType { get; set; } = PlcDataType.Int32;
 
+    /// <summary>撒灰起点地址（报表程序信息，默认 D100）。</summary>
+    public string AshSpreadStartAddress { get; set; } = "D100";
+    public PlcDataType AshSpreadStartDataType { get; set; } = PlcDataType.Int32;
+
+    /// <summary>撒灰终点地址（报表程序信息，默认 D200）。</summary>
+    public string AshSpreadEndAddress { get; set; } = "D200";
+    public PlcDataType AshSpreadEndDataType { get; set; } = PlcDataType.Int32;
+
+    /// <summary>压灰起点地址（报表程序信息，默认 D400）。</summary>
+    public string AshPressStartAddress { get; set; } = "D400";
+    public PlcDataType AshPressStartDataType { get; set; } = PlcDataType.Int32;
+
+    /// <summary>压灰终点地址（报表程序信息，默认 D450）。</summary>
+    public string AshPressEndAddress { get; set; } = "D450";
+    public PlcDataType AshPressEndDataType { get; set; } = PlcDataType.Int32;
+
+    /// <summary>撒灰起止位置的定点小数位数（0~4，独立于吸灰/压灰）。</summary>
+    public int AshSpreadDecimalPlaces { get; set; } = AcquisitionLimits.PositionDecimalPlacesMin;
+
+    /// <summary>压灰起止位置的定点小数位数（0~4，独立于吸灰/撒灰）。</summary>
+    public int AshPressDecimalPlaces { get; set; } = AcquisitionLimits.PositionDecimalPlacesMin;
+
+    /// <summary>
+    /// 吸灰类位置通道的定点小数位数（0~4）：吸尘器距离、采集起始位置、采集结束位置。
+    /// PLC 整数寄存器按 10^n 缩放解释为 mm，例如 2 位时 44000 表示 440.00 mm。
+    /// </summary>
+    public int PositionDecimalPlaces { get; set; } = AcquisitionLimits.PositionDecimalPlacesMin;
+
     // Retained for SQLite schema compatibility; these PLC addresses are no longer used for weighing.
     public string DustWeightAddress { get; set; } = string.Empty;
     public PlcDataType DustWeightDataType { get; set; } = PlcDataType.Float32;

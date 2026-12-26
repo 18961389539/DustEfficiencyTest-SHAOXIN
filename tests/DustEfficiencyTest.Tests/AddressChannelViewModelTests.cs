@@ -189,4 +189,27 @@ public sealed class AddressChannelViewModelTests
         channel.SetProbeResult(new PlcChannelReadback(0, "线圈 OFF", IsCoil: true));
         Assert.Equal("OFF（0）", channel.ProbeValueText);
     }
+
+    [Fact]
+    public void SetPositionDecimalPlaces_ScalesIntegerProbeAndRefreshesOnChange()
+    {
+        var channel = new AddressChannelViewModel(
+            "吸尘器距离", "D3004", PlcDataType.Int32, availableDataTypes: IntegerDataTypes, unit: "mm");
+        channel.SetPositionDecimalPlaces(0);
+        channel.SetProbeResult(new PlcChannelReadback(44025, "0x0001 0x00A0"));
+        Assert.Equal("44025 mm", channel.ProbeValueText);
+        Assert.Equal("0x0001 0x00A0", channel.ProbeRawText);
+
+        channel.SetPositionDecimalPlaces(2);
+        Assert.Equal("440.25 mm", channel.ProbeValueText);
+
+        channel.SetProbeResult(new PlcChannelReadback(44000, "0x0001 0x00A0"));
+        Assert.Equal("440.00 mm", channel.ProbeValueText);
+
+        channel.SetPositionDecimalPlaces(1);
+        Assert.Equal("4400.0 mm", channel.ProbeValueText);
+
+        channel.SetPositionDecimalPlaces(4);
+        Assert.Equal("4.4000 mm", channel.ProbeValueText);
+    }
 }

@@ -7,7 +7,7 @@ public sealed record MeasurementSample(
     DateTime Timestamp,
     double ElapsedMs,
     int TriggerValue,
-    int Distance,
+    double Distance,
     float Pressure,
     float Voltage,
     float Current,
@@ -15,8 +15,8 @@ public sealed record MeasurementSample(
     int CycleNumber = 1,
     double CycleElapsedMs = 0,
     float ScaleWeight = 0,
-    int StartPosition = 0,
-    int EndPosition = 0)
+    double StartPosition = 0,
+    double EndPosition = 0)
 {
     public bool IsInPositionRange => Distance > StartPosition && Distance < EndPosition;
 }
@@ -42,12 +42,19 @@ public sealed record TestSessionSummary(
     string ScaleAddress = "D3014",
     string StartPositionAddress = "D3016",
     string EndPositionAddress = "D3018",
+    int PositionDecimalPlaces = 0,
     float DustWeight = 0,
     float BinEmptyWeight = 0,
     float BinAfterWeight = 0,
     TestMode TestMode = TestMode.Carpet,
     float BrushWidthMillimeters = 280f,
-    float CreviceLengthMeters = 1f)
+    float CreviceLengthMeters = 1f,
+    double AshSpreadStart = 0,
+    double AshSpreadEnd = 0,
+    double AshPressStart = 0,
+    double AshPressEnd = 0,
+    int AshSpreadDecimalPlaces = 0,
+    int AshPressDecimalPlaces = 0)
 {
     public float InitialDustWeight => DustCleaningCalculator.Calculate(
         TestMode,

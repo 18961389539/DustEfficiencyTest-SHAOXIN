@@ -14,6 +14,7 @@ public interface ITestDataRepository
         float dustWeight = 0,
         float binEmptyWeight = 0,
         float binAfterWeight = 0,
+        ProgramInfoPositions? programInfo = null,
         CancellationToken cancellationToken = default);
     Task UpdateSessionWeightsAsync(
         int sessionId,

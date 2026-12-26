@@ -170,8 +170,9 @@ public sealed class SimulatedPlcClient : IPlcClient
         }
 
         _step++;
-        var distance = _step * 20;
-        if (_autoSweepActive && distance > 460)
+        var positionScale = PositionValueFormat.ScaleFactor(_settings.PositionDecimalPlaces);
+        var distance = _step * 20 * positionScale;
+        if (_autoSweepActive && distance > 460 * positionScale)
         {
             if (_cycleCount < _autoSweepTargetCycles)
             {
@@ -191,7 +192,8 @@ public sealed class SimulatedPlcClient : IPlcClient
 
     private void WriteCurrentSimulatedValues(int step)
     {
-        var distance = step * 20; // 0, 20, 40, ... mm
+        var positionScale = PositionValueFormat.ScaleFactor(_settings.PositionDecimalPlaces);
+        var distance = step * 20 * positionScale; // 0, 20, 40, ... mm（按定点小数写入原始寄存器）
         const int startPosition = 20;
         const int endPosition = 440;
         var phase = step * 0.22;
@@ -209,8 +211,15 @@ public sealed class SimulatedPlcClient : IPlcClient
         WriteTypedValue(_settings.VoltageAddress, _settings.VoltageDataType, voltage);
         WriteTypedValue(_settings.CurrentAddress, _settings.CurrentDataType, current);
         WriteTypedValue(_settings.PowerAddress, _settings.PowerDataType, power);
-        WriteTypedValue(_settings.StartPositionAddress, _settings.StartPositionDataType, startPosition);
-        WriteTypedValue(_settings.EndPositionAddress, _settings.EndPositionDataType, endPosition);
+        WriteTypedValue(_settings.StartPositionAddress, _settings.StartPositionDataType, startPosition * positionScale);
+        WriteTypedValue(_settings.EndPositionAddress, _settings.EndPositionDataType, endPosition * positionScale);
+
+        var ashSpreadScale = PositionValueFormat.ScaleFactor(_settings.AshSpreadDecimalPlaces);
+        var ashPressScale = PositionValueFormat.ScaleFactor(_settings.AshPressDecimalPlaces);
+        WriteTypedValue(_settings.AshSpreadStartAddress, _settings.AshSpreadStartDataType, 100 * ashSpreadScale);
+        WriteTypedValue(_settings.AshSpreadEndAddress, _settings.AshSpreadEndDataType, 200 * ashSpreadScale);
+        WriteTypedValue(_settings.AshPressStartAddress, _settings.AshPressStartDataType, 400 * ashPressScale);
+        WriteTypedValue(_settings.AshPressEndAddress, _settings.AshPressEndDataType, 450 * ashPressScale);
     }
 
     private void WriteTypedValue(string address, PlcDataType dataType, double value)
