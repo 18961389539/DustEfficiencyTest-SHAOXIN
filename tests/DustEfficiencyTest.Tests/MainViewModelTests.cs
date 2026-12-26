@@ -219,7 +219,7 @@ public sealed class MainViewModelTests : IDisposable
         Assert.NotNull(firstAddressError);
         Assert.Equal(SettingsErrorSection.PlcAddress, firstAddressError!.Section);
         Assert.Same(vm.DistanceChannel, firstAddressError.Channel);
-        Assert.Contains("吸尘器距离", firstAddressError.Message);
+        Assert.Contains("吸灰器距离", firstAddressError.Message);
 
         vm.DistanceChannel.AddressText = "D3020";
         Assert.True(vm.DistanceChannel.IsValid);
@@ -1279,7 +1279,7 @@ public sealed class MainViewModelTests : IDisposable
         Assert.Equal("地毯模式", vm.TestModeDisplayName);
         Assert.Equal("灰尘净重", vm.WeighStep1Label);
         Assert.Equal("尘桶净重", vm.WeighStep2Label);
-        Assert.Equal("尘桶吸尘后", vm.WeighStep3Label);
+        Assert.Equal("尘桶吸灰后", vm.WeighStep3Label);
         Assert.Equal(24.50f, vm.CalculatedDustWeight, precision: 2);
 
         // Switch to HardFloor mode (5.1)
@@ -1313,7 +1313,7 @@ public sealed class MainViewModelTests : IDisposable
         Assert.Equal("地板缝模式", vm.TestModeDisplayName);
         Assert.Equal("板条净重", vm.WeighStep1Label);
         Assert.Equal("板条和灰总重", vm.WeighStep2Label);
-        Assert.Equal("吸尘后板条重量", vm.WeighStep3Label);
+        Assert.Equal("吸灰后板条重量", vm.WeighStep3Label);
 
         vm.DustWeight = 500f;
         vm.BinEmptyWeight = 540f;

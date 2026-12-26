@@ -194,7 +194,7 @@ public sealed class LegacyFeatureAlignmentTests : IDisposable
         using var workbook = new XLWorkbook(outputPath);
         var worksheet = workbook.Worksheet("硬地板验证");
         Assert.Equal("硬地板模式", worksheet.Cell("R5").GetString());
-        Assert.Equal("硬地板吸尘能力：", worksheet.Cell("B46").GetString());
+        Assert.Equal("硬地板吸灰能力：", worksheet.Cell("B46").GetString());
         Assert.Equal("干布净重（g）", worksheet.Cell("F47").GetString());
         Assert.Equal("擦拭后干布重（g）", worksheet.Cell("J47").GetString());
         Assert.Equal(8.82d, worksheet.Cell("P47").GetValue<double>(), precision: 2);
@@ -239,7 +239,7 @@ public sealed class LegacyFeatureAlignmentTests : IDisposable
         using var workbook = new XLWorkbook(outputPath);
         var worksheet = workbook.Worksheet("地板缝验证");
         Assert.Equal("地板缝模式", worksheet.Cell("R5").GetString());
-        Assert.Equal("地板缝吸尘能力：", worksheet.Cell("B46").GetString());
+        Assert.Equal("地板缝吸灰能力：", worksheet.Cell("B46").GetString());
         Assert.Equal("板条净重（g）", worksheet.Cell("B47").GetString());
         Assert.Equal(25d, worksheet.Cell("P47").GetValue<double>(), precision: 2);
         Assert.Equal(210.45d, worksheet.Cell("T47").GetValue<double>(), precision: 2);

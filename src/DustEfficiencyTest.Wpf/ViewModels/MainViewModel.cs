@@ -478,9 +478,9 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     public string WeighStep3Label => TestMode switch
     {
-        TestModeOption.FloorCrevice => "吸尘后板条重量",
+        TestModeOption.FloorCrevice => "吸灰后板条重量",
         TestModeOption.HardFloor => "擦拭后干布重",
-        _ => "尘桶吸尘后"
+        _ => "尘桶吸灰后"
     };
 
     public string WeighStep1ToolTip => $"可直接手工输入{WeighStep1Label}";
@@ -929,7 +929,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             availableDataTypes: IntegerDataTypes,
             role: "触发开关 · 1/0");
         CycleCountChannel = new AddressChannelViewModel(
-            "吸尘次数",
+            "吸灰次数",
             "D3000",
             PlcDataType.UInt32,
             requireHoldingRegister: true,
@@ -937,7 +937,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             unit: "次",
             role: "曲线编号");
         DistanceChannel = new AddressChannelViewModel(
-            "吸尘器距离",
+            "吸灰器距离",
             "D3004",
             PlcDataType.Int32,
             requireHoldingRegister: true,
@@ -1564,7 +1564,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
                     SettingsProbeSucceeded = true;
                     SettingsProbeHasResult = true;
                     SettingsProbeMessage =
-                        $"读取成功：允许采集={result.TriggerValue}，吸尘次数={result.CycleCount}，距离={PositionValueFormat.Format(result.Distance, PositionDecimalPlaces)} mm，" +
+                        $"读取成功：允许采集={result.TriggerValue}，吸灰次数={result.CycleCount}，距离={PositionValueFormat.Format(result.Distance, PositionDecimalPlaces)} mm，" +
                         $"压力={result.Pressure:F2} N，电压={result.Voltage:F2} V，电流={result.Current:F2} A，" +
                         $"功率={result.Power:F2} W。此次仅测试 PLC 数据，不读取电子秤。";
                     ApplyProbeReadbacks(result);
@@ -2400,7 +2400,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
                     }
 
                     SetStatusMessage(
-                        $"{stepLabel}已记录: {weight:F2} g（有效灰尘 {EffectiveDustWeight:F2} g，吸尘率 {DustAbilityPercent:F2}%）",
+                        $"{stepLabel}已记录: {weight:F2} g（有效灰尘 {EffectiveDustWeight:F2} g，吸灰率 {DustAbilityPercent:F2}%）",
                         UiMessageSeverity.Info);
                     AppendLog($"[称重] {stepLabel}: {weight:F2} g");
                 }).ConfigureAwait(false);
@@ -3795,7 +3795,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         AddText("PLC 系列", saved.PlcSeries.ToString(), draft.PlcSeries.ToString());
         AddText("字节序", saved.ByteOrder.ToString(), draft.ByteOrder.ToString());
         AddText("读取间隔 (ms)", saved.SampleIntervalMs.ToString(), draft.SampleIntervalMs.ToString());
-        AddChannel("吸尘次数", saved.CycleCountAddress, saved.CycleCountDataType, draft.CycleCountAddress, draft.CycleCountDataType);
+        AddChannel("吸灰次数", saved.CycleCountAddress, saved.CycleCountDataType, draft.CycleCountAddress, draft.CycleCountDataType);
         AddChannel("触发通道", saved.TriggerAddress, saved.TriggerDataType, draft.TriggerAddress, draft.TriggerDataType);
         AddChannel("距离通道", saved.DistanceAddress, saved.DistanceDataType, draft.DistanceAddress, draft.DistanceDataType);
         AddChannel("压力通道", saved.PressureAddress, saved.PressureDataType, draft.PressureAddress, draft.PressureDataType);

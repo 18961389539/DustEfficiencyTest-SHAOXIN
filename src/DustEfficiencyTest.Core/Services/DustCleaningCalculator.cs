@@ -101,12 +101,12 @@ public static class DustCleaningCalculator
             else if (step1Weight > 0f && step3Weight > 0f && rawFinal < 0f)
             {
                 hasInvalidOrder = true;
-                warning = "吸尘后板条重量不应小于板条净重。";
+                warning = "吸灰后板条重量不应小于板条净重。";
             }
             else if (step2Weight > 0f && step3Weight > 0f && step3Weight > step2Weight)
             {
                 hasInvalidOrder = true;
-                warning = "吸尘后板条重量不应高于吸尘前总重。";
+                warning = "吸灰后板条重量不应高于吸灰前总重。";
             }
 
             initialDust = Math.Max(0f, rawInitial);
@@ -150,7 +150,7 @@ public static class DustCleaningCalculator
             if (step2Weight > 0f && step3Weight > 0f && rawEffective < 0f)
             {
                 hasInvalidOrder = true;
-                warning = "吸尘后尘桶重量不应小于尘桶净重。";
+                warning = "吸灰后尘桶重量不应小于尘桶净重。";
             }
             else if (step1Weight > 0f && rawEffective > step1Weight)
             {

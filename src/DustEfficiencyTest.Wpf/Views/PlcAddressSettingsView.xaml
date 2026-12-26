@@ -172,7 +172,7 @@
                                                        Foreground="{StaticResource BrushTextPrimary}"
                                                        FontSize="12"
                                                        FontWeight="SemiBold" />
-                                            <TextBlock Text="吸尘次数递增叠加；重置开启新测试"
+                                            <TextBlock Text="吸灰次数递增叠加；重置开启新测试"
                                                        Foreground="{StaticResource BrushTextMuted}"
                                                        FontSize="11"
                                                        TextWrapping="Wrap"
@@ -292,7 +292,7 @@
                                                   Width="64"
                                                   FontSize="11.5"
                                                   AutomationProperties.Name="吸灰小数位"
-                                                  ToolTip="吸尘器距离、采集起始位置、采集结束位置及报表吸灰起点/长度共用此小数位；PLC 整数寄存器按 10^n 缩放" />
+                                                  ToolTip="吸灰器距离、采集起始位置、采集结束位置及报表吸灰起点/长度共用此小数位；PLC 整数寄存器按 10^n 缩放" />
                                     </StackPanel>
                                 </WrapPanel>
                             </StackPanel>

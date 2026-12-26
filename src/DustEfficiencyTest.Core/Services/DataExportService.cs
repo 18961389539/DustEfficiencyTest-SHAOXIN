@@ -1291,7 +1291,7 @@ public sealed partial class DataExportService
             ["R4"] = "实验室",
             ["R5"] = GetTestModeDisplayName(session.TestMode),
             ["R6"] = "OP001",
-            ["D8"] = "吸尘器吸尘能力测试",
+            ["D8"] = "吸灰器吸灰能力测试",
             ["H8"] = PositionValueFormat.Format(header.AshSpreadStart, header.AshSpreadDecimalPlaces),
             ["L8"] = PositionValueFormat.Format(header.AshSpreadLength, header.AshSpreadDecimalPlaces),
             ["P8"] = header.VacuumCount.ToString(CultureInfo.InvariantCulture),
@@ -1471,23 +1471,23 @@ public sealed partial class DataExportService
         string AbilityTitle) GetWeighingTitles(TestMode mode) => mode switch
     {
         TestMode.FloorCrevice => (
-            "地板缝吸尘能力：",
+            "地板缝吸灰能力：",
             "板条净重（g）",
             "板条和灰总重（g）",
-            "吸尘后板条重量（g）",
+            "吸灰后板条重量（g）",
             "除尘能力（%）"),
         TestMode.HardFloor => (
-            "硬地板吸尘能力：",
+            "硬地板吸灰能力：",
             "施加灰尘重量（g）",
             "干布净重（g）",
             "擦拭后干布重（g）",
-            "吸尘率（%）"),
+            "吸灰率（%）"),
         _ => (
-            "地毯吸尘能力：",
+            "地毯吸灰能力：",
             "施加灰尘重量（g）",
             "尘桶净重（g）",
-            "吸尘后尘桶重量（g）",
-            "吸尘率（%）")
+            "吸灰后尘桶重量（g）",
+            "吸灰率（%）")
     };
 
     /// <summary>把三次称重结果格式化为文本（F2，固定小数位）。</summary>

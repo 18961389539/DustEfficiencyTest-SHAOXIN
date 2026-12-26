@@ -91,7 +91,7 @@ public sealed class AddressChannelViewModelTests
     public void RefreshConversion_RejectsFloat32OnIntegerOnlyChannel()
     {
         var channel = new AddressChannelViewModel(
-            "吸尘器距离",
+            "吸灰器距离",
             "D3004",
             PlcDataType.Int32,
             requireHoldingRegister: true,
@@ -194,7 +194,7 @@ public sealed class AddressChannelViewModelTests
     public void SetPositionDecimalPlaces_ScalesIntegerProbeAndRefreshesOnChange()
     {
         var channel = new AddressChannelViewModel(
-            "吸尘器距离", "D3004", PlcDataType.Int32, availableDataTypes: IntegerDataTypes, unit: "mm");
+            "吸灰器距离", "D3004", PlcDataType.Int32, availableDataTypes: IntegerDataTypes, unit: "mm");
         channel.SetPositionDecimalPlaces(0);
         channel.SetProbeResult(new PlcChannelReadback(44025, "0x0001 0x00A0"));
         Assert.Equal("44025 mm", channel.ProbeValueText);

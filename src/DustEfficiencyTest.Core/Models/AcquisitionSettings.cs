@@ -70,7 +70,7 @@ public sealed class AcquisitionSettings
     public int AshPressDecimalPlaces { get; set; } = AcquisitionLimits.PositionDecimalPlacesMin;
 
     /// <summary>
-    /// 吸灰类位置通道的定点小数位数（0~4）：吸尘器距离、采集起始位置、采集结束位置。
+    /// 吸灰类位置通道的定点小数位数（0~4）：吸灰器距离、采集起始位置、采集结束位置。
     /// PLC 整数寄存器按 10^n 缩放解释为 mm，例如 2 位时 44000 表示 440.00 mm。
     /// </summary>
     public int PositionDecimalPlaces { get; set; } = AcquisitionLimits.PositionDecimalPlacesMin;

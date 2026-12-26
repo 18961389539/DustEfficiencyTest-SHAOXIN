@@ -7,7 +7,7 @@ using QuestPDF.Infrastructure;
 namespace DustEfficiencyTest.Core.Services;
 
 /// <summary>
-/// 生成与 Excel 报表内容一致的 PDF 报表（吸尘器吸尘能力测试记录、程序/电参数、周期能耗、称重结果、原始数据明细）。
+/// 生成与 Excel 报表内容一致的 PDF 报表（吸灰器吸灰能力测试记录、程序/电参数、周期能耗、称重结果、原始数据明细）。
 /// </summary>
 internal static class PdfReportBuilder
 {
@@ -99,7 +99,7 @@ internal static class PdfReportBuilder
     private static void ComposeTitle(ColumnDescriptor col)
     {
         col.Item().PaddingBottom(8).AlignCenter()
-            .Text("吸尘器吸尘能力测试记录")
+            .Text("吸灰器吸灰能力测试记录")
             .FontSize(16).Bold();
     }
 

@@ -147,7 +147,7 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         using var wb = new XLWorkbook(xlsxPath);
         var reportSheet = wb.Worksheet("能效测试_验证");
         Assert.Equal("能效测试_验证", reportSheet.Cell("R2").GetString());
-        Assert.Equal("吸尘器吸尘能力测试", reportSheet.Cell("D8").GetString());
+        Assert.Equal("吸灰器吸灰能力测试", reportSheet.Cell("D8").GetString());
         Assert.Equal(20.0, reportSheet.Cell("L9").GetValue<double>(), precision: 2);
         Assert.Equal(380.0, reportSheet.Cell("P9").GetValue<double>(), precision: 2);
         Assert.Equal(2, reportSheet.Cell("T9").GetValue<int>());
@@ -180,7 +180,7 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         Assert.Equal(12.6, detailSheet.Cell(3, 14).GetValue<double>(), precision: 2);
         Assert.Equal("施加灰尘重量（g）", detailSheet.Cell(1, 15).GetString());
         Assert.Equal("尘桶净重（g）", detailSheet.Cell(1, 16).GetString());
-        Assert.Equal("吸尘后尘桶重量（g）", detailSheet.Cell(1, 17).GetString());
+        Assert.Equal("吸灰后尘桶重量（g）", detailSheet.Cell(1, 17).GetString());
         Assert.Equal(0.0, detailSheet.Cell(2, 15).GetValue<double>(), precision: 2);
         Assert.Equal(11.2, detailSheet.Cell(2, 16).GetValue<double>(), precision: 2);
         Assert.Equal(12.6, detailSheet.Cell(3, 17).GetValue<double>(), precision: 2);
@@ -753,7 +753,7 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         Assert.EndsWith("能效测试_模板缺陷验证!$B$2:$AO$71", printAreaText(report), StringComparison.OrdinalIgnoreCase);
 
         // 2) 标题不再带前导换行；单位写法与标签空格已修正
-        Assert.Equal("吸尘器吸尘能力测试记录", report.Cell("B2").GetString());
+        Assert.Equal("吸灰器吸灰能力测试记录", report.Cell("B2").GetString());
         Assert.Equal("工作频率（Hz）", report.Cell("F11").GetString());
         Assert.Equal("额定功率（W）", report.Cell("N11").GetString());
         Assert.Equal("测试电压（V）", report.Cell("R11").GetString());

@@ -341,7 +341,7 @@
                                        FontSize="14"
                                        FontWeight="Bold"
                                        Margin="0,0,0,5" />
-                            <TextBlock Text="手动控制模拟 PLC 的允许采集信号与吸尘次数。"
+                            <TextBlock Text="手动控制模拟 PLC 的允许采集信号与吸灰次数。"
                                        Foreground="#8B949E"
                                        FontSize="11"
                                        TextWrapping="Wrap"
