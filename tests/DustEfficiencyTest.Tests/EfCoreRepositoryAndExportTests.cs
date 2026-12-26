@@ -921,6 +921,145 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         Assert.EndsWith("!$B$2:$BI$71", printArea, StringComparison.OrdinalIgnoreCase);
     }
 
+    [Fact]
+    public async Task ExportService_ExcelReport_ChartIsSchemaValidWithDistinctSeriesAndDetailSheetIsUsable()
+    {
+        var exportService = new DataExportService();
+        var session = new TestSessionSummary(
+            Id: 9,
+            SessionName: "能效测试_图表与明细验证",
+            StartTime: new DateTime(2026, 12, 24, 21, 0, 0),
+            EndTime: new DateTime(2026, 12, 24, 21, 0, 10),
+            SampleIntervalMs: 100,
+            PlcIp: "192.168.6.6",
+            PlcPort: 502,
+            TriggerAddress: "D3002",
+            DistanceAddress: "D3004",
+            PressureAddress: "D3006",
+            VoltageAddress: "D3008",
+            CurrentAddress: "D3010",
+            PowerAddress: "D3012",
+            SampleCount: 20,
+            CycleCountAddress: "D3000",
+            TargetCycleCount: 10,
+            CompletedCycleCount: 10,
+            ScaleAddress: "D3014",
+            StartPositionAddress: "D3016",
+            EndPositionAddress: "D3018",
+            DustWeight: 1.41f,
+            BinEmptyWeight: 407.80f,
+            BinAfterWeight: 409.22f,
+            TestMode: TestMode.Carpet,
+            BrushWidthMillimeters: 280f,
+            CreviceLengthMeters: 1f);
+
+        var samples = new List<MeasurementSample>();
+        long index = 0;
+        for (var cycle = 1; cycle <= 10; cycle++)
+        {
+            for (var k = 0; k < 2; k++)
+            {
+                index++;
+                samples.Add(new MeasurementSample(
+                    SampleIndex: index,
+                    Timestamp: session.StartTime.AddMilliseconds(index * 100),
+                    ElapsedMs: index * 100,
+                    TriggerValue: 1,
+                    Distance: 520 + k * 10,
+                    Pressure: 3.5f + cycle * 0.01f,
+                    Voltage: 220f,
+                    Current: 8f,
+                    Power: 100f + cycle,
+                    CycleNumber: cycle,
+                    CycleElapsedMs: 100 + k * 100,
+                    ScaleWeight: 0f,
+                    StartPosition: 500,
+                    EndPosition: 800));
+            }
+        }
+
+        var xlsxPath = Path.Combine(_tempDir, "chart_and_detail.xlsx");
+        await exportService.ExportToExcelAsync(xlsxPath, session, samples);
+
+        using var wb = new XLWorkbook(xlsxPath);
+        var report = wb.Worksheet("能效测试_图表与明细验证");
+        var detail = wb.Worksheet("原始数据明细");
+
+        // 1) 主表冻结在数据区第一行（A16）、打印标题行为 1~15、页脚含页码域
+        Assert.Equal(15, report.SheetView.SplitRow);
+        Assert.Equal(1, report.PageSetup.FirstRowToRepeatAtTop);
+        Assert.Equal(15, report.PageSetup.LastRowToRepeatAtTop);
+        Assert.Contains("&P", report.PageSetup.Footer.GetText(XLHFOccurrence.OddPages));
+
+        // 2) 图表：series 全部位于 dLbls/axId 之前（schema 顺序），且 10 个周期颜色互不相同
+        using var zip = ZipFile.OpenRead(xlsxPath);
+        var chartEntry = zip.GetEntry("xl/charts/chart1.xml")!;
+        using var reader = new StreamReader(chartEntry.Open());
+        var chartXml = await reader.ReadToEndAsync();
+        Assert.Contains("周期10移动阻力", chartXml);
+        Assert.Contains("移动阻力曲线", chartXml);
+        Assert.Contains("<c:legendPos val=\"b\" />", chartXml);
+        Assert.Contains("<c:overlay val=\"0\" />", chartXml);
+        Assert.DoesNotContain("FF99CC", chartXml);
+        var lastSerIndex = chartXml.LastIndexOf("<c:ser>", StringComparison.Ordinal);
+        var dLblsIndex = chartXml.IndexOf("<c:dLbls>", StringComparison.Ordinal);
+        var axIdIndex = chartXml.IndexOf("<c:axId ", StringComparison.Ordinal);
+        Assert.True(lastSerIndex < dLblsIndex, "所有系列必须位于 dLbls 之前");
+        Assert.True(lastSerIndex < axIdIndex, "所有系列必须位于 axId 之前");
+
+        // 3) 主表补充说明：周期数 > 5 时在 V43/AO43 合并区提示前 5 周期明细与总计口径；产品编号占位符与 PDF 一致
+        Assert.Equal("—", report.Cell("R3").GetString());
+        Assert.Contains(report.MergedRanges, r => r.RangeAddress.ToString() == "V43:AO43");
+        Assert.Contains("前 5 个周期", report.Cell("V43").GetString());
+
+        // 4) 明细表：冻结表头、自动筛选、采集时间为真正的日期时间数值、列宽容纳表头、称重列 2 位小数
+        Assert.Equal(1, detail.SheetView.SplitRow);
+        Assert.Equal("A1:Q21", detail.AutoFilter.Range.RangeAddress.ToString());
+        Assert.Equal(XLDataType.DateTime, detail.Cell("C2").DataType);
+        var timestamp = detail.Cell("C2").GetDateTime();
+        Assert.Equal(new DateTime(2026, 12, 24, 21, 0, 0, 100), timestamp);
+        Assert.Equal("yyyy-mm-dd hh:mm:ss.000", detail.Cell("C2").Style.NumberFormat.Format);
+        // ClosedXML 读取列宽时会扣除约 0.71 的单元格内边距，这里按 19/18/20 减去内边距后的值断言
+        Assert.True(detail.Column(4).Width >= 18);
+        Assert.True(detail.Column(10).Width >= 17);
+        Assert.True(detail.Column(15).Width >= 19);
+        Assert.Equal("0.00", detail.Cell("O2").Style.NumberFormat.Format);
+        Assert.Equal("0.00", detail.Cell("Q2").Style.NumberFormat.Format);
+        Assert.Equal(1.41, detail.Cell("O2").GetValue<double>(), precision: 2);
+        Assert.Equal(407.80, detail.Cell("P2").GetValue<double>(), precision: 2);
+        Assert.Equal(409.22, detail.Cell("Q2").GetValue<double>(), precision: 2);
+        Assert.Equal(1, detail.PageSetup.FirstRowToRepeatAtTop);
+        Assert.Equal(1, detail.PageSetup.LastRowToRepeatAtTop);
+    }
+
+    [Fact]
+    public void PdfReport_ChartConnectsPointsInAscendingPositionOrder()
+    {
+        // 一个周期内位置先增大后减小（往返），PDF 图表应按位置升序连线，避免折返
+        var samples = new List<MeasurementSample>
+        {
+            new(1, new DateTime(2026, 12, 24, 19, 0, 0, 100), 100, 1, 520, 3.1f, 220f, 8f, 10f, 1, 100, 0f, 500, 800),
+            new(2, new DateTime(2026, 12, 24, 19, 0, 0, 200), 200, 1, 700, 3.2f, 220f, 8f, 10f, 1, 200, 0f, 500, 800),
+            new(3, new DateTime(2026, 12, 24, 19, 0, 0, 300), 300, 1, 600, 3.3f, 220f, 8f, 10f, 1, 300, 0f, 500, 800),
+            new(4, new DateTime(2026, 12, 24, 19, 0, 0, 400), 400, 1, 540, 3.4f, 220f, 8f, 10f, 1, 400, 0f, 500, 800)
+        };
+
+        var svg = PdfReportBuilder.BuildResistanceChartSvg(samples);
+        var polyline = System.Text.RegularExpressions.Regex.Match(
+            svg,
+            "<polyline[^>]*points=\"([^\"]*)\"");
+        Assert.True(polyline.Success, "应输出 polyline");
+        var xs = polyline.Groups[1].Value
+            .Split(' ', StringSplitOptions.RemoveEmptyEntries)
+            .Select(p => double.Parse(p.Split(',')[0], System.Globalization.CultureInfo.InvariantCulture))
+            .ToList();
+        Assert.Equal(4, xs.Count);
+        for (var i = 1; i < xs.Count; i++)
+        {
+            Assert.True(xs[i] >= xs[i - 1], $"折线点应按位置升序，实际：{string.Join(",", xs)}");
+        }
+    }
+
     private static string printAreaText(IXLWorksheet worksheet)
     {
         var area = worksheet.PageSetup.PrintAreas.First();

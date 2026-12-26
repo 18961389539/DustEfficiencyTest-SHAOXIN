@@ -13,10 +13,14 @@ internal static class PdfReportBuilder
 {
     private static readonly Lazy<string> ResolvedFont = new(ResolveFontFamily);
 
-    /// <summary>原始数据明细各列相对宽度：采样时间列需要更多空间以避免折行。</summary>
+    /// <summary>
+    /// 原始数据明细各列相对宽度（与 <see cref="GetRawDetailHeaders"/> 一一对应）：
+    /// 「本次相对时间 (ms)」表头较长，原来权重 0.9 时会折成两行，这里加宽到 1.9；
+    /// 「采集时间」需要完整显示 yyyy-MM-dd HH:mm:ss.fff，占最大权重。
+    /// </summary>
     private static readonly float[] RawDetailColumnWeights =
     {
-        0.7f, 3.4f, 1.2f, 0.9f, 1f, 1f, 1.05f, 1f, 1f, 1f
+        0.75f, 3.4f, 1.9f, 0.95f, 1f, 1f, 1.05f, 0.85f, 0.85f, 0.85f
     };
 
     /// <summary>
@@ -49,6 +53,7 @@ internal static class PdfReportBuilder
     public static byte[] Build(
         TestSessionSummary session,
         IReadOnlyList<MeasurementSample> validSamples,
+        int totalSampleCount,
         DataExportService.HeaderSummary header,
         DataExportService.EnergySummary energy,
         string[] weighingTexts,
@@ -74,7 +79,7 @@ internal static class PdfReportBuilder
                     ComposeCyclesSummary(col, energy);
                     ComposeResistanceChart(col, validSamples);
                     ComposeEnergyAndWeighing(col, session, energy, weighingTexts, calculation, titles);
-                    ComposeRawDetails(col, validSamples);
+                    ComposeRawDetails(col, validSamples, totalSampleCount);
                 });
                 page.Footer().AlignCenter().Text(text =>
                 {
@@ -113,7 +118,11 @@ internal static class PdfReportBuilder
             InfoCell(table, "测试部门", "实验室");
             InfoCell(table, "测试标准", GetTestModeDisplayName(session.TestMode));
             InfoCell(table, "测试员", "OP001");
+            InfoCell(table, "采样间隔", $"{session.SampleIntervalMs} ms");
             InfoCell(table, "开始时间", session.StartTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture));
+            InfoCell(table, "结束时间", session.EndTime.HasValue
+                ? session.EndTime.Value.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)
+                : "—");
         });
     }
 
@@ -228,7 +237,10 @@ internal static class PdfReportBuilder
             {
                 CycleNumber = g.Key,
                 Color = CycleSeriesColors[index % CycleSeriesColors.Length],
-                Points = g.OrderBy(p => p.SampleIndex)
+                // 横轴是位置：一个周期是往返行程，按采样顺序连线会在图上折返重叠，
+                // 这里按位置升序排序后再连线，每个周期呈现为一条平滑的「移动阻力-位置」曲线。
+                Points = g.OrderBy(p => p.Distance)
+                    .ThenBy(p => p.SampleIndex)
                     .Select(p => (X: (double)p.Distance, Y: (double)p.Pressure))
                     .ToList()
             })
@@ -328,7 +340,7 @@ internal static class PdfReportBuilder
             else
             {
                 sb.Append("<polyline fill=\"none\" stroke=\"").Append(s.Color)
-                  .Append("\" stroke-width=\"1.4\" points=\"");
+                  .Append("\" stroke-width=\"1.6\" points=\"");
                 for (var k = 0; k < s.Points.Count; k++)
                 {
                     if (k > 0)
@@ -350,7 +362,7 @@ internal static class PdfReportBuilder
         // 图例（位于绘图区右侧；周期较多时自动分成多列，避免超出绘图区）
         var legendX = right + 24f;
         var legendStartY = top + 14f;
-        const float legendRowHeight = 20f;
+        const float legendRowHeight = 19f;
         var legendRows = Math.Max(1, (int)Math.Floor((bottom - legendStartY) / legendRowHeight) + 1);
         var legendColumnWidth = 112f;
         for (var i = 0; i < series.Count; i++)
@@ -375,7 +387,7 @@ internal static class PdfReportBuilder
 
     private static void AppendMarker(System.Text.StringBuilder sb, int seriesIndex, double x, double y, string color)
     {
-        const float r = 3.2f;
+        const float r = 3.5f;
         var shape = seriesIndex % 6;
         switch (shape)
         {
@@ -535,13 +547,27 @@ internal static class PdfReportBuilder
             });
     }
 
-    private static void ComposeRawDetails(ColumnDescriptor col, IReadOnlyList<MeasurementSample> validSamples)
+    private static void ComposeRawDetails(
+        ColumnDescriptor col,
+        IReadOnlyList<MeasurementSample> validSamples,
+        int totalSampleCount)
     {
-        SectionTitle(col, $"原始数据明细（有效区间内采样点，共 {validSamples.Count} 条）：");
+        var totalText = totalSampleCount > validSamples.Count
+            ? $"，总采样 {totalSampleCount} 条"
+            : string.Empty;
+        SectionTitle(col, $"原始数据明细（有效区间内采样点，共 {validSamples.Count} 条{totalText}）：");
         if (validSamples.Count == 0)
         {
             col.Item().Text("无有效区间内采样点。").FontColor(Colors.Grey.Darken1);
             return;
+        }
+
+        if (totalSampleCount > validSamples.Count)
+        {
+            col.Item().PaddingBottom(3).Text(
+                    $"注：序号为原始采样序号；已过滤 {totalSampleCount - validSamples.Count} 条不在有效位置区间（起始位置 < 距离 < 结束位置）内的采样点，故序号不连续。")
+                .FontSize(7.5f)
+                .FontColor(Colors.Grey.Darken1);
         }
 
         var headers = GetRawDetailHeaders();

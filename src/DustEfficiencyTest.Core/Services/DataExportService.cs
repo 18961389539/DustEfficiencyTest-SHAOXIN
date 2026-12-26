@@ -110,6 +110,7 @@ public sealed partial class DataExportService
             FillHeaderArea(mainWriter, session, validSamples, cycleGroups);
             FillCyclesArea(mainWriter, cycleGroups, timeColumnStyleIndex, cancellationToken);
             FillResultArea(mainWriter, session, validSamples, cycleGroups);
+            ApplyMainSheetLayout(mainWorksheetPart.Worksheet, session, cycleGroups.Count);
             mainWorksheetPart.Worksheet.Save();
 
             if (sheets.Count >= 2)
@@ -124,9 +125,36 @@ public sealed partial class DataExportService
             UpdateChartRanges(workbookPart, mainSheet.Name?.Value, cycleGroups);
             // 移除模板中多余的空工作表（如残留的 Sheet2），并清理对应部件与关系，保持导出文件整洁
             RemoveUnusedSheets(workbookPart, sheetsElement, mainSheet, sheets);
+            FixExtendedFileProperties(document);
 
             workbookPart.Workbook.Save();
         }, cancellationToken);
+    }
+
+    /// <summary>
+    /// 模板的 docProps/app.xml 中 HeadingPairs / TitlesOfParts 是两个 size=0 的空向量，
+    /// OpenXML schema 要求 NonEmptyStringVector（至少一个元素）。这里移除这两个空元素，
+    /// 让 Excel 打开后按需自动重建，避免触发「文件已损坏，是否修复」提示。
+    /// </summary>
+    private static void FixExtendedFileProperties(SpreadsheetDocument document)
+    {
+        var propertiesPart = document.ExtendedFilePropertiesPart;
+        var properties = propertiesPart?.Properties;
+        if (properties is null)
+        {
+            return;
+        }
+
+        foreach (var element in properties.ChildElements.ToList())
+        {
+            if (element is DocumentFormat.OpenXml.ExtendedProperties.HeadingPairs or DocumentFormat.OpenXml.ExtendedProperties.TitlesOfParts &&
+                element.InnerText.Length == 0)
+            {
+                properties.RemoveChild(element);
+            }
+        }
+
+        propertiesPart!.Properties.Save();
     }
 
     /// <summary>
@@ -212,7 +240,6 @@ public sealed partial class DataExportService
         List<Sheet> sheets)
     {
         var detailSheet = sheets.Count >= 2 ? sheets[1] : null;
-        var removedCount = 0;
         foreach (var sheet in sheets)
         {
             if (ReferenceEquals(sheet, mainSheet) || ReferenceEquals(sheet, detailSheet))
@@ -228,16 +255,6 @@ public sealed partial class DataExportService
             }
 
             sheetsElement.RemoveChild(sheet);
-            removedCount++;
-        }
-
-        if (removedCount > 0)
-        {
-            sheetsElement.SetAttribute(new OpenXmlAttribute(
-                string.Empty,
-                "count",
-                string.Empty,
-                sheetsElement.Elements<Sheet>().Count().ToString(CultureInfo.InvariantCulture)));
         }
     }
 
@@ -270,6 +287,7 @@ public sealed partial class DataExportService
             var pdfBytes = PdfReportBuilder.Build(
                 session,
                 validSamples,
+                samples.Count,
                 header,
                 energy,
                 weighingTexts,
@@ -530,10 +548,14 @@ public sealed partial class DataExportService
     /// 且周期 6~10 的列不在内、行范围也超出实际数据区（16~41 行）。这里：
     /// 1) 把已有 5 个系列的 X 范围改为位置列、Y 范围改为移动阻力列（第 16~41 行）；
     /// 2) 为周期 6~10（若有数据）按同样样式复制并追加 5 个系列，系列名「周期N移动阻力」；
+    ///    新系列必须插在 &lt;c:dLbls&gt;/&lt;c:axId&gt; 之前（scatterChart 的子元素顺序为
+    ///    ser* → dLbls? → axId → axId，追加到末尾不符合 OOXML schema，Excel 打开会提示修复）；
     /// 3) 实际周期少于 5 时移除多余系列，避免引用空数据；
-    /// 4) 坐标轴范围原样写死为 位置 0~700、纵轴 600~2400，会把真实数据裁掉，
+    /// 4) 10 个周期使用 10 种互不相同的颜色 + 标记，不再每 5 个周期循环；
+    /// 5) 坐标轴范围原样写死为 位置 0~700、纵轴 600~2400，会把真实数据裁掉，
     ///    这里改为按实际数据范围取整得到的范围与刻度；
-    /// 5) 图表旁的纵轴文字由「功率（W）」改为「移动阻力（N）」。
+    /// 6) 图例原先覆盖在绘图区右侧（overlay=1，宽 11%）只能放下 5 条，改为底部横排且不覆盖；
+    /// 7) 图表标题为「移动阻力曲线」，图表旁文本框由「功率（W）」改为「移动阻力（N）」。
     /// </summary>
     private static void UpdateChartRanges(
         WorkbookPart workbookPart,
@@ -571,8 +593,11 @@ public sealed partial class DataExportService
             return;
         }
 
-        // 模板系列的颜色/标记按 5 个周期循环复用
         var templateSeries = seriesElements.ToList();
+        var seriesAnchor = scatterChart
+            .Elements()
+            .FirstOrDefault(e =>
+                e is DocumentFormat.OpenXml.Drawing.Charts.DataLabels or DocumentFormat.OpenXml.Drawing.Charts.AxisId);
         for (var i = 0; i < seriesCount; i++)
         {
             DocumentFormat.OpenXml.Drawing.Charts.ScatterChartSeries series;
@@ -583,24 +608,14 @@ public sealed partial class DataExportService
             else
             {
                 series = (DocumentFormat.OpenXml.Drawing.Charts.ScatterChartSeries)templateSeries[i % templateSeries.Count].CloneNode(true);
-                var idx = series.GetFirstChild<DocumentFormat.OpenXml.Drawing.Charts.Index>();
-                if (idx is not null)
+                if (seriesAnchor is not null)
                 {
-                    idx.Val = (uint)i;
+                    scatterChart.InsertBefore(series, seriesAnchor);
                 }
-
-                var order = series.GetFirstChild<DocumentFormat.OpenXml.Drawing.Charts.Order>();
-                if (order is not null)
+                else
                 {
-                    order.Val = (uint)i;
+                    scatterChart.AppendChild(series);
                 }
-
-                series.GetFirstChild<DocumentFormat.OpenXml.Drawing.Charts.SeriesText>()?.Remove();
-                series.InsertAfter(
-                    new DocumentFormat.OpenXml.Drawing.Charts.SeriesText(
-                        new DocumentFormat.OpenXml.Drawing.Charts.NumericValue($"周期{i + 1}移动阻力")),
-                    series.GetFirstChild<DocumentFormat.OpenXml.Drawing.Charts.Order>());
-                scatterChart.AppendChild(series);
             }
 
             // 模板中前两个系列的 idx/order 写反（周期1 为 idx=1、周期2 为 idx=0），这里统一为顺序值
@@ -621,26 +636,24 @@ public sealed partial class DataExportService
             if (seriesText is not null)
             {
                 seriesText.Remove();
-                var orderAnchor = series.GetFirstChild<DocumentFormat.OpenXml.Drawing.Charts.Order>();
-                var newSeriesText = new DocumentFormat.OpenXml.Drawing.Charts.SeriesText(
-                    new DocumentFormat.OpenXml.Drawing.Charts.NumericValue($"周期{i + 1}移动阻力"));
-                if (orderAnchor is not null)
-                {
-                    series.InsertAfter(newSeriesText, orderAnchor);
-                }
-                else
-                {
-                    var indexAnchor = series.GetFirstChild<DocumentFormat.OpenXml.Drawing.Charts.Index>();
-                    if (indexAnchor is not null)
-                    {
-                        series.InsertAfter(newSeriesText, indexAnchor);
-                    }
-                    else
-                    {
-                        series.PrependChild(newSeriesText);
-                    }
-                }
             }
+
+            var seriesTitle = new DocumentFormat.OpenXml.Drawing.Charts.SeriesText(
+                new DocumentFormat.OpenXml.Drawing.Charts.NumericValue($"周期{i + 1}移动阻力"));
+            if (orderElement is not null)
+            {
+                series.InsertAfter(seriesTitle, orderElement);
+            }
+            else if (idxElement is not null)
+            {
+                series.InsertAfter(seriesTitle, idxElement);
+            }
+            else
+            {
+                series.PrependChild(seriesTitle);
+            }
+
+            ApplySeriesStyle(series, i);
 
             var xFormula = series.GetFirstChild<DocumentFormat.OpenXml.Drawing.Charts.XValues>()?.NumberReference?.Formula;
             var yFormula = series.GetFirstChild<DocumentFormat.OpenXml.Drawing.Charts.YValues>()?.NumberReference?.Formula;
@@ -661,7 +674,309 @@ public sealed partial class DataExportService
         }
 
         UpdateChartAxes(chartPart, cycleGroups);
+        UpdateChartLegend(chartPart);
+        UpdateChartTitle(chartPart);
         UpdateChartAxisLabels(chartPart);
+        ApplyChartAxisGridlineColors(chartPart);
+        NormalizeChartDataLabels(scatterChart);
+    }
+
+    /// <summary>
+    /// 模板 scatterChart 的 &lt;c:dLbls&gt; 子元素顺序不符合 CT_DLbls 的 schema 顺序
+    /// （showBubbleSize 在最前），Excel 打开时可能提示需要修复。这里按 schema 顺序重排：
+    /// showLegendKey → showVal → showCatName → showSerName → showPercent → showBubbleSize。
+    /// </summary>
+    private static void NormalizeChartDataLabels(
+        DocumentFormat.OpenXml.Drawing.Charts.ScatterChart scatterChart)
+    {
+        var dataLabels = scatterChart.GetFirstChild<DocumentFormat.OpenXml.Drawing.Charts.DataLabels>();
+        if (dataLabels is null)
+        {
+            return;
+        }
+
+        var orderedChildren = dataLabels.ChildElements.ToList();
+        dataLabels.RemoveAllChildren();
+        foreach (var element in orderedChildren
+                     .OrderBy(e => GetDataLabelSortOrder(e)))
+        {
+            dataLabels.AppendChild(element);
+        }
+    }
+
+    private static int GetDataLabelSortOrder(OpenXmlElement element) => element switch
+    {
+        DocumentFormat.OpenXml.Drawing.Charts.ShowLegendKey => 0,
+        DocumentFormat.OpenXml.Drawing.Charts.ShowValue => 1,
+        DocumentFormat.OpenXml.Drawing.Charts.ShowCategoryName => 2,
+        DocumentFormat.OpenXml.Drawing.Charts.ShowSeriesName => 3,
+        DocumentFormat.OpenXml.Drawing.Charts.ShowPercent => 4,
+        DocumentFormat.OpenXml.Drawing.Charts.ShowBubbleSize => 5,
+        DocumentFormat.OpenXml.Drawing.Charts.Separator => 6,
+        DocumentFormat.OpenXml.Drawing.Charts.ShowLeaderLines => 7,
+        DocumentFormat.OpenXml.Drawing.Charts.LeaderLines => 8,
+        _ => 9
+    };
+
+    /// <summary>
+    /// 模板图表的坐标轴主要网格线为粉色（FF99CC），与黑色/彩色曲线混在一起不易分辨，
+    /// 这里统一改为浅灰色网格线，并去掉图表外框的白色描边之外不做其他改动。
+    /// 同时把坐标轴刻度文字由 12pt 加粗缩小为 9pt，10 个周期时图面更清爽。
+    /// </summary>
+    private static void ApplyChartAxisGridlineColors(ChartPart chartPart)
+    {
+        if (chartPart.ChartSpace is null)
+        {
+            return;
+        }
+
+        foreach (var valueAxis in chartPart.ChartSpace.Descendants<DocumentFormat.OpenXml.Drawing.Charts.ValueAxis>())
+        {
+            var gridlines = valueAxis.GetFirstChild<DocumentFormat.OpenXml.Drawing.Charts.MajorGridlines>();
+            var outline = gridlines?.GetFirstChild<DocumentFormat.OpenXml.Drawing.Charts.ChartShapeProperties>()
+                ?.GetFirstChild<DocumentFormat.OpenXml.Drawing.Outline>();
+            var color = outline?.GetFirstChild<DocumentFormat.OpenXml.Drawing.SolidFill>()
+                ?.GetFirstChild<DocumentFormat.OpenXml.Drawing.RgbColorModelHex>();
+            if (color is not null)
+            {
+                color.Val = "D9D9D9";
+                if (outline is not null)
+                {
+                    outline.Width = 6350;
+                }
+            }
+
+            var defRPr = valueAxis.GetFirstChild<DocumentFormat.OpenXml.Drawing.Charts.TextProperties>()?
+                .Descendants<DocumentFormat.OpenXml.Drawing.DefaultRunProperties>()
+                .FirstOrDefault();
+            if (defRPr is not null)
+            {
+                defRPr.FontSize = 900;
+                defRPr.Bold = false;
+            }
+        }
+
+        var legendDefRPr = chartPart.ChartSpace
+            .Descendants<DocumentFormat.OpenXml.Drawing.Charts.Legend>()
+            .FirstOrDefault()?
+            .Descendants<DocumentFormat.OpenXml.Drawing.DefaultRunProperties>()
+            .FirstOrDefault();
+        if (legendDefRPr is not null)
+        {
+            legendDefRPr.FontSize = 900;
+        }
+    }
+
+    /// <summary>
+    /// 图表系列颜色与标记：10 个周期使用 10 种互不相同的颜色，标记按 6 种形状循环。
+    /// 原模板只有 5 套颜色/标记，周期 6~10 克隆自周期 1~5 后与周期 1~5 完全一样，图例无法区分。
+    /// </summary>
+    private static readonly string[] ChartSeriesColors =
+    {
+        "000000", // 黑
+        "0000FF", // 蓝
+        "E6A700", // 金黄（原纯黄在白色背景上几乎不可见）
+        "00A0A0", // 青
+        "800080", // 紫
+        "E53935", // 红
+        "2E7D32", // 绿
+        "FF6F00", // 橙
+        "6A1B9A", // 深紫
+        "8D6E63"  // 棕
+    };
+
+    private static readonly DocumentFormat.OpenXml.Drawing.Charts.MarkerStyleValues[] ChartMarkerStyles =
+    {
+        DocumentFormat.OpenXml.Drawing.Charts.MarkerStyleValues.Square,
+        DocumentFormat.OpenXml.Drawing.Charts.MarkerStyleValues.Diamond,
+        DocumentFormat.OpenXml.Drawing.Charts.MarkerStyleValues.Triangle,
+        DocumentFormat.OpenXml.Drawing.Charts.MarkerStyleValues.X,
+        DocumentFormat.OpenXml.Drawing.Charts.MarkerStyleValues.Star,
+        DocumentFormat.OpenXml.Drawing.Charts.MarkerStyleValues.Circle
+    };
+
+    private static void ApplySeriesStyle(
+        DocumentFormat.OpenXml.Drawing.Charts.ScatterChartSeries series,
+        int seriesIndex)
+    {
+        var color = ChartSeriesColors[seriesIndex % ChartSeriesColors.Length];
+        var markerStyle = ChartMarkerStyles[seriesIndex % ChartMarkerStyles.Length];
+
+        // 折线颜色
+        var shapeProperties = series.GetFirstChild<DocumentFormat.OpenXml.Drawing.Charts.ChartShapeProperties>();
+        if (shapeProperties is not null)
+        {
+            var outline = shapeProperties.GetFirstChild<DocumentFormat.OpenXml.Drawing.Outline>();
+            if (outline is null)
+            {
+                outline = new DocumentFormat.OpenXml.Drawing.Outline();
+                shapeProperties.AppendChild(outline);
+            }
+
+            outline.RemoveAllChildren();
+            outline.Width = 12700;
+            outline.AppendChild(new DocumentFormat.OpenXml.Drawing.SolidFill(
+                new DocumentFormat.OpenXml.Drawing.RgbColorModelHex { Val = color }));
+            outline.AppendChild(new DocumentFormat.OpenXml.Drawing.PresetDash
+            {
+                Val = DocumentFormat.OpenXml.Drawing.PresetLineDashValues.Solid
+            });
+        }
+
+        // 标记形状与颜色
+        var marker = series.GetFirstChild<DocumentFormat.OpenXml.Drawing.Charts.Marker>();
+        if (marker is null)
+        {
+            marker = new DocumentFormat.OpenXml.Drawing.Charts.Marker();
+            var anchor = (DocumentFormat.OpenXml.OpenXmlElement?)shapeProperties
+                ?? (DocumentFormat.OpenXml.OpenXmlElement?)series.GetFirstChild<DocumentFormat.OpenXml.Drawing.Charts.SeriesText>();
+            if (anchor is not null)
+            {
+                series.InsertAfter(marker, anchor);
+            }
+            else
+            {
+                series.PrependChild(marker);
+            }
+        }
+
+        marker.RemoveAllChildren<DocumentFormat.OpenXml.Drawing.Charts.Symbol>();
+        marker.RemoveAllChildren<DocumentFormat.OpenXml.Drawing.Charts.Size>();
+        marker.RemoveAllChildren<DocumentFormat.OpenXml.Drawing.Charts.ChartShapeProperties>();
+
+        marker.AppendChild(new DocumentFormat.OpenXml.Drawing.Charts.Symbol { Val = markerStyle });
+        marker.AppendChild(new DocumentFormat.OpenXml.Drawing.Charts.Size { Val = 5 });
+
+        var markerShape = new DocumentFormat.OpenXml.Drawing.Charts.ChartShapeProperties();
+        markerShape.AppendChild(new DocumentFormat.OpenXml.Drawing.PresetGeometry
+        {
+            Preset = DocumentFormat.OpenXml.Drawing.ShapeTypeValues.Rectangle
+        });
+        markerShape.AppendChild(new DocumentFormat.OpenXml.Drawing.SolidFill(
+            new DocumentFormat.OpenXml.Drawing.RgbColorModelHex { Val = color }));
+        markerShape.AppendChild(new DocumentFormat.OpenXml.Drawing.Outline(
+            new DocumentFormat.OpenXml.Drawing.SolidFill(
+                new DocumentFormat.OpenXml.Drawing.RgbColorModelHex { Val = color })));
+        marker.AppendChild(markerShape);
+    }
+
+    /// <summary>
+    /// 图例原先 overlay=1 且手工布局在右侧 88.8% 处、宽 11%、高 31%，只能放下约 5 条，
+    /// 10 个周期时图例互相重叠/截断。改为底部横排、非覆盖，由 Excel 自动布局。
+    /// </summary>
+    private static void UpdateChartLegend(ChartPart chartPart)
+    {
+        var chart = chartPart.ChartSpace?.GetFirstChild<DocumentFormat.OpenXml.Drawing.Charts.Chart>();
+        if (chart is null)
+        {
+            return;
+        }
+
+        var legend = chart.GetFirstChild<DocumentFormat.OpenXml.Drawing.Charts.Legend>();
+        if (legend is null)
+        {
+            legend = new DocumentFormat.OpenXml.Drawing.Charts.Legend();
+            var anchor = chart.GetFirstChild<DocumentFormat.OpenXml.Drawing.Charts.PlotVisibleOnly>()
+                ?? (DocumentFormat.OpenXml.OpenXmlElement?)chart.GetFirstChild<DocumentFormat.OpenXml.Drawing.Charts.DisplayBlanksAs>();
+            if (anchor is not null)
+            {
+                chart.InsertBefore(legend, anchor);
+            }
+            else
+            {
+                chart.AppendChild(legend);
+            }
+        }
+
+        legend.RemoveAllChildren<DocumentFormat.OpenXml.Drawing.Charts.Layout>();
+        legend.RemoveAllChildren<DocumentFormat.OpenXml.Drawing.Charts.LegendPosition>();
+        legend.RemoveAllChildren<DocumentFormat.OpenXml.Drawing.Charts.Overlay>();
+
+        var position = new DocumentFormat.OpenXml.Drawing.Charts.LegendPosition
+        {
+            Val = DocumentFormat.OpenXml.Drawing.Charts.LegendPositionValues.Bottom
+        };
+        legend.PrependChild(position);
+        // CT_Legend 的子元素顺序：legendPos?
+        // , legendEntry*, layout?
+        // , overlay?
+        // , spPr?
+        // , txPr?
+        // , extLst?
+        // overlay 必须位于 txPr 之前
+        var overlay = new DocumentFormat.OpenXml.Drawing.Charts.Overlay { Val = false };
+        var textProperties = legend.GetFirstChild<DocumentFormat.OpenXml.Drawing.Charts.TextProperties>();
+        if (textProperties is not null)
+        {
+            legend.InsertBefore(overlay, textProperties);
+        }
+        else
+        {
+            legend.AppendChild(overlay);
+        }
+    }
+
+    /// <summary>为图表添加标题「移动阻力曲线」（模板图表无标题）。</summary>
+    private static void UpdateChartTitle(ChartPart chartPart)
+    {
+        var chart = chartPart.ChartSpace?.GetFirstChild<DocumentFormat.OpenXml.Drawing.Charts.Chart>();
+        if (chart is null)
+        {
+            return;
+        }
+
+        const string titleText = "移动阻力曲线";
+        var title = chart.GetFirstChild<DocumentFormat.OpenXml.Drawing.Charts.Title>();
+        if (title is null)
+        {
+            title = new DocumentFormat.OpenXml.Drawing.Charts.Title();
+            // chart 的子元素顺序：title? → autoTitleDeleted? → pivotFormats? → view3D? → floor? → sideWall? → backWall? → plotArea，标题必须在 plotArea 之前
+            var plotArea = chart.GetFirstChild<DocumentFormat.OpenXml.Drawing.Charts.PlotArea>();
+            if (plotArea is not null)
+            {
+                chart.InsertBefore(title, plotArea);
+            }
+            else
+            {
+                chart.PrependChild(title);
+            }
+        }
+
+        title.RemoveAllChildren();
+        var chartText = new DocumentFormat.OpenXml.Drawing.Charts.ChartText();
+        var richText = new DocumentFormat.OpenXml.Drawing.Charts.RichText();
+        var paragraph = new DocumentFormat.OpenXml.Drawing.Paragraph();
+        var paragraphProperties = new DocumentFormat.OpenXml.Drawing.ParagraphProperties(
+            new DocumentFormat.OpenXml.Drawing.DefaultRunProperties
+            {
+                FontSize = 1200,
+                Bold = true
+            });
+        paragraph.AppendChild(paragraphProperties);
+        var run = new DocumentFormat.OpenXml.Drawing.Run();
+        run.AppendChild(new DocumentFormat.OpenXml.Drawing.RunProperties
+        {
+            Language = "zh-CN",
+            FontSize = 1200,
+            Bold = true
+        });
+        run.AppendChild(new DocumentFormat.OpenXml.Drawing.Text(titleText));
+        paragraph.AppendChild(run);
+        richText.AppendChild(new DocumentFormat.OpenXml.Drawing.BodyProperties());
+        richText.AppendChild(new DocumentFormat.OpenXml.Drawing.ListStyle());
+        richText.AppendChild(paragraph);
+        chartText.AppendChild(richText);
+        title.AppendChild(chartText);
+        title.AppendChild(new DocumentFormat.OpenXml.Drawing.Charts.Overlay { Val = false });
+
+        var autoTitleDeleted = chart.GetFirstChild<DocumentFormat.OpenXml.Drawing.Charts.AutoTitleDeleted>();
+        if (autoTitleDeleted is null)
+        {
+            autoTitleDeleted = new DocumentFormat.OpenXml.Drawing.Charts.AutoTitleDeleted();
+            chart.InsertAfter(autoTitleDeleted, title);
+        }
+
+        autoTitleDeleted.Val = false;
     }
 
     /// <summary>
@@ -952,7 +1267,7 @@ public sealed partial class DataExportService
         var values = new Dictionary<string, string>
         {
             ["R2"] = session.SessionName,
-            ["R3"] = string.Empty,
+            ["R3"] = "—",
             ["R4"] = "实验室",
             ["R5"] = GetTestModeDisplayName(session.TestMode),
             ["R6"] = "OP001",
@@ -1070,6 +1385,38 @@ public sealed partial class DataExportService
             "L45",
             energy.UnitEnergyConsumption.ToString("F2", CultureInfo.InvariantCulture));
 
+        // 周期数超过 5 时，模板只有「累计时间1~5 / 平均功率1~5」五组位置，
+        // 在右侧空白区（V43:AO43）加一条说明，避免误以为总计只统计了前 5 个周期。
+        if (cycleGroups.Count > TemplateCycleCount && writer.Worksheet is { } worksheet)
+        {
+            const string note =
+                "注：累计时间1~5 / 平均功率1~5 仅列前 5 个周期；吸灰总时间、平均功率、平均单位能耗按全部周期计算。";
+            var mergeCells = worksheet.GetFirstChild<MergeCells>();
+            if (mergeCells is not null)
+            {
+                const string noteMergeRef = "V43:AO43";
+                if (!mergeCells.Elements<MergeCell>()
+                        .Any(m => string.Equals(m.Reference?.Value, noteMergeRef, StringComparison.OrdinalIgnoreCase)))
+                {
+                    mergeCells.Append(new MergeCell { Reference = noteMergeRef });
+                    mergeCells.Count = (uint)mergeCells.Elements<MergeCell>().Count();
+                }
+            }
+
+            writer.SetCell("V43", note);
+
+            var noteMergeRef44 = "V44:AO44";
+            if (mergeCells is not null &&
+                !mergeCells.Elements<MergeCell>()
+                    .Any(m => string.Equals(m.Reference?.Value, noteMergeRef44, StringComparison.OrdinalIgnoreCase)))
+            {
+                mergeCells.Append(new MergeCell { Reference = noteMergeRef44 });
+                mergeCells.Count = (uint)mergeCells.Elements<MergeCell>().Count();
+            }
+
+            writer.SetCell("V44", $"共 {cycleGroups.Count} 个周期；各周期全部采样点见「原始数据明细」工作表。");
+        }
+
         var (dustWeight, binEmpty, binAfter) = ResolveWeighingResults(session, samples);
         var calculation = DustCleaningCalculator.Calculate(
             session.TestMode,
@@ -1157,6 +1504,183 @@ public sealed partial class DataExportService
         return (dustWeight, binEmpty, binAfter);
     }
 
+    /// <summary>
+    /// 主表打印/浏览布局收尾：
+    /// 1) 冻结第 16 行以上的表头区（数据区从第 16 行开始，滚动时保持标题、程序信息、电参数和周期表头可见）；
+    /// 2) 打印标题行固定为第 1~15 行，跨页时重复表头；打印页脚居中显示「表名 · 第 X 页 / 共 Y 页」；
+    /// 3) 图表区（第 48 行起）在模板中沿用 24.95 的行高，改为紧凑行高，减少图表上下空白；
+    /// 4) 打印设置：A4 纵向、按宽度缩放到 1 页、水平居中。
+    /// </summary>
+    private static void ApplyMainSheetLayout(Worksheet worksheet, TestSessionSummary session, int cycleCount)
+    {
+        // 1) 冻结窗格：A16 以上冻结（前 15 行）
+        var sheetViews = worksheet.GetFirstChild<SheetViews>();
+        if (sheetViews is null)
+        {
+            sheetViews = new SheetViews();
+            var anchor = worksheet.GetFirstChild<SheetFormatProperties>()
+                ?? (OpenXmlElement?)worksheet.GetFirstChild<Columns>()
+                ?? worksheet.GetFirstChild<SheetData>();
+            if (anchor is not null)
+            {
+                worksheet.InsertBefore(sheetViews, anchor);
+            }
+            else
+            {
+                worksheet.PrependChild(sheetViews);
+            }
+        }
+
+        var sheetView = sheetViews.GetFirstChild<SheetView>();
+        if (sheetView is null)
+        {
+            sheetView = new SheetView { WorkbookViewId = 0u };
+            sheetViews.AppendChild(sheetView);
+        }
+
+        sheetView.RemoveAllChildren<Pane>();
+        // 关闭网格线：报表类工作表有完整边框，网格线会干扰阅读
+        sheetView.ShowGridLines = false;
+        var pane = new Pane
+        {
+            VerticalSplit = (double)(TemplateCycleRowStart - 1),
+            TopLeftCell = $"A{TemplateCycleRowStart}",
+            ActivePane = PaneValues.BottomLeft,
+            State = PaneStateValues.Frozen
+        };
+        sheetView.PrependChild(pane);
+
+        // 2) 打印标题行（第 1~15 行，即周期表头所在行）与页眉页脚
+        var workbookPart = worksheet.WorksheetPart?.GetParentParts().OfType<WorkbookPart>().FirstOrDefault();
+        EnsurePrintTitleRows(workbookPart, session.SessionName, TemplateCycleRowStart - 1);
+
+        var headerFooter = worksheet.GetFirstChild<HeaderFooter>();
+        if (headerFooter is null)
+        {
+            headerFooter = new HeaderFooter();
+            var anchor = worksheet.GetFirstChild<PageSetup>()
+                ?? (OpenXmlElement?)worksheet.GetFirstChild<PageMargins>();
+            if (anchor is not null)
+            {
+                worksheet.InsertAfter(headerFooter, anchor);
+            }
+            else
+            {
+                worksheet.AppendChild(headerFooter);
+            }
+        }
+
+        headerFooter.OddFooter = new OddFooter(
+            $"&C&8{SanitizeHeaderFooterText(session.SessionName)}     第 &P 页 / 共 &N 页");
+        headerFooter.ScaleWithDoc = true;
+        headerFooter.AlignWithMargins = false;
+
+        // 3) 图表区行高收紧（模板默认 24.95，图表在第 48~69 行左右，过高的行会把图表拉得很长）
+        var sheetData = worksheet.GetFirstChild<SheetData>();
+        if (sheetData is not null)
+        {
+            const double chartAreaRowHeight = 15.0;
+            foreach (var row in sheetData.Elements<Row>())
+            {
+                var rowIndex = row.RowIndex?.Value ?? 0u;
+                if (rowIndex >= 48)
+                {
+                    row.Height = chartAreaRowHeight;
+                    row.CustomHeight = true;
+                }
+            }
+        }
+
+        // 4) 打印设置：A4 纵向、按宽度缩放到 1 页、水平居中
+        var pageSetup = worksheet.GetFirstChild<PageSetup>();
+        if (pageSetup is not null)
+        {
+            pageSetup.Orientation = OrientationValues.Portrait;
+            pageSetup.FitToWidth = 1u;
+            pageSetup.FitToHeight = 1u;
+        }
+
+        var printOptions = worksheet.GetFirstChild<PrintOptions>();
+        if (printOptions is null)
+        {
+            printOptions = new PrintOptions();
+            var anchor = (OpenXmlElement?)worksheet.GetFirstChild<PageMargins>()
+                ?? (OpenXmlElement?)pageSetup;
+            if (anchor is not null)
+            {
+                worksheet.InsertBefore(printOptions, anchor);
+            }
+            else
+            {
+                worksheet.AppendChild(printOptions);
+            }
+        }
+
+        printOptions.HorizontalCentered = true;
+    }
+
+    private static string SanitizeHeaderFooterText(string? text) =>
+        string.IsNullOrEmpty(text)
+            ? string.Empty
+            : text.Replace("&", "&&", StringComparison.Ordinal)
+                .Replace("<", string.Empty, StringComparison.Ordinal)
+                .Replace(">", string.Empty, StringComparison.Ordinal);
+
+    /// <summary>写入工作簿的 _xlnm.Print_Titles 定义名称（按工作表名定位 localSheetId）。</summary>
+    private static void EnsurePrintTitleRows(WorkbookPart? workbookPart, string? sheetName, int lastTitleRow)
+    {
+        if (workbookPart?.Workbook is null || string.IsNullOrWhiteSpace(sheetName) || lastTitleRow <= 0)
+        {
+            return;
+        }
+
+        var sheets = workbookPart.Workbook.Sheets?.Elements<Sheet>().ToList();
+        if (sheets is null)
+        {
+            return;
+        }
+
+        var sheetIndex = sheets.FindIndex(s => string.Equals(s.Name?.Value, sheetName, StringComparison.Ordinal));
+        if (sheetIndex < 0)
+        {
+            return;
+        }
+
+        var definedNames = workbookPart.Workbook.DefinedNames;
+        if (definedNames is null)
+        {
+            definedNames = new DefinedNames();
+            // definedNames 必须位于 sheets 之后、calcPr 之前
+            var calcPr = workbookPart.Workbook.GetFirstChild<CalculationProperties>();
+            if (calcPr is not null)
+            {
+                workbookPart.Workbook.InsertBefore(definedNames, calcPr);
+            }
+            else
+            {
+                workbookPart.Workbook.AppendChild(definedNames);
+            }
+        }
+
+        var escapedName = sheetName.Contains(' ', StringComparison.Ordinal) || sheetName.Contains('\'', StringComparison.Ordinal)
+            ? $"'{sheetName.Replace("'", "''", StringComparison.Ordinal)}'"
+            : sheetName;
+        var printTitles = definedNames.Elements<DefinedName>()
+            .FirstOrDefault(d => string.Equals(d.Name?.Value, "_xlnm.Print_Titles", StringComparison.OrdinalIgnoreCase) &&
+                                  d.LocalSheetId?.Value == (uint)sheetIndex);
+        if (printTitles is null)
+        {
+            printTitles = new DefinedName
+            {
+                Name = "_xlnm.Print_Titles",
+                LocalSheetId = (uint)sheetIndex
+            };
+            definedNames.AppendChild(printTitles);
+        }
+
+        printTitles.Text = $"{escapedName}!$1:${lastTitleRow}";
+    }
+
     private static void FillRawDetailsSheet(
         WorksheetPart worksheetPart,
         TestSessionSummary session,
@@ -1196,6 +1720,8 @@ public sealed partial class DataExportService
             ?? throw new InvalidOperationException("Excel 明细表未关联工作簿。");
         var headerStyleIndex = ResolveDetailStyleIndex(workbookPart, isHeader: true);
         var bodyStyleIndex = ResolveDetailStyleIndex(workbookPart, isHeader: false);
+        var dateTimeStyleIndex = ResolveDetailStyleIndex(workbookPart, isHeader: false, numberFormatCode: "yyyy-mm-dd hh:mm:ss.000");
+        var twoDecimalStyleIndex = ResolveDetailStyleIndex(workbookPart, isHeader: false, numberFormatCode: "0.00");
         for (var col = 0; col < headers.Length; col++)
         {
             writer.SetCell($"{ColumnFromNumber(col + 1)}1", headers[col], headerStyleIndex);
@@ -1209,7 +1735,8 @@ public sealed partial class DataExportService
             var s = samples[i];
             writer.SetCell($"A{row}", s.SampleIndex.ToString(CultureInfo.InvariantCulture), bodyStyleIndex);
             writer.SetCell($"B{row}", s.CycleNumber.ToString(CultureInfo.InvariantCulture), bodyStyleIndex);
-            writer.SetCell($"C{row}", s.Timestamp.ToString("yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture), bodyStyleIndex);
+            // 采集时间写成真正的日期时间数值（带 yyyy-mm-dd hh:mm:ss.000 格式），可排序/筛选/计算，而不是文本
+            writer.SetDateTimeCell($"C{row}", s.Timestamp, dateTimeStyleIndex);
             writer.SetCell($"D{row}", s.CycleElapsedMs.ToString("F1", CultureInfo.InvariantCulture), bodyStyleIndex);
             writer.SetCell($"E{row}", s.TriggerValue.ToString(CultureInfo.InvariantCulture), bodyStyleIndex);
             writer.SetCell($"F{row}", s.Distance.ToString(CultureInfo.InvariantCulture), bodyStyleIndex);
@@ -1221,10 +1748,97 @@ public sealed partial class DataExportService
             writer.SetCell($"L{row}", Math.Round(s.Current, 4).ToString(CultureInfo.InvariantCulture), bodyStyleIndex);
             writer.SetCell($"M{row}", Math.Round(s.Power, 4).ToString(CultureInfo.InvariantCulture), bodyStyleIndex);
             writer.SetCell($"N{row}", Math.Round(s.ScaleWeight, 4).ToString(CultureInfo.InvariantCulture), bodyStyleIndex);
-            writer.SetCell($"O{row}", weighingTexts[0], bodyStyleIndex);
-            writer.SetCell($"P{row}", weighingTexts[1], bodyStyleIndex);
-            writer.SetCell($"Q{row}", weighingTexts[2], bodyStyleIndex);
+            // 三次称重结果：写成数值并固定 2 位小数显示（407.8 显示为 407.80），便于后续在 Excel 中计算
+            writer.SetCell($"O{row}", weighingTexts[0], twoDecimalStyleIndex);
+            writer.SetCell($"P{row}", weighingTexts[1], twoDecimalStyleIndex);
+            writer.SetCell($"Q{row}", weighingTexts[2], twoDecimalStyleIndex);
         }
+
+        // 明细表布局：冻结表头、表头自动筛选、表头行高、打印设置
+        var worksheet = worksheetPart.Worksheet;
+        var sheetViews = worksheet.GetFirstChild<SheetViews>();
+        var sheetView = sheetViews?.GetFirstChild<SheetView>();
+        if (sheetView is not null)
+        {
+            sheetView.RemoveAllChildren<Pane>();
+            sheetView.PrependChild(new Pane
+            {
+                VerticalSplit = 1d,
+                TopLeftCell = "A2",
+                ActivePane = PaneValues.BottomLeft,
+                State = PaneStateValues.Frozen
+            });
+            sheetView.ShowGridLines = false;
+            var selection = sheetView.GetFirstChild<Selection>();
+            if (selection is not null)
+            {
+                selection.ActiveCell = "A2";
+                selection.SequenceOfReferences = new ListValue<StringValue> { InnerText = "A2" };
+            }
+        }
+
+        var autoFilter = worksheet.GetFirstChild<AutoFilter>();
+        if (autoFilter is null)
+        {
+            autoFilter = new AutoFilter
+            {
+                Reference = $"A1:{ColumnFromNumber(headers.Length)}{Math.Max(1, samples.Count + 1)}"
+            };
+            // AutoFilter 必须位于 sheetData 之后、mergeCells/printOptions 之前
+            var anchor = (OpenXmlElement?)worksheet.GetFirstChild<MergeCells>()
+                ?? (OpenXmlElement?)worksheet.GetFirstChild<ConditionalFormatting>()
+                ?? (OpenXmlElement?)worksheet.GetFirstChild<PrintOptions>()
+                ?? (OpenXmlElement?)worksheet.GetFirstChild<PageMargins>()
+                ?? (OpenXmlElement?)worksheet.GetFirstChild<PageSetup>();
+            if (anchor is not null)
+            {
+                worksheet.InsertBefore(autoFilter, anchor);
+            }
+            else
+            {
+                worksheet.AppendChild(autoFilter);
+            }
+        }
+        else
+        {
+            autoFilter.Reference = $"A1:{ColumnFromNumber(headers.Length)}{Math.Max(1, samples.Count + 1)}";
+        }
+
+        // 表头行高略高，避免表头文字（如「本次相对时间 (ms)」）被压扁
+        var sheetData = worksheet.GetFirstChild<SheetData>();
+        var headerRow = sheetData?.Elements<Row>().FirstOrDefault(r => r.RowIndex?.Value == 1u);
+        if (headerRow is not null)
+        {
+            headerRow.Height = 30d;
+            headerRow.CustomHeight = true;
+        }
+
+        // 打印设置：横向、按宽度缩放到 1 页、重复表头行
+        var pageSetup = worksheet.GetFirstChild<PageSetup>();
+        if (pageSetup is null)
+        {
+            pageSetup = new PageSetup();
+            worksheet.AppendChild(pageSetup);
+        }
+
+        pageSetup.Orientation = OrientationValues.Landscape;
+        pageSetup.PaperSize = 9u;
+        pageSetup.FitToWidth = 1u;
+        pageSetup.FitToHeight = 0u;
+
+        if (worksheet.GetFirstChild<SheetProperties>() is { } sheetPr)
+        {
+            var pageSetUpPr = sheetPr.GetFirstChild<PageSetupProperties>();
+            if (pageSetUpPr is null)
+            {
+                pageSetUpPr = new PageSetupProperties();
+                sheetPr.AppendChild(pageSetUpPr);
+            }
+
+            pageSetUpPr.FitToPage = true;
+        }
+
+        EnsurePrintTitleRows(workbookPart, DetailSheetName, 1);
     }
 
     private static string GetTestModeDisplayName(TestMode mode) => mode switch
@@ -1358,7 +1972,7 @@ public sealed partial class DataExportService
         return (uint)cellFormatsList.Count;
     }
 
-    private static uint ResolveDetailStyleIndex(WorkbookPart workbookPart, bool isHeader)
+    private static uint ResolveDetailStyleIndex(WorkbookPart workbookPart, bool isHeader, string? numberFormatCode = null)
     {
         var stylesPart = workbookPart.WorkbookStylesPart;
         if (stylesPart?.Stylesheet is null)
@@ -1371,12 +1985,49 @@ public sealed partial class DataExportService
         var fills = stylesheet.Fills ??= new Fills();
         var borders = stylesheet.Borders ??= new Borders();
         var cellFormats = stylesheet.CellFormats ??= new CellFormats();
+        var numFmtId = numberFormatCode is null ? 0u : GetOrCreateNumberFormat(stylesheet, numberFormatCode);
         return EnsureDetailStyle(
             fonts,
             fills,
             borders,
             cellFormats,
-            isHeader);
+            isHeader,
+            numFmtId);
+    }
+
+    /// <summary>获取或创建自定义数字格式，返回 numFmtId（从 200 起避开内置格式）。</summary>
+    private static uint GetOrCreateNumberFormat(Stylesheet stylesheet, string formatCode)
+    {
+        var numberingFormats = stylesheet.NumberingFormats;
+        if (numberingFormats is null)
+        {
+            numberingFormats = new NumberingFormats();
+            stylesheet.InsertAt(numberingFormats, 0);
+        }
+
+        var existing = numberingFormats.Elements<NumberingFormat>()
+            .FirstOrDefault(n => string.Equals(n.FormatCode?.Value, formatCode, StringComparison.Ordinal));
+        if (existing is not null)
+        {
+            return existing.NumberFormatId?.Value ?? 200u;
+        }
+
+        var usedIds = numberingFormats.Elements<NumberingFormat>()
+            .Select(n => n.NumberFormatId?.Value ?? 0u)
+            .ToHashSet();
+        var newId = 200u;
+        while (usedIds.Contains(newId))
+        {
+            newId++;
+        }
+
+        numberingFormats.AppendChild(new NumberingFormat
+        {
+            NumberFormatId = newId,
+            FormatCode = formatCode
+        });
+        numberingFormats.Count = (uint)numberingFormats.Elements<NumberingFormat>().Count();
+        return newId;
     }
 
     private static uint EnsureDetailStyle(
@@ -1384,18 +2035,19 @@ public sealed partial class DataExportService
         Fills fills,
         Borders borders,
         CellFormats cellFormats,
-        bool isHeader)
+        bool isHeader,
+        uint numFmtId = 0u)
     {
-        // 细灰色边框（hex 999999），表头浅灰底（F2F2F2）
-        const string borderColor = "999999";
-        const string headerFillColor = "F2F2F2";
+        // 细灰色边框（ARGB hex FF999999），表头浅灰底（FFF2F2F2）
+        // 注意：OOXML 的 ST_HexColor 要求带 Alpha 的 8 位 ARGB，6 位写法（如 "999999"）不符合 schema
+        const string borderColor = "FF999999";
+        const string headerFillColor = "FFF2F2F2";
         const string fontName = "宋体";
         const double fontSize = 10d;
 
         var fontId = GetOrCreateFont(fonts, fontName, fontSize, isHeader);
         var fillId = isHeader ? GetOrCreateFill(fills, headerFillColor) : 0u;
         var borderId = GetOrCreateBorder(borders, borderColor);
-        const uint numFmtId = 0u;
 
         var cellFormatsList = cellFormats.Elements<CellFormat>().ToList();
         for (var i = 0; i < cellFormatsList.Count; i++)
@@ -1419,6 +2071,7 @@ public sealed partial class DataExportService
             BorderId = borderId,
             NumberFormatId = numFmtId,
             FormatId = 0,
+            ApplyNumberFormat = numFmtId != 0u,
             ApplyFont = true,
             ApplyFill = true,
             ApplyBorder = true,
@@ -1524,6 +2177,8 @@ public sealed partial class DataExportService
         private readonly SheetData _sheetData;
         private readonly SortedList<uint, Row> _rows = new();
 
+        public Worksheet Worksheet => _worksheet;
+
         public WorksheetWriter(WorksheetPart worksheetPart)
         {
             _worksheet = worksheetPart.Worksheet;
@@ -1547,8 +2202,8 @@ public sealed partial class DataExportService
                 _worksheet.InsertBefore(columns, _sheetData);
             }
 
-            // 明细表各列宽度：采集时间最长，其余按内容长度设置
-            double[] widths = { 8, 9, 24, 16, 8, 10, 10, 10, 9, 12, 12, 12, 12, 13, 13, 13, 14 };
+            // 明细表各列宽度：按表头文字实际显示宽度设置（中文按 2 个字符计），避免表头被截断
+            double[] widths = { 6, 10, 24, 19, 14, 14, 18, 18, 10, 18, 14, 14, 14, 14, 20, 16, 22 };
             for (var col = minColumn; col <= maxColumn; col++)
             {
                 var width = col - 1 < widths.Length ? widths[col - 1] : 14;
@@ -1606,6 +2261,22 @@ public sealed partial class DataExportService
             cell.DataType = double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out _)
                 ? null
                 : CellValues.String;
+        }
+
+        /// <summary>
+        /// 写入真正的日期时间单元格：数值为 OLE 自动化日期序列号（与 Excel 自身保存日期的方式一致），
+        /// 显示格式由单元格数字格式（如 yyyy-mm-dd hh:mm:ss.000）决定，可排序、筛选、计算。
+        /// </summary>
+        public void SetDateTimeCell(string cellReference, DateTime value, uint? styleIndex = null)
+        {
+            var cell = GetOrCreateCell(cellReference);
+            if (styleIndex.HasValue)
+            {
+                cell.StyleIndex = styleIndex.Value;
+            }
+
+            cell.DataType = null;
+            cell.CellValue = new CellValue(value.ToOADate().ToString("R", CultureInfo.InvariantCulture));
         }
 
         private Cell GetOrCreateCell(string cellReference)
