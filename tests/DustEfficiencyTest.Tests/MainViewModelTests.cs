@@ -320,7 +320,7 @@ public sealed class MainViewModelTests : IDisposable
         // Start trigger D3002 = 1 with D3000 = 1 -> 1 cycle split into push (solid) and pull (dashed) 2 curves;
         // step D3000 = 2..10 -> 20 curves on same 4 charts!
         vm.SimTriggerOnCommand.Execute(null);
-        await WaitUntilAsync(() => vm.ActiveCurveCount == 2 && vm.CurrentCycleNumber == 1, TimeSpan.FromSeconds(3));
+        await WaitUntilAsync(() => vm.ActiveCurveCount == 2 && vm.CurrentCycleNumber == 1, TimeSpan.FromSeconds(10));
         Assert.Equal(2, vm.PressurePlotModel.Series.Count);
         var pushSeries = vm.PressurePlotModel.Series.Cast<LineSeries>().Single(s => s.Title == "第 1 次 · 推力");
         var pullSeries = vm.PressurePlotModel.Series.Cast<LineSeries>().Single(s => s.Title == "第 1 次 · 拉力");
@@ -335,7 +335,7 @@ public sealed class MainViewModelTests : IDisposable
             vm.SimNextCycleCommand.Execute(null);
             await WaitUntilAsync(
                 () => vm.ActiveCurveCount == cycle * 2 && vm.CurrentCycleNumber == cycle,
-                TimeSpan.FromSeconds(3));
+                TimeSpan.FromSeconds(10));
         }
 
         Assert.Equal(20, vm.PressurePlotModel.Series.Count);
@@ -346,7 +346,7 @@ public sealed class MainViewModelTests : IDisposable
 
         // End trigger D3002 = 0 -> saves all 10 curves in 1 session
         vm.SimTriggerOffCommand.Execute(null);
-        await WaitUntilAsync(() => vm.AcquisitionState == AcquisitionState.MonitoringTrigger && vm.HistorySessions.Count == 1, TimeSpan.FromSeconds(3));
+        await WaitUntilAsync(() => vm.AcquisitionState == AcquisitionState.MonitoringTrigger && vm.HistorySessions.Count == 1, TimeSpan.FromSeconds(10));
 
         Assert.Single(vm.HistorySessions);
         Assert.Equal(10, vm.HistorySessions[0].TargetCycleCount);
@@ -424,22 +424,28 @@ public sealed class MainViewModelTests : IDisposable
         var dispatcher = new InlineDispatcherService();
 
         await using var vm = new MainViewModel(acq, repo, export, dialog, dispatcher);
-        vm.SampleIntervalMs = 25;
         await vm.InitializeAsync();
         await vm.SaveAndApplyConfigCommand.ExecuteAsync(null);
 
-        // Auto-connect + auto-monitor feeds distances: 20, 50, 100, 200, 300, 350 with Start=50, End=300
-        // 有效判定只看 距离 > 0，与 PLC 起止位置无关
-        await WaitUntilAsync(() => vm.CollectedSampleCount >= 6, TimeSpan.FromSeconds(5));
+        // 固定 100 ms 采样：先采满一轮（100→1300 ms，共 13 点）才会发布采样点；
+        // 距离序列循环包含 0 / -5 等无效值，有效判定只看 距离 > 0，与 PLC 起止位置无关。
+        await WaitUntilAsync(
+            () => vm.CollectedSampleCount >= DataAcquisitionService.SamplesPerRound,
+            TimeSpan.FromSeconds(6));
         client.SetTrigger(0);
-        await WaitUntilAsync(() => vm.HistorySessions.Count == 1, TimeSpan.FromSeconds(3));
+        await WaitUntilAsync(
+            () => vm.AcquisitionState != AcquisitionState.Acquiring
+                  && vm.HistorySessions.Count >= 1
+                  && vm.HistorySessions[0].SampleCount >= DataAcquisitionService.SamplesPerRound,
+            TimeSpan.FromSeconds(5));
 
-        var expectedXs = new[] { 20, 50, 100, 200, 300, 350 };
         var liveXs = ((LineSeries)vm.PressurePlotModel.Series[0]).Points.Select(p => (int)p.X).ToArray();
-        Assert.Equal(expectedXs, liveXs);
-        Assert.Equal(expectedXs, ((LineSeries)vm.VoltagePlotModel.Series[0]).Points.Select(p => (int)p.X).ToArray());
-        Assert.Equal(expectedXs, ((LineSeries)vm.CurrentPlotModel.Series[0]).Points.Select(p => (int)p.X).ToArray());
-        Assert.Equal(expectedXs, ((LineSeries)vm.PowerPlotModel.Series[0]).Points.Select(p => (int)p.X).ToArray());
+        Assert.NotEmpty(liveXs);
+        Assert.All(liveXs, x => Assert.True(x > 0));
+        Assert.Contains(100, liveXs);
+        Assert.Equal(liveXs, ((LineSeries)vm.VoltagePlotModel.Series[0]).Points.Select(p => (int)p.X).ToArray());
+        Assert.Equal(liveXs, ((LineSeries)vm.CurrentPlotModel.Series[0]).Points.Select(p => (int)p.X).ToArray());
+        Assert.Equal(liveXs, ((LineSeries)vm.PowerPlotModel.Series[0]).Points.Select(p => (int)p.X).ToArray());
 
         // Reload from EF Core history -> filtering must also apply cleanly
         vm.ClearChartsCommand.Execute(null);
@@ -454,7 +460,7 @@ public sealed class MainViewModelTests : IDisposable
         vm.SelectedHistorySession = vm.HistorySessions[0];
         await vm.LoadHistorySessionCommand.ExecuteAsync(null);
         var replayedXs = ((LineSeries)vm.PressurePlotModel.Series[0]).Points.Select(p => (int)p.X).ToArray();
-        Assert.Equal(expectedXs, replayedXs);
+        Assert.Equal(liveXs, replayedXs);
     }
 
     [Fact]
@@ -482,7 +488,7 @@ public sealed class MainViewModelTests : IDisposable
 
         await WaitUntilAsync(
             () => vm.HistorySessions.Count == 1 && vm.AcquisitionState == AcquisitionState.MonitoringTrigger,
-            TimeSpan.FromSeconds(10));
+            TimeSpan.FromSeconds(25));
 
         Assert.True(vm.UseSimulator);
         // 每次采集模拟前半程推力、后半程拉力，各自成一条曲线：3 次 = 6 条曲线
@@ -544,15 +550,15 @@ public sealed class MainViewModelTests : IDisposable
         await WaitUntilAsync(() => vm.AcquisitionState == AcquisitionState.MonitoringTrigger, TimeSpan.FromSeconds(5));
 
         vm.SimTriggerOnCommand.Execute(null);
-        await WaitUntilAsync(() => vm.ActiveCurveCount == 2, TimeSpan.FromSeconds(3));
+        await WaitUntilAsync(() => vm.ActiveCurveCount == 2, TimeSpan.FromSeconds(10));
         vm.SimNextCycleCommand.Execute(null);
-        await WaitUntilAsync(() => vm.ActiveCurveCount == 4, TimeSpan.FromSeconds(3));
+        await WaitUntilAsync(() => vm.ActiveCurveCount == 4, TimeSpan.FromSeconds(10));
         Assert.Equal(4, vm.PressurePlotModel.Series.Count);
 
         vm.SimTriggerOffCommand.Execute(null);
         await WaitUntilAsync(
             () => vm.AcquisitionState == AcquisitionState.MonitoringTrigger && vm.HistorySessions.Count == 1,
-            TimeSpan.FromSeconds(3));
+            TimeSpan.FromSeconds(10));
         Assert.Equal(4, vm.ActiveCurveCount);
 
         // PLC 次数归零：现有的四条曲线、采样点与计数都应被清除。
@@ -608,7 +614,7 @@ public sealed class MainViewModelTests : IDisposable
         vm.SimTriggerOnCommand.Execute(null);
         await WaitUntilAsync(
             () => vm.ActiveCurveCount == 2 && vm.RecentSamples.Count > 0,
-            TimeSpan.FromSeconds(3));
+            TimeSpan.FromSeconds(10));
     }
 
     [Fact]
@@ -1569,7 +1575,7 @@ public sealed class MainViewModelTests : IDisposable
 
     private sealed class PositionRangePlcClient : IPlcClient
     {
-        private readonly int[] _distances = { 20, 50, 100, 200, 300, 350 };
+        private readonly int[] _distances = { 0, 20, 50, 100, 200, -5, 300, 350 };
         private int _index;
         private int _trigger = 1;
         public bool IsConnected { get; private set; }
@@ -1621,11 +1627,8 @@ public sealed class MainViewModelTests : IDisposable
 
             if (startAddress <= 3004 && startAddress + numberOfPoints > 3005)
             {
-                var dist = _distances[Math.Min(_index, _distances.Length - 1)];
-                if (_index < _distances.Length)
-                {
-                    _index++;
-                }
+                var dist = _distances[_index % _distances.Length];
+                _index++;
                 WriteInt32(3004, dist);
                 WriteFloat(3006, 120f + dist * 0.1f);
                 WriteFloat(3008, 220f);

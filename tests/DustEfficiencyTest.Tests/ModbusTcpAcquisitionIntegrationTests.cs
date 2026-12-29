@@ -76,7 +76,7 @@ public sealed class ModbusTcpAcquisitionIntegrationTests
                         && samples.Any(s => s.ForceDirection == ForceDirection.Pull);
                 }
             },
-            TimeSpan.FromSeconds(3));
+            TimeSpan.FromSeconds(10));
 
         lock (samples)
         {
@@ -196,7 +196,7 @@ public sealed class ModbusTcpAcquisitionIntegrationTests
                     return samples.Count >= 2;
                 }
             },
-            TimeSpan.FromSeconds(2));
+            TimeSpan.FromSeconds(10));
 
         lock (samples)
         {
@@ -208,7 +208,7 @@ public sealed class ModbusTcpAcquisitionIntegrationTests
         service.ErrorOccurred += (_, msg) => errorTcs.TrySetResult(msg);
         client.SetRawCycleWord(0xFFFF);
 
-        var error = await errorTcs.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        var error = await errorTcs.Task.WaitAsync(TimeSpan.FromSeconds(5));
         Assert.Contains("D3000", error);
         Assert.Equal(AcquisitionState.Error, service.State);
     }
@@ -279,7 +279,7 @@ public sealed class ModbusTcpAcquisitionIntegrationTests
 
             // Start D3002 = 1 and step D3000 from 1 to 10 during acquisition
             WriteInt32(dataStore, 3002, 1, ByteOrder32.CDAB);
-            await startedTcs.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            await startedTcs.Task.WaitAsync(TimeSpan.FromSeconds(10));
 
             for (uint cycle = 1; cycle <= 10; cycle++)
             {
@@ -293,11 +293,12 @@ public sealed class ModbusTcpAcquisitionIntegrationTests
                             return samples.Any(s => s.CycleNumber == cycle);
                         }
                     },
-                    TimeSpan.FromSeconds(3));
+                    // 固定 100ms 采样，每轮 13 点（约 1.3s）才会发布；并行测试下留足余量
+                    TimeSpan.FromSeconds(10));
             }
 
             WriteInt32(dataStore, 3002, 0, ByteOrder32.CDAB);
-            var completed = await completedTcs.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            var completed = await completedTcs.Task.WaitAsync(TimeSpan.FromSeconds(10));
 
             Assert.Equal(1, sessionStartCount);
             Assert.Equal(10, completed.CompletedCycleCount);
@@ -388,16 +389,16 @@ public sealed class ModbusTcpAcquisitionIntegrationTests
 
             // Pulse 1: D3000 = 1
             WriteInt32(dataStore, 3002, 1, ByteOrder32.CDAB);
-            await WaitUntilAsync(() => { lock (samples) { return samples.Any(s => s.CycleNumber == 1); } }, TimeSpan.FromSeconds(2));
+            await WaitUntilAsync(() => { lock (samples) { return samples.Any(s => s.CycleNumber == 1); } }, TimeSpan.FromSeconds(10));
             WriteInt32(dataStore, 3002, 0, ByteOrder32.CDAB);
-            await WaitUntilAsync(() => Volatile.Read(ref sessionCompleteCount) == 1, TimeSpan.FromSeconds(2));
+            await WaitUntilAsync(() => Volatile.Read(ref sessionCompleteCount) == 1, TimeSpan.FromSeconds(10));
 
             // Pulse 2: D3000 = 2 -> resumes same session!
             WriteUInt32(dataStore, 3000, 2, ByteOrder32.CDAB);
             WriteInt32(dataStore, 3002, 1, ByteOrder32.CDAB);
-            await WaitUntilAsync(() => { lock (samples) { return samples.Any(s => s.CycleNumber == 2); } }, TimeSpan.FromSeconds(2));
+            await WaitUntilAsync(() => { lock (samples) { return samples.Any(s => s.CycleNumber == 2); } }, TimeSpan.FromSeconds(10));
             WriteInt32(dataStore, 3002, 0, ByteOrder32.CDAB);
-            await WaitUntilAsync(() => Volatile.Read(ref sessionCompleteCount) == 2, TimeSpan.FromSeconds(2));
+            await WaitUntilAsync(() => Volatile.Read(ref sessionCompleteCount) == 2, TimeSpan.FromSeconds(10));
 
             Assert.Equal(1, sessionStartCount);
             Assert.Equal(1, sessionResumeCount);
@@ -405,9 +406,9 @@ public sealed class ModbusTcpAcquisitionIntegrationTests
             // Pulse 3: D3000 resets to 1 -> starts a brand new session!
             WriteUInt32(dataStore, 3000, 1, ByteOrder32.CDAB);
             WriteInt32(dataStore, 3002, 1, ByteOrder32.CDAB);
-            await WaitUntilAsync(() => Volatile.Read(ref sessionStartCount) == 2, TimeSpan.FromSeconds(2));
+            await WaitUntilAsync(() => Volatile.Read(ref sessionStartCount) == 2, TimeSpan.FromSeconds(10));
             WriteInt32(dataStore, 3002, 0, ByteOrder32.CDAB);
-            await WaitUntilAsync(() => Volatile.Read(ref sessionCompleteCount) == 3, TimeSpan.FromSeconds(2));
+            await WaitUntilAsync(() => Volatile.Read(ref sessionCompleteCount) == 3, TimeSpan.FromSeconds(10));
         }
         finally
         {
@@ -461,7 +462,7 @@ public sealed class ModbusTcpAcquisitionIntegrationTests
                     return samples.Count >= 2;
                 }
             },
-            TimeSpan.FromSeconds(2));
+            TimeSpan.FromSeconds(10));
         Assert.Equal(1, sessionStarts);
 
         // 方向寄存器为 2 时采样点标记为拉力
@@ -473,7 +474,7 @@ public sealed class ModbusTcpAcquisitionIntegrationTests
 
         // Active acquisition: resetting the PLC cycle count to 0 clears old curves and starts a new session.
         client.CycleCount = 0;
-        await WaitUntilAsync(() => Volatile.Read(ref sessionStarts) == 2, TimeSpan.FromSeconds(2));
+        await WaitUntilAsync(() => Volatile.Read(ref sessionStarts) == 2, TimeSpan.FromSeconds(8));
         Assert.Equal(1, Volatile.Read(ref sessionCompleted));
 
         // Staying at 0 must not keep clearing/recreating sessions on every poll.
@@ -483,25 +484,25 @@ public sealed class ModbusTcpAcquisitionIntegrationTests
 
         // Stop the trigger; old curves remain on screen until PLC count resets to 0 while idle.
         client.Trigger = 0;
-        await WaitUntilAsync(() => service.State == AcquisitionState.MonitoringTrigger, TimeSpan.FromSeconds(2));
+        await WaitUntilAsync(() => service.State == AcquisitionState.MonitoringTrigger, TimeSpan.FromSeconds(8));
         client.CycleCount = 1;
         await Task.Delay(80);
 
         client.CycleCount = 0;
-        await WaitUntilAsync(() => Volatile.Read(ref idleResets) == 1, TimeSpan.FromSeconds(2));
+        await WaitUntilAsync(() => Volatile.Read(ref idleResets) == 1, TimeSpan.FromSeconds(8));
         await Task.Delay(150);
         Assert.Equal(1, Volatile.Read(ref idleResets));
 
         // After a new test, resetting the count to 0 while idle clears the curves again.
         client.CycleCount = 2;
         client.Trigger = 1;
-        await WaitUntilAsync(() => Volatile.Read(ref sessionStarts) == 3, TimeSpan.FromSeconds(2));
+        await WaitUntilAsync(() => Volatile.Read(ref sessionStarts) == 3, TimeSpan.FromSeconds(8));
         client.Trigger = 0;
         await WaitUntilAsync(
             () => service.State == AcquisitionState.MonitoringTrigger && Volatile.Read(ref sessionCompleted) == 3,
-            TimeSpan.FromSeconds(2));
+            TimeSpan.FromSeconds(8));
         client.CycleCount = 0;
-        await WaitUntilAsync(() => Volatile.Read(ref idleResets) == 2, TimeSpan.FromSeconds(2));
+        await WaitUntilAsync(() => Volatile.Read(ref idleResets) == 2, TimeSpan.FromSeconds(8));
         await Task.Delay(150);
         Assert.Equal(2, Volatile.Read(ref idleResets));
     }
@@ -541,7 +542,7 @@ public sealed class ModbusTcpAcquisitionIntegrationTests
                     return samples.Count >= 2;
                 }
             },
-            TimeSpan.FromSeconds(2));
+            TimeSpan.FromSeconds(10));
         client.Trigger = 0;
         await WaitUntilAsync(() => service.State == AcquisitionState.MonitoringTrigger, TimeSpan.FromSeconds(2));
 

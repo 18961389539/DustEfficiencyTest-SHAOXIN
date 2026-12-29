@@ -146,7 +146,7 @@ public sealed class DataAcquisitionService : IAsyncDisposable
             _runtime = new RuntimeConfig(snapshot, BuildChannelPlan(snapshot));
             if (_timer is not null)
             {
-                _timer.Period = TimeSpan.FromMilliseconds(Math.Clamp(snapshot.SampleIntervalMs, 20, 60000));
+                _timer.Period = TimeSpan.FromMilliseconds(FixedSampleIntervalMs);
             }
             if (_activeClient is SimulatedPlcClient sim)
             {
@@ -327,7 +327,7 @@ public sealed class DataAcquisitionService : IAsyncDisposable
         ValidateSettings(settings);
 
         _loopCts = new CancellationTokenSource();
-        _timer = new PeriodicTimer(TimeSpan.FromMilliseconds(Math.Clamp(settings.SampleIntervalMs, 20, 60000)));
+        _timer = new PeriodicTimer(TimeSpan.FromMilliseconds(FixedSampleIntervalMs));
         SetState(AcquisitionState.MonitoringTrigger);
         _loopTask = Task.Run(() => RunPollingLoopAsync(_loopCts.Token));
     }
@@ -573,6 +573,21 @@ public sealed class DataAcquisitionService : IAsyncDisposable
         var trackedGeneration = Volatile.Read(ref _sessionGeneration);
         var sessionStopwatch = new Stopwatch();
         var cycleStopwatch = new Stopwatch();
+        // 当前 1300 ms 轮次内尚未提交的采样点；采满一轮（13 点）才发布，
+        // 启动信号=0 时未采满的整轮直接丢弃。
+        var pendingSamples = new List<MeasurementSample>(SamplesPerRound);
+
+        void EmitPendingSamples()
+        {
+            foreach (var pending in pendingSamples)
+            {
+                totalSampleCount++;
+                samplesInCycle++;
+                SampleReceived?.Invoke(this, pending with { SampleIndex = totalSampleCount });
+            }
+
+            pendingSamples.Clear();
+        }
 
         try
         {
@@ -661,6 +676,7 @@ public sealed class DataAcquisitionService : IAsyncDisposable
 
                         cycleActive = true;
                         samplesInCycle = 0;
+                        pendingSamples.Clear();
                         cycleStopwatch.Restart();
                         SetState(AcquisitionState.Acquiring);
 
@@ -669,9 +685,14 @@ public sealed class DataAcquisitionService : IAsyncDisposable
                             CycleNumber = currentCycleNumber,
                             TargetCycleCount = currentCycleNumber
                         });
+
+                        // 检测到启动信号的这一拍视为新一轮时间窗的起点，不采样；首个采样点在本拍之后 100 ms。
+                        continue;
                     }
                     else if (cycleActive && triggerValue == cfg.TriggerStopValue)
                     {
+                        // 启动信号=0：当前 1300 ms 轮次未采满则整轮丢弃（不发布、不落库）。
+                        pendingSamples.Clear();
                         cycleActive = false;
                         cycleStopwatch.Stop();
                         sessionActive = false;
@@ -731,9 +752,12 @@ public sealed class DataAcquisitionService : IAsyncDisposable
                         var resetByZeroCycle = isZeroCycle && !zeroCycleLatched;
                         zeroCycleLatched = isZeroCycle;
                         var effectiveCycle = isZeroCycle ? 1 : reading.RawCycleCount;
+                        var cycleBoundaryThisTick = false;
 
                         if (resetByZeroCycle || effectiveCycle < lastEffectiveCycle)
                         {
+                            // 周期/会话切换：先提交旧周期当前轮次已缓冲的采样点，再关闭旧周期。
+                            EmitPendingSamples();
                             CycleCompleted?.Invoke(this, new AcquisitionCycleCompletedEventArgs
                             {
                                 CycleNumber = currentCycleNumber,
@@ -771,9 +795,11 @@ public sealed class DataAcquisitionService : IAsyncDisposable
                                 CycleNumber = currentCycleNumber,
                                 TargetCycleCount = currentCycleNumber
                             });
+                            cycleBoundaryThisTick = true;
                         }
                         else if (effectiveCycle > lastEffectiveCycle)
                         {
+                            EmitPendingSamples();
                             CycleCompleted?.Invoke(this, new AcquisitionCycleCompletedEventArgs
                             {
                                 CycleNumber = currentCycleNumber,
@@ -793,29 +819,35 @@ public sealed class DataAcquisitionService : IAsyncDisposable
                                 CycleNumber = currentCycleNumber,
                                 TargetCycleCount = currentCycleNumber
                             });
+                            cycleBoundaryThisTick = true;
                         }
 
-                        totalSampleCount++;
-                        samplesInCycle++;
+                        if (!cycleBoundaryThisTick)
+                        {
+                            // 先写入本轮缓冲，待一轮采满（100→1300 ms，共 13 点）后一次性发布；
+                            // 本轮未满即遇到启动信号=0 时缓冲直接丢弃。
+                            pendingSamples.Add(new MeasurementSample(
+                                SampleIndex: 0,
+                                Timestamp: DateTime.Now,
+                                ElapsedMs: Math.Round(sessionStopwatch.Elapsed.TotalMilliseconds, 1),
+                                TriggerValue: triggerValue,
+                                Distance: reading.Distance,
+                                Pressure: reading.Pressure,
+                                Voltage: reading.Voltage,
+                                Current: reading.Current,
+                                Power: reading.Power,
+                                CycleNumber: currentCycleNumber,
+                                CycleElapsedMs: Math.Round(cycleStopwatch.Elapsed.TotalMilliseconds, 1),
+                                ScaleWeight: 0f,
+                                StartPosition: reading.StartPosition,
+                                EndPosition: reading.EndPosition,
+                                ForceDirection: reading.ForceDirection));
 
-                        var sample = new MeasurementSample(
-                            SampleIndex: totalSampleCount,
-                            Timestamp: DateTime.Now,
-                            ElapsedMs: Math.Round(sessionStopwatch.Elapsed.TotalMilliseconds, 1),
-                            TriggerValue: triggerValue,
-                            Distance: reading.Distance,
-                            Pressure: reading.Pressure,
-                            Voltage: reading.Voltage,
-                            Current: reading.Current,
-                            Power: reading.Power,
-                            CycleNumber: currentCycleNumber,
-                            CycleElapsedMs: Math.Round(cycleStopwatch.Elapsed.TotalMilliseconds, 1),
-                            ScaleWeight: 0f,
-                            StartPosition: reading.StartPosition,
-                            EndPosition: reading.EndPosition,
-                            ForceDirection: reading.ForceDirection);
-
-                        SampleReceived?.Invoke(this, sample);
+                            if (pendingSamples.Count >= SamplesPerRound)
+                            {
+                                EmitPendingSamples();
+                            }
+                        }
                     }
                 }
                 catch (OperationCanceledException)
@@ -920,6 +952,15 @@ public sealed class DataAcquisitionService : IAsyncDisposable
     }
 
     private const int MaxRegistersPerBatch = 100;
+
+    /// <summary>固定采样间隔：每 100 ms 采样一次。</summary>
+    public const int FixedSampleIntervalMs = 100;
+
+    /// <summary>固定单轮时长：每轮从 100 ms 采到 1300 ms，共 13 个点后开启下一轮。</summary>
+    public const int FixedRoundDurationMs = 1300;
+
+    /// <summary>单轮采样点数（1300 / 100 = 13）；同一轮未采满时遇到启动信号=0 整轮丢弃。</summary>
+    public const int SamplesPerRound = FixedRoundDurationMs / FixedSampleIntervalMs;
 
     private sealed record RuntimeConfig(AcquisitionSettings Settings, ChannelReadPlan Plan);
 

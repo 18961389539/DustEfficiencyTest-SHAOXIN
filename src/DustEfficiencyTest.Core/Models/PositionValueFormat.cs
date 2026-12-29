@@ -17,7 +17,9 @@ public static class PositionValueFormat
     public static double FromRaw(double rawValue, int decimalPlaces)
     {
         var places = ClampDecimalPlaces(decimalPlaces);
-        return Math.Round(rawValue / ScaleFactor(places), places, MidpointRounding.AwayFromZero);
+        var value = Math.Round(rawValue / ScaleFactor(places), places, MidpointRounding.AwayFromZero);
+        // 位置小于 0 时统一赋值为 0。
+        return value <= 0d ? 0d : value;
     }
 
     public static double ToRaw(double engineeringValue, int decimalPlaces) =>
