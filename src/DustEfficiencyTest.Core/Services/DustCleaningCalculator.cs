@@ -31,15 +31,15 @@ public static class DustCleaningCalculator
 
         return mode switch
         {
-            // GB/T 20291.1 / IEC 60312-1 5.1.4: B × 0.7 m × 50 g/m²
+            // GB/T 38048.2-2021 / IEC 62885-2 5.1.4: B × 0.7 m × 50 g/m²（1 型试验灰尘）
             TestMode.HardFloor => (float)Math.Round(
                 Math.Max(0f, brushWidthMeters * 0.7f * 50f),
                 2),
-            // 5.2.2: 0.0290~0.0340 g/mm median along crevice length
+            // GB/T 38048.2-2021 5.2.2: 0.0290~0.0340 g/mm 线密度，取中值 0.0315 g/mm
             TestMode.FloorCrevice => creviceLengthMeters > 0f
                 ? (float)Math.Round(creviceLengthMeters * 1000f * 0.0315f, 2)
                 : 0f,
-            // 5.3.4: B × 0.7 m × 125 g/m²
+            // GB/T 38048.2-2021 5.3.4: B × 0.7 m × (125±0.1) g/m²（2 型试验灰尘）
             _ => (float)Math.Round(
                 Math.Max(0f, brushWidthMeters * 0.7f * 125f),
                 2)

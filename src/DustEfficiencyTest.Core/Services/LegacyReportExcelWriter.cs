@@ -246,7 +246,7 @@ public sealed partial class DataExportService
             ["R2"] = session.SessionName,
             ["R3"] = "—",
             ["R4"] = isEnglish ? "Laboratory" : "实验室",
-            ["R5"] = "IEC 60312",
+            ["R5"] = "GB/T 38048.2-2021",
             ["R6"] = "OP001",
             ["D8"] = isEnglish ? "Dust collection performance test" : "吸灰器吸灰能力测试",
             ["H8"] = PositionValueFormat.Format(header.AshSpreadStart, header.AshSpreadDecimalPlaces),

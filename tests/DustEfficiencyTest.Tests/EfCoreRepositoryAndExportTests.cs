@@ -169,7 +169,7 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         Assert.Equal("能效测试_验证", reportSheet.Cell("R2").GetString());
         Assert.Equal("—", reportSheet.Cell("R3").GetString());
         Assert.Equal("实验室", reportSheet.Cell("R4").GetString());
-        Assert.Equal("IEC 60312", reportSheet.Cell("R5").GetString());
+        Assert.Equal("GB/T 38048.2-2021", reportSheet.Cell("R5").GetString());
         Assert.Equal("OP001", reportSheet.Cell("R6").GetString());
         Assert.Equal("吸灰器吸灰能力测试", reportSheet.Cell("D8").GetString());
         Assert.Equal(20.0, reportSheet.Cell("L9").GetValue<double>(), precision: 2);

@@ -109,7 +109,7 @@ internal static class LegacyPdfReportBuilder
             session.SessionName,
             "—",
             isChinese ? "实验室" : "Laboratory",
-            "IEC 60312",
+            "GB/T 38048.2-2021",
             "OP001"
         };
 

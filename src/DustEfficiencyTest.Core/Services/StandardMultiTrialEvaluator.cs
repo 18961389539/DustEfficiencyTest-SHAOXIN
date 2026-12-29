@@ -13,137 +13,138 @@ public sealed record MultiTrialEvaluationResult(
     double? AllowedSpreadPercent,
     string SummaryText);
 
+/// <summary>
+/// 按 GB/T 38048.2-2021（IDT IEC 62885-2:2016）判定多轮试验除尘能力：
+/// 5.1.6 硬地板 KB(3)/KB(5)、5.2.3 带缝隙硬地板 Kcr(2)、5.3.7 地毯 KT(3)/KT(5)。
+/// </summary>
 public static class StandardMultiTrialEvaluator
 {
+    /// <summary>5.1.6 / 5.3.7：3 次结果的极差超过 3 个百分点时，追加 2 次试验取 5 次均值。</summary>
+    public const double AllowedSpreadPercent = 3.0d;
+
+    private const string StandardName = "GB/T 38048.2-2021";
+
     public static MultiTrialEvaluationResult Evaluate(
         TestMode mode,
         IReadOnlyList<double> trialAbilities)
     {
         ArgumentNullException.ThrowIfNull(trialAbilities);
 
-        var count = trialAbilities.Count;
-        if (count == 0)
+        return mode switch
         {
-            var initialReq = mode switch
-            {
-                TestMode.HardFloor => 3,
-                TestMode.FloorCrevice => 2,
-                _ => 2
-            };
+            TestMode.HardFloor => EvaluateThreePlusTwo(
+                mode, trialAbilities, "5.1.6", "KB(3)", "KB(5)", "次试验"),
+            TestMode.FloorCrevice => EvaluateCrevice(trialAbilities),
+            _ => EvaluateThreePlusTwo(
+                mode, trialAbilities, "5.3.7", "KT(3)", "KT(5)", "个清洁周期")
+        };
+    }
+
+    private static MultiTrialEvaluationResult EvaluateThreePlusTwo(
+        TestMode mode,
+        IReadOnlyList<double> trialAbilities,
+        string clause,
+        string label3,
+        string label5,
+        string trialUnit)
+    {
+        var count = trialAbilities.Count;
+        if (count < 3)
+        {
+            var currentAvg = count > 0 ? Math.Round(trialAbilities.Average(), 2) : 0d;
+            var currentSpread = count > 1
+                ? Math.Round(trialAbilities.Max() - trialAbilities.Min(), 2)
+                : 0d;
+            var initialSummary = count == 0
+                ? $"尚未计入试验数据，请至少添加 3 {trialUnit}（{StandardName} {clause}）。"
+                : $"已计入 {count}/3 {trialUnit}（当前均值 {currentAvg:F2}%），按 {StandardName} {clause} 尚需 {3 - count} {trialUnit}。";
+
             return new MultiTrialEvaluationResult(
                 Mode: mode,
-                TrialCount: 0,
-                RequiredTrialCount: initialReq,
+                TrialCount: count,
+                RequiredTrialCount: 3,
                 IsComplete: false,
                 RequiresAdditionalTrials: false,
-                AverageAbilityPercent: 0d,
-                SpreadPercent: 0d,
+                AverageAbilityPercent: currentAvg,
+                SpreadPercent: currentSpread,
                 AllowedSpreadPercent: null,
-                SummaryText: $"尚未计入试验数据，请至少添加 {initialReq} 次独立试验。");
+                SummaryText: initialSummary);
         }
 
-        if (mode == TestMode.HardFloor)
+        var firstThree = trialAbilities.Take(3).ToArray();
+        var mean3 = firstThree.Average();
+        var spread3Raw = firstThree.Max() - firstThree.Min();
+        var spread3 = Math.Round(spread3Raw, 2);
+        var needsAdditional = spread3Raw > AllowedSpreadPercent;
+
+        if (needsAdditional && count < 5)
         {
-            if (count < 3)
-            {
-                var currentAvg = Math.Round(trialAbilities.Average(), 2);
-                var currentSpread = Math.Round(trialAbilities.Max() - trialAbilities.Min(), 2);
-                return new MultiTrialEvaluationResult(
-                    Mode: mode,
-                    TrialCount: count,
-                    RequiredTrialCount: 3,
-                    IsComplete: false,
-                    RequiresAdditionalTrials: false,
-                    AverageAbilityPercent: currentAvg,
-                    SpreadPercent: currentSpread,
-                    AllowedSpreadPercent: null,
-                    SummaryText: $"已计入 {count}/3 次试验（当前均值 {currentAvg:F2}%），尚需 {3 - count} 次独立试验。");
-            }
-
-            var firstThree = trialAbilities.Take(3).ToArray();
-            var mean3 = firstThree.Average();
-            var spread3 = firstThree.Max() - firstThree.Min();
-            var threshold = mean3 < 90d ? 3d : 0.3d * (100d - mean3);
-            var roundedThreshold = Math.Round(threshold, 2);
-            var needsAdditional = spread3 > threshold;
-
-            if (needsAdditional && count < 5)
-            {
-                return new MultiTrialEvaluationResult(
-                    Mode: mode,
-                    TrialCount: count,
-                    RequiredTrialCount: 5,
-                    IsComplete: false,
-                    RequiresAdditionalTrials: true,
-                    AverageAbilityPercent: Math.Round(mean3, 2),
-                    SpreadPercent: Math.Round(spread3, 2),
-                    AllowedSpreadPercent: roundedThreshold,
-                    SummaryText: $"前 3 次均值 {mean3:F2}%，极差 {spread3:F2}% > 允许阈值 {roundedThreshold:F2}%，按 5.1.6 需追加 {5 - count} 次试验取 5 次均值。");
-            }
-
-            var usedTrials = needsAdditional ? trialAbilities.Take(5).ToArray() : firstThree;
-            var finalAvg = Math.Round(usedTrials.Average(), 2);
-            var finalSpread = Math.Round(usedTrials.Max() - usedTrials.Min(), 2);
-            var label = needsAdditional ? "Kp(5)" : "Kp(3)";
-            var detail = needsAdditional
-                ? $"前 3 次极差超限，已按 5.1.6 完成 5 次试验：{label} = {finalAvg:F2}%（5 次极差 {finalSpread:F2}%）"
-                : $"符合 5.1.6（极差 {finalSpread:F2}% ≤ {roundedThreshold:F2}%）：{label} = {finalAvg:F2}%";
-
             return new MultiTrialEvaluationResult(
                 Mode: mode,
-                TrialCount: usedTrials.Length,
-                RequiredTrialCount: usedTrials.Length,
-                IsComplete: true,
-                RequiresAdditionalTrials: false,
-                AverageAbilityPercent: finalAvg,
-                SpreadPercent: finalSpread,
-                AllowedSpreadPercent: roundedThreshold,
-                SummaryText: detail);
+                TrialCount: count,
+                RequiredTrialCount: 5,
+                IsComplete: false,
+                RequiresAdditionalTrials: true,
+                AverageAbilityPercent: Math.Round(mean3, 2),
+                SpreadPercent: spread3,
+                AllowedSpreadPercent: AllowedSpreadPercent,
+                SummaryText: $"前 3 {trialUnit}均值 {mean3:F2}%，极差 {spread3:F2}% > {AllowedSpreadPercent:F2}%，按 {StandardName} {clause} 需追加 {5 - count} {trialUnit}取 5 次均值 {label5}。");
         }
 
-        if (mode == TestMode.FloorCrevice)
+        var usedTrials = needsAdditional ? trialAbilities.Take(5).ToArray() : firstThree;
+        var finalAvg = Math.Round(usedTrials.Average(), 2);
+        var finalSpread = Math.Round(usedTrials.Max() - usedTrials.Min(), 2);
+        var label = needsAdditional ? label5 : label3;
+        var detail = needsAdditional
+            ? $"前 3 {trialUnit}极差 {spread3:F2}% > {AllowedSpreadPercent:F2}%，按 {StandardName} {clause} 完成 5 次试验：{label} = {finalAvg:F2}%（5 次极差 {finalSpread:F2}%）"
+            : $"符合 {StandardName} {clause}（3 次极差 {spread3:F2}% ≤ {AllowedSpreadPercent:F2}%）：{label} = {finalAvg:F2}%";
+
+        return new MultiTrialEvaluationResult(
+            Mode: mode,
+            TrialCount: usedTrials.Length,
+            RequiredTrialCount: usedTrials.Length,
+            IsComplete: true,
+            RequiresAdditionalTrials: false,
+            AverageAbilityPercent: finalAvg,
+            SpreadPercent: needsAdditional ? finalSpread : spread3,
+            AllowedSpreadPercent: AllowedSpreadPercent,
+            SummaryText: detail);
+    }
+
+    private static MultiTrialEvaluationResult EvaluateCrevice(IReadOnlyList<double> trialAbilities)
+    {
+        var count = trialAbilities.Count;
+        var firstTwo = trialAbilities.Take(2).ToArray();
+        var avg = Math.Round(firstTwo.Average(), 2);
+        var spread = Math.Round(firstTwo.Max() - firstTwo.Min(), 2);
+
+        if (count < 2)
         {
-            var avg = Math.Round(trialAbilities.Take(2).Average(), 2);
-            var spread = Math.Round(trialAbilities.Take(2).Max() - trialAbilities.Take(2).Min(), 2);
-            if (count < 2)
-            {
-                return new MultiTrialEvaluationResult(
-                    Mode: mode,
-                    TrialCount: count,
-                    RequiredTrialCount: 2,
-                    IsComplete: false,
-                    RequiresAdditionalTrials: false,
-                    AverageAbilityPercent: avg,
-                    SpreadPercent: spread,
-                    AllowedSpreadPercent: null,
-                    SummaryText: $"已计入 {count}/2 次试验（当前 {avg:F2}%），按 5.2.3 尚需 1 次独立试验。");
-            }
+            var summary = count == 0
+                ? $"尚未计入试验数据，请至少添加 2 次独立试验（{StandardName} 5.2.3）。"
+                : $"已计入 {count}/2 次试验（当前 {avg:F2}%），按 {StandardName} 5.2.3 尚需 1 次独立试验。";
 
             return new MultiTrialEvaluationResult(
-                Mode: mode,
-                TrialCount: 2,
+                Mode: TestMode.FloorCrevice,
+                TrialCount: count,
                 RequiredTrialCount: 2,
-                IsComplete: true,
+                IsComplete: false,
                 RequiresAdditionalTrials: false,
                 AverageAbilityPercent: avg,
                 SpreadPercent: spread,
                 AllowedSpreadPercent: null,
-                SummaryText: $"符合 5.2.3（2 次独立试验均值）：Ke(2) = {avg:F2}%（极差 {spread:F2}%）");
+                SummaryText: summary);
         }
 
-        var carpetAvg = Math.Round(trialAbilities.Average(), 2);
-        var carpetSpread = Math.Round(trialAbilities.Max() - trialAbilities.Min(), 2);
         return new MultiTrialEvaluationResult(
-            Mode: mode,
-            TrialCount: count,
-            RequiredTrialCount: Math.Max(2, count),
-            IsComplete: count >= 2,
+            Mode: TestMode.FloorCrevice,
+            TrialCount: 2,
+            RequiredTrialCount: 2,
+            IsComplete: true,
             RequiresAdditionalTrials: false,
-            AverageAbilityPercent: carpetAvg,
-            SpreadPercent: carpetSpread,
+            AverageAbilityPercent: avg,
+            SpreadPercent: spread,
             AllowedSpreadPercent: null,
-            SummaryText: count >= 2
-                ? $"已计入 {count} 次地毯独立试验：均值 = {carpetAvg:F2}%（极差 {carpetSpread:F2}%）"
-                : $"已计入 1 次地毯试验（{carpetAvg:F2}%），建议再测至少 1 次取均值。");
+            SummaryText: $"符合 {StandardName} 5.2.3（2 次独立试验均值）：Kcr(2) = {avg:F2}%（极差 {spread:F2}%）");
     }
 }

@@ -100,26 +100,56 @@ public sealed class LegacyFeatureAlignmentTests : IDisposable
         var (_, tooHigh) = DustCleaningCalculator.EvaluateFloorCreviceDustDensity(40f, 1f);
         Assert.False(tooHigh);
 
-        // 5.1.6 Hard floor: 3 trials within spread threshold -> complete at 3
+        // GB/T 38048.2-2021 5.1.6 硬地板：3 次极差 <= 3 个百分点 -> KB(3) 评定完成
         var hardFloorOk = StandardMultiTrialEvaluator.Evaluate(TestMode.HardFloor, [91.0, 92.0, 91.5]);
         Assert.True(hardFloorOk.IsComplete);
         Assert.False(hardFloorOk.RequiresAdditionalTrials);
         Assert.Equal(91.50d, hardFloorOk.AverageAbilityPercent, precision: 2);
+        Assert.Contains("KB(3)", hardFloorOk.SummaryText);
+        Assert.Contains("5.1.6", hardFloorOk.SummaryText);
 
-        // 5.1.6 Hard floor: spread > 0.3*(100 - mean3) -> requires 2 more trials (5 total)
+        // 新版阈值统一为 3 个百分点：均值 >= 90% 时不再按 0.3*(100-均值) 加严
+        var highMeanWithinSpread = StandardMultiTrialEvaluator.Evaluate(TestMode.HardFloor, [95.0, 96.0, 97.5]);
+        Assert.True(highMeanWithinSpread.IsComplete);
+        Assert.Equal(3, highMeanWithinSpread.TrialCount);
+        Assert.Equal(96.17d, highMeanWithinSpread.AverageAbilityPercent, precision: 2);
+
+        // 5.1.6 硬地板：3 次极差 > 3 个百分点 -> 追加 2 次取 KB(5)
         var hardFloorNeedsMore = StandardMultiTrialEvaluator.Evaluate(TestMode.HardFloor, [88.0, 92.0, 94.0]);
         Assert.False(hardFloorNeedsMore.IsComplete);
         Assert.True(hardFloorNeedsMore.RequiresAdditionalTrials);
         Assert.Equal(5, hardFloorNeedsMore.RequiredTrialCount);
+        Assert.Equal(3.0d, hardFloorNeedsMore.AllowedSpreadPercent);
 
         var hardFloorFive = StandardMultiTrialEvaluator.Evaluate(TestMode.HardFloor, [88.0, 92.0, 94.0, 91.0, 90.0]);
         Assert.True(hardFloorFive.IsComplete);
         Assert.Equal(91.00d, hardFloorFive.AverageAbilityPercent, precision: 2);
+        Assert.Contains("KB(5)", hardFloorFive.SummaryText);
 
-        // 5.2.3 Floor crevice: 2 trials average
+        // 5.2.3 地板缝：2 次独立试验均值 Kcr(2)
         var creviceEval = StandardMultiTrialEvaluator.Evaluate(TestMode.FloorCrevice, [120.0, 124.0]);
         Assert.True(creviceEval.IsComplete);
         Assert.Equal(122.00d, creviceEval.AverageAbilityPercent, precision: 2);
+        Assert.Contains("Kcr(2)", creviceEval.SummaryText);
+
+        // 5.3.7 地毯：3 个清洁周期差值 <= 3 个百分点 -> KT(3)
+        var carpetOk = StandardMultiTrialEvaluator.Evaluate(TestMode.Carpet, [45.0, 47.0, 46.0]);
+        Assert.True(carpetOk.IsComplete);
+        Assert.Equal(46.00d, carpetOk.AverageAbilityPercent, precision: 2);
+        Assert.Contains("KT(3)", carpetOk.SummaryText);
+        Assert.Contains("5.3.7", carpetOk.SummaryText);
+
+        // 5.3.7 地毯：标准示例 45%、47%、49% 差值 4% > 3% -> 追加 2 个周期取 KT(5)
+        var carpetNeedsMore = StandardMultiTrialEvaluator.Evaluate(TestMode.Carpet, [45.0, 47.0, 49.0]);
+        Assert.False(carpetNeedsMore.IsComplete);
+        Assert.True(carpetNeedsMore.RequiresAdditionalTrials);
+        Assert.Equal(5, carpetNeedsMore.RequiredTrialCount);
+        Assert.Contains("KT(5)", carpetNeedsMore.SummaryText);
+
+        var carpetFive = StandardMultiTrialEvaluator.Evaluate(TestMode.Carpet, [45.0, 47.0, 49.0, 48.0, 46.0]);
+        Assert.True(carpetFive.IsComplete);
+        Assert.Equal(47.00d, carpetFive.AverageAbilityPercent, precision: 2);
+        Assert.Contains("KT(5)", carpetFive.SummaryText);
 
         // 0.50 +- 0.02 m/s travel speed check (100 mm -> 350 mm in 500 ms = 0.50 m/s)
         var t0 = DateTime.Now;
@@ -194,7 +224,7 @@ public sealed class LegacyFeatureAlignmentTests : IDisposable
         using var workbook = new XLWorkbook(outputPath);
         Assert.Equal(2, workbook.Worksheets.Count);
         var worksheet = workbook.Worksheet("60312测试记录");
-        Assert.Equal("IEC 60312", worksheet.Cell("R5").GetString());
+        Assert.Equal("GB/T 38048.2-2021", worksheet.Cell("R5").GetString());
         Assert.Equal("吸灰器吸灰能力测试", worksheet.Cell("D8").GetString());
         Assert.Equal("硬地板吸灰能力：", worksheet.Cell("B48").GetString());
         Assert.Equal("地刷宽度（mm）", worksheet.Cell("B49").GetString());
@@ -246,7 +276,7 @@ public sealed class LegacyFeatureAlignmentTests : IDisposable
 
         using var workbook = new XLWorkbook(outputPath);
         var worksheet = workbook.Worksheet("60312测试记录");
-        Assert.Equal("IEC 60312", worksheet.Cell("R5").GetString());
+        Assert.Equal("GB/T 38048.2-2021", worksheet.Cell("R5").GetString());
         Assert.Equal("地板缝吸灰能力：", worksheet.Cell("B48").GetString());
         Assert.Equal("板条净重（g）", worksheet.Cell("F49").GetString());
         Assert.Equal("板条和灰总重（g）", worksheet.Cell("J49").GetString());
