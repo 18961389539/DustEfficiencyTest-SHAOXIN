@@ -782,19 +782,19 @@
                         </DockPanel>
 
                         <Grid Grid.Row="1">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="*" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
 
                             <Border Grid.Row="0" Grid.Column="0"
                                     Background="#0D1117" CornerRadius="6" BorderBrush="#30363D" BorderThickness="1" Padding="4">
                                 <Border.Style>
                                     <Style TargetType="Border">
-                                        <Setter Property="Margin" Value="0,0,5,0" />
+                                        <Setter Property="Margin" Value="0,0,0,5" />
                                         <Style.Triggers>
                                             <DataTrigger Binding="{Binding ExpandedPlotKey}" Value="Pressure">
-                                                <Setter Property="Grid.ColumnSpan" Value="2" />
+                                                <Setter Property="Grid.RowSpan" Value="2" />
                                                 <Setter Property="Margin" Value="0" />
                                             </DataTrigger>
                                             <DataTrigger Binding="{Binding ExpandedPlotKey}" Value="Power">
@@ -818,14 +818,17 @@
                                 </Grid>
                             </Border>
 
-                            <Border Grid.Row="0" Grid.Column="1"
+                            <Border Grid.Column="0"
                                     Background="#0D1117" CornerRadius="6" BorderBrush="#30363D" BorderThickness="1" Padding="4">
                                 <Border.Style>
                                     <Style TargetType="Border">
-                                        <Setter Property="Margin" Value="5,0,0,0" />
+                                        <Setter Property="Grid.Row" Value="1" />
+                                        <Setter Property="Margin" Value="0,5,0,0" />
                                         <Style.Triggers>
                                             <DataTrigger Binding="{Binding ExpandedPlotKey}" Value="Power">
-                                                <Setter Property="Grid.ColumnSpan" Value="2" />
+                                                <!-- 下方面板填充整个区域时必须回到第 0 行再跨两行，仅设 RowSpan=2 只能覆盖第 1 行本身 -->
+                                                <Setter Property="Grid.Row" Value="0" />
+                                                <Setter Property="Grid.RowSpan" Value="2" />
                                                 <Setter Property="Margin" Value="0" />
                                             </DataTrigger>
                                             <DataTrigger Binding="{Binding ExpandedPlotKey}" Value="Pressure">
@@ -849,7 +852,8 @@
                                 </Grid>
                             </Border>
 
-                            <Border Background="#E61A2028"
+                            <Border Grid.Row="0" Grid.RowSpan="2"
+                                    Background="#E61A2028"
                                     BorderBrush="#30363D"
                                     BorderThickness="1"
                                     CornerRadius="6"
@@ -868,7 +872,7 @@
                                            MaxWidth="680" />
                             </Border>
 
-                            <Border Grid.ColumnSpan="2"
+                            <Border Grid.Row="0" Grid.RowSpan="2"
                                     Background="#D90D1117"
                                     CornerRadius="6"
                                     IsHitTestVisible="False"

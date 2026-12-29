@@ -294,6 +294,21 @@ public sealed class TestDataRepository : ITestDataRepository, IDataDirectoryProv
         return true;
     }
 
+    public async Task AddReportExportAsync(ReportExportRecord record, CancellationToken cancellationToken = default)
+    {
+        await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+        db.ReportExports.Add(new ReportExportEntity
+        {
+            TestSessionId = record.TestSessionId,
+            SessionName = record.SessionName,
+            FilePath = record.FilePath,
+            Format = record.Format,
+            ExportedAt = record.ExportedAt,
+            TestNumber = record.TestNumber
+        });
+        await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+    }
+
     private static async Task UpgradeLegacySchemaAsync(
         AppDbContext db,
         CancellationToken cancellationToken)
@@ -426,6 +441,21 @@ public sealed class TestDataRepository : ITestDataRepository, IDataDirectoryProv
                   AND "PressureAddress" = 'D400'
                 """;
             await migrateDefaultsCommand.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+
+            await using var createReportExportsCommand = connection.CreateCommand();
+            createReportExportsCommand.CommandText = """
+                CREATE TABLE IF NOT EXISTS "ReportExports" (
+                    "Id" INTEGER NOT NULL CONSTRAINT "PK_ReportExports" PRIMARY KEY AUTOINCREMENT,
+                    "TestSessionId" INTEGER NOT NULL,
+                    "SessionName" TEXT NOT NULL,
+                    "FilePath" TEXT NOT NULL,
+                    "Format" TEXT NOT NULL,
+                    "ExportedAt" TEXT NOT NULL,
+                    "TestNumber" TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS "IX_ReportExports_TestSessionId" ON "ReportExports" ("TestSessionId");
+                """;
+            await createReportExportsCommand.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
 
             await using var backfillCommand = connection.CreateCommand();
             backfillCommand.CommandText = """

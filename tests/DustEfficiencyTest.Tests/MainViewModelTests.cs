@@ -2207,6 +2207,9 @@ public sealed class MainViewModelTests : IDisposable
 
         public Task DeleteSessionAsync(int sessionId, CancellationToken cancellationToken = default) =>
             inner.DeleteSessionAsync(sessionId, cancellationToken);
+
+        public Task AddReportExportAsync(ReportExportRecord record, CancellationToken cancellationToken = default) =>
+            inner.AddReportExportAsync(record, cancellationToken);
     }
 
     private sealed class FakeDialogService : IDialogService

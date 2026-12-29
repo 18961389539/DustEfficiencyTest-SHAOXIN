@@ -8,6 +8,7 @@ public sealed class AppDbContext : DbContext
     public DbSet<PlcConfigEntity> PlcConfigs => Set<PlcConfigEntity>();
     public DbSet<TestSessionEntity> TestSessions => Set<TestSessionEntity>();
     public DbSet<MeasurementPointEntity> MeasurementPoints => Set<MeasurementPointEntity>();
+    public DbSet<ReportExportEntity> ReportExports => Set<ReportExportEntity>();
 
     public AppDbContext(DbContextOptions<AppDbContext> options)
         : base(options)
@@ -50,6 +51,17 @@ public sealed class AppDbContext : DbContext
             entity.Property(e => e.StartPositionAddress).HasMaxLength(32).IsRequired();
             entity.Property(e => e.EndPositionAddress).HasMaxLength(32).IsRequired();
             entity.HasIndex(e => e.StartTime);
+        });
+
+        modelBuilder.Entity<ReportExportEntity>(entity =>
+        {
+            entity.ToTable("ReportExports");
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.SessionName).HasMaxLength(128).IsRequired();
+            entity.Property(e => e.FilePath).HasMaxLength(500).IsRequired();
+            entity.Property(e => e.Format).HasMaxLength(16).IsRequired();
+            entity.Property(e => e.TestNumber).HasMaxLength(256).IsRequired();
+            entity.HasIndex(e => e.TestSessionId);
         });
 
         modelBuilder.Entity<MeasurementPointEntity>(entity =>

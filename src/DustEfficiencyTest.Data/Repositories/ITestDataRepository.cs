@@ -37,4 +37,5 @@ public interface ITestDataRepository
     Task<IReadOnlyList<TestSessionSummary>> GetRecentSessionsAsync(int maxCount = 50, CancellationToken cancellationToken = default);
     Task<(TestSessionSummary? Session, IReadOnlyList<MeasurementSample> Samples)> GetSessionSamplesAsync(int sessionId, CancellationToken cancellationToken = default);
     Task DeleteSessionAsync(int sessionId, CancellationToken cancellationToken = default);
+    Task AddReportExportAsync(ReportExportRecord record, CancellationToken cancellationToken = default);
 }

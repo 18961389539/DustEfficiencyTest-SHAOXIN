@@ -61,6 +61,12 @@ public sealed record TestSessionSummary(
     int AshSpreadCount = 0,
     int AshPressCount = 0)
 {
+    /// <summary>
+    /// 报表页眉用的会话追溯标识：库内会话主键 + 创建时生成的会话名（不随用户自定义测试编号变化）。
+    /// 尚未落库的实时会话（Id=0）仅输出会话名。
+    /// </summary>
+    public string TraceabilityText => Id > 0 ? $"#{Id} / {SessionName}" : SessionName;
+
     public float InitialDustWeight => DustCleaningCalculator.Calculate(
         TestMode,
         DustWeight,

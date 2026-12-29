@@ -104,6 +104,40 @@ public sealed class TableSampleGridTests
         Assert.InRange(speed, 0.48d, 0.52d);
     }
 
+    [Fact]
+    public void FilterIsolatedPositionSpikes_RemovesLeadingStaleEndPosition()
+    {
+        var t0 = new DateTime(2026, 12, 29, 10, 0, 0);
+        // 第 5 周期现场数据：轮首被塞入上一段末端 591.2 mm，随后 2.4 / 48.1 / 98.3 mm 正常递增
+        var distances = new[] { 591.2, 2.4, 48.1, 98.3, 148.1 };
+        var samples = distances
+            .Select((d, i) => Sample(i + 1, t0.AddMilliseconds(100 * (i + 1)), 100 * (i + 1), d, 0f, ForceDirection.Pull))
+            .ToList();
+
+        var result = DataAcquisitionService.FilterIsolatedPositionSpikes(samples);
+
+        Assert.Equal(4, result.Count);
+        Assert.DoesNotContain(result, s => Math.Abs(s.Distance - 591.2) < 0.01);
+        Assert.Equal(2.4, result[0].Distance, 3);
+    }
+
+    [Fact]
+    public void FilterIsolatedPositionSpikes_KeepsNormalRoundGridUnchanged()
+    {
+        var t0 = new DateTime(2026, 12, 29, 10, 0, 0);
+        var samples = Enumerable.Range(0, DataAcquisitionService.SamplesPerRound)
+            .Select(i => Sample(i + 1, t0.AddMilliseconds(100 * (i + 1)), 100 * (i + 1), 0.7 + 50 * i, 0f, ForceDirection.Pull))
+            .ToList();
+
+        var result = DataAcquisitionService.FilterIsolatedPositionSpikes(samples);
+
+        Assert.Equal(samples.Count, result.Count);
+        for (var i = 0; i < samples.Count; i++)
+        {
+            Assert.Equal(samples[i].Distance, result[i].Distance, 6);
+        }
+    }
+
     private static MeasurementSample Sample(
         long index,
         DateTime timestamp,

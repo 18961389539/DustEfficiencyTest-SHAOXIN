@@ -3,6 +3,7 @@ using System.IO.Compression;
 using ClosedXML.Excel;
 using DustEfficiencyTest.Core.Models;
 using DustEfficiencyTest.Core.Services;
+using DustEfficiencyTest.Core.Storage;
 using DustEfficiencyTest.Data;
 using DustEfficiencyTest.Data.Repositories;
 using Microsoft.EntityFrameworkCore;
@@ -115,6 +116,55 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         await repo.DeleteSessionAsync(session.Id);
         var recent = await repo.GetRecentSessionsAsync();
         Assert.Empty(recent);
+    }
+
+    [Fact]
+    public async Task Repository_CreatesReportExportsTable_AndStoresExportRecord()
+    {
+        var factory = new TestDbContextFactory(_dbPath);
+        var repo = new TestDataRepository(factory);
+        await repo.EnsureInitializedAsync();
+
+        var exportedAt = new DateTime(2026, 12, 29, 20, 14, 54);
+        await repo.AddReportExportAsync(new ReportExportRecord(
+            19, "能效测试_20261229_201330", "C:/Reports/Report_20261229_201454.xlsx", "Excel", exportedAt, "自定义编号"));
+
+        await using var db = factory.CreateDbContext();
+        var record = await db.ReportExports.AsNoTracking().SingleAsync();
+        Assert.Equal(19, record.TestSessionId);
+        Assert.Equal("能效测试_20261229_201330", record.SessionName);
+        Assert.Equal("Excel", record.Format);
+        Assert.Equal("自定义编号", record.TestNumber);
+        Assert.Equal(exportedAt, record.ExportedAt);
+    }
+
+    [Fact]
+    public void AppFileLog_AndRawSampleTraceRecorder_WriteDiagnosticsToDisk()
+    {
+        var logDir = Path.Combine(_tempDir, "logs");
+        AppFileLog.SetDirectoryForTests(logDir);
+        try
+        {
+            AppFileLog.Warning("ACQ", "轮次丢弃(轮首缺左邻点)");
+            var logFile = Directory.GetFiles(logDir, "app-*.log").Single();
+            Assert.Contains("轮次丢弃", File.ReadAllText(logFile));
+
+            using var recorder = new RawSampleTraceRecorder();
+            var rawPath = recorder.Start("能效测试_20261229_195838", _tempDir);
+            recorder.Append(new MeasurementSample(
+                1, new DateTime(2026, 12, 29, 19, 58, 39), 100, 1, 591.2, -0.4f, 220f, 8f, 0f,
+                CycleNumber: 5, CycleElapsedMs: 100, ForceDirection: ForceDirection.Pull));
+            recorder.Stop();
+
+            var lines = File.ReadAllLines(rawPath);
+            Assert.Equal(2, lines.Length);
+            Assert.Contains("591.20", lines[1]);
+            Assert.Contains("CycleNumber", lines[0]);
+        }
+        finally
+        {
+            AppFileLog.SetDirectoryForTests(null);
+        }
     }
 
     [Fact]
@@ -1009,6 +1059,22 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         var chart2Xml = await reader2.ReadToEndAsync();
         Assert.Contains("'38048.2 Test Record'!$AM$16:$AM$38", chart2Xml);
         Assert.Equal(10, System.Text.RegularExpressions.Regex.Matches(chart2Xml, "<c:ser>").Count);
+        // 英文表图表系列名必须为英文，不能残留模板里的中文「周期N功率」
+        for (var cycle = 1; cycle <= 10; cycle++)
+        {
+            Assert.Contains($"Period {cycle} Power", chart2Xml);
+        }
+
+        Assert.DoesNotContain("周期", chart2Xml);
+        // 英文表图表轴标题文本框使用英文半角括号
+        var drawing2Entry = zip.GetEntry("xl/drawings/drawing2.xml")!;
+        using var reader3 = new StreamReader(drawing2Entry.Open());
+        var drawing2Xml = await reader3.ReadToEndAsync();
+        // 文本框按 run 存储（Power / ( / W / )），校验已用英文半角括号且不再出现全角括号
+        Assert.Contains("Power", drawing2Xml);
+        Assert.Contains("Location", drawing2Xml);
+        Assert.DoesNotContain("（", drawing2Xml);
+        Assert.DoesNotContain("）", drawing2Xml);
 
         // 8) 打印区域扩展到 AO 列，仍为 A4 纵向、按一页缩放
         var printArea = report.PageSetup.PrintAreas.First().RangeAddress.ToString();
@@ -1228,7 +1294,8 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         var chart2Entry = zip.GetEntry("xl/charts/chart2.xml")!;
         using var reader2 = new StreamReader(chart2Entry.Open());
         var chart2Xml = await reader2.ReadToEndAsync();
-        Assert.Contains("周期15功率", chart2Xml);
+        Assert.Contains("Period 15 Power", chart2Xml);
+        Assert.DoesNotContain("周期", chart2Xml);
         Assert.Equal(15, System.Text.RegularExpressions.Regex.Matches(chart2Xml, "<c:ser>").Count);
 
         var printArea = printAreaText(report);
@@ -1352,6 +1419,33 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         Assert.Equal(407.80, report.Cell("L49").GetValue<double>(), precision: 2);
         Assert.Equal(409.22, report.Cell("P49").GetValue<double>(), precision: 2);
         Assert.Equal(100.71, report.Cell("T49").GetValue<double>(), precision: 2);
+    }
+
+    [Fact]
+    public void LegacyPdfBuilder_PowerChartSvg_IsLocalizedPerLanguage()
+    {
+        var times = Enumerable.Range(0, 26).Select(i => (double)((i % 13 + 1) * 100)).ToArray();
+        var positions = Enumerable.Repeat(300d, 26).ToArray();
+        var powers = Enumerable.Repeat(1000d, 26).ToArray();
+        var forces = Enumerable.Repeat(1d, 26).ToArray();
+        var texts = Enumerable.Repeat("0", 26).ToArray();
+        var grid = new DataExportService.CycleGrid(times, positions, powers, forces, texts, texts, texts, texts);
+
+        var chineseSvg = LegacyPdfReportBuilder.BuildPowerChartSvg([grid], maxCycles: 2, fontFamily: "Arial", isChinese: true);
+        Assert.Contains("功率（W）", chineseSvg);
+        Assert.Contains("位置（mm）", chineseSvg);
+        Assert.Contains("周期1功率", chineseSvg);
+        Assert.Contains("周期2功率", chineseSvg);
+
+        var englishSvg = LegacyPdfReportBuilder.BuildPowerChartSvg([grid], maxCycles: 2, fontFamily: "Arial", isChinese: false);
+        Assert.Contains("Power (W)", englishSvg);
+        Assert.Contains("Location (mm)", englishSvg);
+        Assert.Contains("Period 1 Power", englishSvg);
+        Assert.Contains("Period 2 Power", englishSvg);
+        Assert.DoesNotContain("功率", englishSvg);
+        Assert.DoesNotContain("位置", englishSvg);
+        Assert.DoesNotContain("周期", englishSvg);
+        Assert.DoesNotContain("（", englishSvg);
     }
 
     [Fact]

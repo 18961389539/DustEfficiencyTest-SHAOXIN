@@ -1566,6 +1566,8 @@ public sealed partial class DataExportService
             }
         }
 
+        headerFooter.OddHeader = new OddHeader(
+            $"&L&8会话号：{SanitizeHeaderFooterText(session.TraceabilityText)}");
         headerFooter.OddFooter = new OddFooter(
             $"&C&8{SanitizeHeaderFooterText(session.SessionName)}     第 &P 页 / 共 &N 页");
         headerFooter.ScaleWithDoc = true;

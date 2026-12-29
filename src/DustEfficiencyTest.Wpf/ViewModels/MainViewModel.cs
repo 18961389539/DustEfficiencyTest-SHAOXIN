@@ -101,6 +101,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     private bool _isSynchronizingPlotAxes;
     private bool _isDisposed;
     private int _displayResetVersion;
+    private readonly RawSampleTraceRecorder _rawSampleRecorder = new();
 
     public PlotModel PressurePlotModel { get; }
     public PlotModel PowerPlotModel { get; }
@@ -2617,6 +2618,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     private void OnCycleCountReset(object? sender, EventArgs e)
     {
+        _rawSampleRecorder.Stop();
         _dispatcher.Invoke(() =>
         {
             var (clearedCurveCount, clearedPointCount) = ClearChartsState();
@@ -2848,6 +2850,31 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     private bool HasSelectedHistory() => SelectedHistorySession is not null;
 
+    private async Task TryRecordReportExportAsync(
+        TestSessionSummary summary,
+        ReportHeaderInfo reportHeader,
+        string filePath,
+        string formatName)
+    {
+        try
+        {
+            var sessionId = summary.Id > 0 ? summary.Id : _activeDbSessionId ?? 0;
+            var testNumber = reportHeader.EffectiveTestNumberChinese(summary.SessionName);
+            await _repository.AddReportExportAsync(new ReportExportRecord(
+                sessionId,
+                summary.SessionName,
+                filePath,
+                formatName,
+                DateTime.Now,
+                testNumber)).ConfigureAwait(false);
+            AppFileLog.Info("EXPORT", $"报表导出: sessionId={sessionId}, session={summary.SessionName}, testNumber={testNumber}, format={formatName}, file={filePath}");
+        }
+        catch (Exception ex)
+        {
+            AppendLog($"记录报表导出记录失败: {ex.Message}", UiMessageSeverity.Warning);
+        }
+    }
+
     private async Task<bool> ExportSessionInternalAsync(
         TestSessionSummary? session,
         IReadOnlyList<MeasurementSample> samples,
@@ -2898,6 +2925,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
                     headerInfo: reportHeader);
             }
 
+            await TryRecordReportExportAsync(summary, reportHeader, filePath, formatName).ConfigureAwait(false);
             SetStatusMessage(
                 $"已导出 {validSamples.Count} 条有效区间内数据至 {filePath}",
                 UiMessageSeverity.Info);
@@ -3056,8 +3084,24 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         ScheduleUiRefresh();
     }
 
+    private void StartRawSampleTrace(DateTime sessionStartTime)
+    {
+        try
+        {
+            var sessionName = _activeSessionSummary?.SessionName
+                ?? $"能效测试_{sessionStartTime:yyyyMMdd_HHmmss}";
+            var path = _rawSampleRecorder.Start(sessionName, ResolveDataLayout().RootDirectory);
+            AppendLog($"原始 20 ms 采样留痕: {path}");
+        }
+        catch (Exception ex)
+        {
+            AppendLog($"开启原始采样留痕失败: {ex.Message}", UiMessageSeverity.Warning);
+        }
+    }
+
     private void OnSessionStarted(object? sender, AcquisitionSessionStartedEventArgs e)
     {
+        StartRawSampleTrace(e.StartTime);
         _dispatcher.Invoke(() =>
         {
             Interlocked.Increment(ref _displayResetVersion);
@@ -3081,6 +3125,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     private void OnSessionResumed(object? sender, AcquisitionSessionStartedEventArgs e)
     {
+        StartRawSampleTrace(e.StartTime);
         _dispatcher.Invoke(() =>
         {
             CurrentCycleNumber = e.TargetCycleCount;
@@ -3199,6 +3244,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     private void OnDisplaySampleReceived(object? sender, MeasurementSample sample)
     {
+        _rawSampleRecorder.Append(sample);
         lock (_uiRefreshSync)
         {
             _pendingDisplaySamples.Enqueue(sample);
@@ -3390,6 +3436,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     private void OnSessionCompleted(object? sender, AcquisitionSessionCompletedEventArgs e)
     {
+        _rawSampleRecorder.Stop();
         var resetVersion = Volatile.Read(ref _displayResetVersion);
         QueuePersistence(() => HandleSessionCompletedAsync(e, resetVersion));
     }
@@ -4610,6 +4657,27 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
             RebuildVisibleActivityLogs();
         }
+
+        try
+        {
+            var line = $"[{severity}] {message}";
+            if (severity == UiMessageSeverity.Error)
+            {
+                AppFileLog.Error("APP", line);
+            }
+            else if (severity == UiMessageSeverity.Warning)
+            {
+                AppFileLog.Warning("APP", line);
+            }
+            else
+            {
+                AppFileLog.Info("APP", line);
+            }
+        }
+        catch
+        {
+            // 文件日志失败不影响界面日志。
+        }
     }
 
     private void RebuildVisibleActivityLogs()
@@ -4675,6 +4743,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         _isDisposed = true;
+        _rawSampleRecorder.Dispose();
         await StopAutoConnectionSupervisorAsync().ConfigureAwait(false);
         await _acquisitionService.DisposeAsync().ConfigureAwait(false);
         if (_scaleReader is not null)

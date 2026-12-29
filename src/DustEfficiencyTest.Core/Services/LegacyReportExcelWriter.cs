@@ -571,7 +571,14 @@ public sealed partial class DataExportService
                 continue;
             }
 
+            var isEnglish = index == 1;
             var worksheetPart = (WorksheetPart)workbookPart.GetPartById(sheet.Id!);
+            if (isEnglish)
+            {
+                // 英文表模板的轴标题文本框沿用了全角括号「Power（W）」/「Location（mm）」，统一改成英文半角写法。
+                NormalizeEnglishChartDrawing(worksheetPart);
+            }
+
             var chartPart = worksheetPart.DrawingsPart?.ChartParts.FirstOrDefault();
             if (chartPart?.ChartSpace is null)
             {
@@ -629,14 +636,10 @@ public sealed partial class DataExportService
                     {
                         order.Val = (uint)i;
                     }
-
-                    var title = series.GetFirstChild<C.SeriesText>();
-                    if (title is not null)
-                    {
-                        title.Remove();
-                        series.InsertAfter(new C.SeriesText(new C.NumericValue($"周期{i + 1}功率")), order ?? (OpenXmlElement?)idx ?? series.FirstChild);
-                    }
                 }
+
+                // 系列名按中英文页面本地化（模板里原有的前 5 条系列名是中文，克隆出的新系列也必须跟随页面语言）。
+                SetSeriesName(series, isEnglish ? $"Period {i + 1} Power" : $"周期{i + 1}功率");
 
                 var posCol = ColumnFromNumber(TemplateFirstCycleColumnIndex + i * CycleColumnSpan + PositionColumnOffset);
                 var powerCol = ColumnFromNumber(TemplateFirstCycleColumnIndex + i * CycleColumnSpan + PowerColumnOffset);
@@ -670,6 +673,63 @@ public sealed partial class DataExportService
             }
 
             chartPart.ChartSpace.Save();
+        }
+    }
+
+    private static void SetSeriesName(C.ScatterChartSeries series, string name)
+    {
+        var seriesText = series.GetFirstChild<C.SeriesText>();
+        if (seriesText is null)
+        {
+            seriesText = new C.SeriesText();
+            var anchor = series.GetFirstChild<C.Order>() ?? (OpenXmlElement?)series.GetFirstChild<C.Index>();
+            if (anchor is not null)
+            {
+                series.InsertAfter(seriesText, anchor);
+            }
+            else
+            {
+                series.PrependChild(seriesText);
+            }
+        }
+
+        seriesText.RemoveAllChildren();
+        seriesText.Append(new C.StringReference(
+            new C.Formula($"\"{name.Replace("\"", "\"\"", StringComparison.Ordinal)}\""),
+            new C.StringCache(
+                new C.PointCount { Val = 1 },
+                new C.StringPoint(new C.NumericValue(name)) { Index = 0u })));
+    }
+
+    private static void NormalizeEnglishChartDrawing(WorksheetPart worksheetPart)
+    {
+        var drawingPart = worksheetPart.DrawingsPart;
+        var worksheetDrawing = drawingPart?.WorksheetDrawing;
+        if (drawingPart is null || worksheetDrawing is null)
+        {
+            return;
+        }
+
+        var changed = false;
+        foreach (var text in worksheetDrawing.Descendants<DocumentFormat.OpenXml.Drawing.Text>())
+        {
+            var value = text.Text;
+            if (string.IsNullOrEmpty(value))
+            {
+                continue;
+            }
+
+            var normalized = value.Replace('（', '(').Replace('）', ')');
+            if (!string.Equals(normalized, value, StringComparison.Ordinal))
+            {
+                text.Text = normalized;
+                changed = true;
+            }
+        }
+
+        if (changed)
+        {
+            worksheetDrawing.Save();
         }
     }
 

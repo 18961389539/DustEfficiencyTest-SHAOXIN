@@ -2,6 +2,7 @@ using System.Net;
 using System.Diagnostics;
 using DustEfficiencyTest.Core.Modbus;
 using DustEfficiencyTest.Core.Models;
+using DustEfficiencyTest.Core.Storage;
 
 namespace DustEfficiencyTest.Core.Services;
 
@@ -580,9 +581,6 @@ public sealed class DataAcquisitionService : IAsyncDisposable
         // 数据库/报表；启动信号=0 时未满 1300 ms 的整轮丢弃。
         var pendingSamples = new List<RoundSample>(FixedRoundDurationMs / FixedSampleIntervalMs + 2);
         var currentRoundIndex = 0;
-        // 上一轮最后一个 20 ms 点（折算到当前轮时间轴，通常为负值）；轮询卡顿导致本轮
-        // 首个点晚于 100 ms 网格时，用它作为左邻点补插值，保证每轮仍稳定发布 13 个点。
-        RoundSample? previousRoundTail = null;
 
         void EmitPendingSamples(bool allowPartial, RoundSample? nextBracket = null)
         {
@@ -592,6 +590,7 @@ public sealed class DataAcquisitionService : IAsyncDisposable
             }
 
             var roundBaseMs = currentRoundIndex * FixedRoundDurationMs;
+            var roundSamples = new List<MeasurementSample>(SamplesPerRound);
             for (var gridIndex = 0; gridIndex < SamplesPerRound; gridIndex++)
             {
                 var targetMs = (gridIndex + 1) * TableSampleIntervalMs;
@@ -623,19 +622,17 @@ public sealed class DataAcquisitionService : IAsyncDisposable
 
                 if (left is null)
                 {
-                    // 本轮开头缺左邻点：优先用上一轮末点，没有则回退到右侧首个点（保持每轮 13 点）。
-                    if (previousRoundTail is RoundSample tail)
-                    {
-                        left = tail;
-                    }
-                    else if (right is not null)
-                    {
-                        left = right;
-                    }
-                    else
-                    {
-                        continue;
-                    }
+                    // 本轮开头没有落在 100 ms 网格之前的原始点（轮询卡顿/轮首延迟）。
+                    // 绝不借用上一轮末点或右侧点伪造网格点——否则上一段末位置（如 591.2 mm）
+                    // 会被当成新一轮首点写进表格/报表，整轮时序已错位，直接整轮丢弃。
+                    var firstRaw = pendingSamples[0];
+                    var lastRaw = pendingSamples[^1];
+                    AppFileLog.Warning("ACQ",
+                        $"轮次丢弃(轮首缺左邻点): cycle={currentCycleNumber}, roundIndex={currentRoundIndex}, pending={pendingSamples.Count}, " +
+                        $"firstRoundMs={firstRaw.RoundElapsedMs:F0}, lastRoundMs={lastRaw.RoundElapsedMs:F0}, " +
+                        $"firstDist={firstRaw.Sample.Distance:F2}, lastDist={lastRaw.Sample.Distance:F2}");
+                    pendingSamples.Clear();
+                    return;
                 }
 
                 if (right is null)
@@ -650,16 +647,30 @@ public sealed class DataAcquisitionService : IAsyncDisposable
                     right = left;
                 }
 
-                var interpolated = TableSampleGrid.Interpolate(
+                roundSamples.Add(TableSampleGrid.Interpolate(
                     left.Value.Sample,
                     left.Value.RoundElapsedMs,
                     right.Value.Sample,
                     right.Value.RoundElapsedMs,
                     targetMs,
-                    roundBaseMs);
+                    roundBaseMs));
+            }
+
+            var acceptedSamples = FilterIsolatedPositionSpikes(roundSamples);
+            if (acceptedSamples.Count < roundSamples.Count)
+            {
+                var removed = roundSamples
+                    .Where(sample => !acceptedSamples.Contains(sample))
+                    .Select(sample => $"{sample.CycleElapsedMs:F0}ms@{sample.Distance:F1}mm");
+                AppFileLog.Warning("ACQ",
+                    $"剔除孤立位置尖峰: cycle={currentCycleNumber}, roundIndex={currentRoundIndex}, removed=[{string.Join(", ", removed)}]");
+            }
+
+            foreach (var sample in acceptedSamples)
+            {
                 totalSampleCount++;
                 samplesInCycle++;
-                SampleReceived?.Invoke(this, interpolated with { SampleIndex = totalSampleCount });
+                SampleReceived?.Invoke(this, sample with { SampleIndex = totalSampleCount });
             }
 
             pendingSamples.Clear();
@@ -693,10 +704,18 @@ public sealed class DataAcquisitionService : IAsyncDisposable
 
                     // 每个采样周期都一次性读取全部通道（触发值、采集次数及全部测量量），
                     // 使状态判断与样本数据来自同一份 PLC 寄存器快照。
+                    var pollStarted = Stopwatch.GetTimestamp();
                     var snapshot = await ReadAllChannelsAsync(client, cfg, plan, ct).ConfigureAwait(false);
                     var triggerValue = snapshot.TriggerValue;
                     var reading = snapshot.Reading;
                     var readAt = DateTime.Now;
+                    var pollElapsedMs = Stopwatch.GetElapsedTime(pollStarted).TotalMilliseconds;
+                    if (pollElapsedMs > 100d)
+                    {
+                        AppFileLog.Warning("ACQ",
+                            $"轮询耗时异常: {pollElapsedMs:F0}ms, cycle={currentCycleNumber}, trigger={triggerValue}, " +
+                            $"rawCycle={reading.RawCycleCount}, distance={reading.Distance:F2}");
+                    }
                     TriggerValueUpdated?.Invoke(this, triggerValue);
                     LiveReadingsReceived?.Invoke(this, new LiveReadingsEventArgs
                     {
@@ -734,6 +753,8 @@ public sealed class DataAcquisitionService : IAsyncDisposable
                                 SettingsSnapshot = cfg.Clone(),
                                 TargetCycleCount = currentCycleNumber
                             });
+                            AppFileLog.Info("ACQ",
+                                $"会话开始(触发上升沿): cycle={currentCycleNumber}, trigger={triggerValue}, rawCycle={reading.RawCycleCount}, distance={reading.Distance:F2}, forceDir={reading.ForceDirection}");
                         }
                         else
                         {
@@ -748,13 +769,14 @@ public sealed class DataAcquisitionService : IAsyncDisposable
                                 SettingsSnapshot = cfg.Clone(),
                                 TargetCycleCount = currentCycleNumber
                             });
+                            AppFileLog.Info("ACQ",
+                                $"会话续测(触发上升沿): cycle={currentCycleNumber}, rawCycle={reading.RawCycleCount}, distance={reading.Distance:F2}");
                         }
 
                         cycleActive = true;
                         samplesInCycle = 0;
                         pendingSamples.Clear();
                         currentRoundIndex = 0;
-                        previousRoundTail = null;
                         cycleStopwatch.Restart();
                         SetState(AcquisitionState.Acquiring);
 
@@ -770,6 +792,8 @@ public sealed class DataAcquisitionService : IAsyncDisposable
                     else if (cycleActive && triggerValue == cfg.TriggerStopValue)
                     {
                         // 启动信号=0：当前 1300 ms 轮次未采满则整轮丢弃（不发布、不落库）。
+                        AppFileLog.Info("ACQ",
+                            $"触发结束: cycle={currentCycleNumber}, samplesInCycle={samplesInCycle}, totalSamples={totalSampleCount}, discardedPending={pendingSamples.Count}");
                         pendingSamples.Clear();
                         cycleActive = false;
                         cycleStopwatch.Stop();
@@ -835,6 +859,8 @@ public sealed class DataAcquisitionService : IAsyncDisposable
                         if (resetByZeroCycle || effectiveCycle < lastEffectiveCycle)
                         {
                             // 周期/会话切换：先提交旧周期当前轮次已到达 100 ms 网格的点，再关闭旧周期。
+                            AppFileLog.Warning("ACQ",
+                                $"周期回退/归零切换: oldCycle={currentCycleNumber}, newCycle={effectiveCycle}, resetByZeroCycle={resetByZeroCycle}, rawCycle={reading.RawCycleCount}");
                             EmitPendingSamples(allowPartial: true);
                             CycleCompleted?.Invoke(this, new AcquisitionCycleCompletedEventArgs
                             {
@@ -859,7 +885,6 @@ public sealed class DataAcquisitionService : IAsyncDisposable
                             lastEffectiveCycle = effectiveCycle;
                             samplesInCycle = 0;
                             currentRoundIndex = 0;
-                            previousRoundTail = null;
                             sessionStopwatch.Restart();
                             cycleStopwatch.Restart();
 
@@ -879,6 +904,8 @@ public sealed class DataAcquisitionService : IAsyncDisposable
                         }
                         else if (effectiveCycle > lastEffectiveCycle)
                         {
+                            AppFileLog.Info("ACQ",
+                                $"周期递增: {lastEffectiveCycle}->{effectiveCycle}, cycleElapsedMs={cycleStopwatch.Elapsed.TotalMilliseconds:F0}, roundIndex={currentRoundIndex}");
                             EmitPendingSamples(allowPartial: true);
                             CycleCompleted?.Invoke(this, new AcquisitionCycleCompletedEventArgs
                             {
@@ -893,7 +920,6 @@ public sealed class DataAcquisitionService : IAsyncDisposable
                             lastEffectiveCycle = effectiveCycle;
                             samplesInCycle = 0;
                             currentRoundIndex = 0;
-                            previousRoundTail = null;
                             cycleStopwatch.Restart();
 
                             CycleStarted?.Invoke(this, new AcquisitionCycleStartedEventArgs
@@ -933,16 +959,13 @@ public sealed class DataAcquisitionService : IAsyncDisposable
                                 // 1300 ms 网格点的右邻点，把上一轮插值出的 13 个表格点一次性提交。
                                 var roundDelta = roundIndex - currentRoundIndex;
                                 var bracketElapsedMs = roundElapsedMs + roundDelta * FixedRoundDurationMs;
-                                var tail = pendingSamples.Count > 0 ? pendingSamples[^1] : (RoundSample?)null;
-                                EmitPendingSamples(allowPartial: false, new RoundSample(sample, bracketElapsedMs));
-                                if (tail is RoundSample tailSample)
+                                if (roundDelta > 1)
                                 {
-                                    // 记录上一轮末点并折算到新一轮时间轴（通常为负偏移），供轮首缺左邻点时插值。
-                                    previousRoundTail = new RoundSample(
-                                        tailSample.Sample,
-                                        tailSample.RoundElapsedMs - roundDelta * FixedRoundDurationMs);
+                                    AppFileLog.Warning("ACQ",
+                                        $"轮次跳变: cycle={currentCycleNumber}, round {currentRoundIndex}->{roundIndex}, delta={roundDelta}, roundElapsedMs={roundElapsedMs:F0}");
                                 }
 
+                                EmitPendingSamples(allowPartial: false, new RoundSample(sample, bracketElapsedMs));
                                 currentRoundIndex = roundIndex;
                             }
 
@@ -959,6 +982,7 @@ public sealed class DataAcquisitionService : IAsyncDisposable
                 }
                 catch (Exception ex)
                 {
+                    AppFileLog.Error("ACQ", $"通讯读取异常: cycle={currentCycleNumber}, state={State}", ex);
                     SetState(AcquisitionState.Error);
                     ErrorOccurred?.Invoke(this, $"通讯读取异常: {ex.Message}");
                     break;
@@ -1067,6 +1091,66 @@ public sealed class DataAcquisitionService : IAsyncDisposable
 
     /// <summary>单轮写入表格的点数（1300 / 100 = 13）；同一轮未满时遇到启动信号=0 整轮丢弃。</summary>
     public const int SamplesPerRound = FixedRoundDurationMs / TableSampleIntervalMs;
+
+    /// <summary>
+    /// 相邻 100 ms 网格点允许的最大位置跳变（mm）。正常行程约 50 mm/格，超过该阈值的孤立突变
+    /// （例如轮首读到上一段末位置 591.2 mm）判定为无效尖峰并在发布前剔除。
+    /// </summary>
+    public const double MaxAdjacentGridPositionJumpMm = 150d;
+
+    /// <summary>
+    /// 剔除单轮网格点中的孤立位置尖峰：某点与前后相邻点都相差超过阈值、而前后两点彼此正常，
+    /// 说明该点不属于本轮正常轨迹（典型为上一段残留位置或单点跳读），直接丢弃；
+    /// 正常起止点、连续单调轨迹与整轮均匀数据不受影响。
+    /// </summary>
+    internal static IReadOnlyList<MeasurementSample> FilterIsolatedPositionSpikes(
+        IReadOnlyList<MeasurementSample> samples)
+    {
+        if (samples.Count < 3)
+        {
+            return samples.ToArray();
+        }
+
+        var count = samples.Count;
+        var keep = new bool[count];
+        Array.Fill(keep, true);
+        double Jump(int a, int b) => Math.Abs(samples[a].Distance - samples[b].Distance);
+
+        // 中间孤立尖峰：与左右邻点都超阈值。
+        for (var i = 1; i < count - 1; i++)
+        {
+            if (Jump(i, i - 1) > MaxAdjacentGridPositionJumpMm &&
+                Jump(i, i + 1) > MaxAdjacentGridPositionJumpMm)
+            {
+                keep[i] = false;
+            }
+        }
+
+        // 轮首尖峰：首点远离第二点，而第二点与第三点过渡正常。
+        if (Jump(0, 1) > MaxAdjacentGridPositionJumpMm &&
+            Jump(1, 2) <= MaxAdjacentGridPositionJumpMm)
+        {
+            keep[0] = false;
+        }
+
+        // 轮尾尖峰：末点远离倒数第二点，而倒数第二点与倒数第三点过渡正常。
+        if (Jump(count - 1, count - 2) > MaxAdjacentGridPositionJumpMm &&
+            Jump(count - 2, count - 3) <= MaxAdjacentGridPositionJumpMm)
+        {
+            keep[count - 1] = false;
+        }
+
+        var result = new List<MeasurementSample>(count);
+        for (var i = 0; i < count; i++)
+        {
+            if (keep[i])
+            {
+                result.Add(samples[i]);
+            }
+        }
+
+        return result;
+    }
 
     private sealed record RuntimeConfig(AcquisitionSettings Settings, ChannelReadPlan Plan);
 

@@ -92,7 +92,7 @@ internal static class LegacyPdfReportBuilder
             }
             ComposeEnergyBlock(col, isChinese, energy, grids, maxCycles);
             ComposeWeighingBlock(col, isChinese, session, calculation, dustWeight, binEmpty, binAfter, maxCycles);
-            ComposeChartBlock(col, grids, maxCycles, font);
+            ComposeChartBlock(col, isChinese, grids, maxCycles, font);
         });
     }
 
@@ -135,6 +135,10 @@ internal static class LegacyPdfReportBuilder
             StandardMultiTrialEvaluator.StandardName,
             headerInfo.EffectiveOperator
         });
+
+        // 会话号标识固定写入页眉，不随“测试编号”被自定义而丢失，便于凭报表反查库内会话。
+        labelList.Add(isChinese ? "会话号" : "Session ID");
+        valueList.Add(session.TraceabilityText);
 
         col.Item().MinHeight(TitleRowHeight * labelList.Count).Row(row =>
         {
@@ -498,21 +502,28 @@ internal static class LegacyPdfReportBuilder
             .Text(title).FontSize(5.6f);
     }
 
-    private static void ComposeChartBlock(ColumnDescriptor col, IReadOnlyList<DataExportService.CycleGrid> grids, int maxCycles, string font)
+    private static void ComposeChartBlock(
+        ColumnDescriptor col,
+        bool isChinese,
+        IReadOnlyList<DataExportService.CycleGrid> grids,
+        int maxCycles,
+        string font)
     {
-        var svg = BuildPowerChartSvg(grids, maxCycles, font);
+        var svg = BuildPowerChartSvg(grids, maxCycles, font, isChinese);
         col.Item().Height(ChartBoxHeight).AlignCenter().AlignMiddle().PaddingHorizontal(6)
             .Svg(svg).FitWidth();
     }
 
     /// <summary>
     /// 旧版功率曲线图：横轴位置（0~700 mm），纵轴功率（600~2400 W），5 个周期各一条曲线，
-    /// 粉色网格线，右侧图例，轴标题「功率（W）」「位置（mm）」。
+    /// 粉色网格线，右侧图例；中文页轴标题为「功率（W）」「位置（mm）」、图例「周期N功率」，
+    /// 英文页为「Power (W)」「Location (mm)」、图例「Period N Power」。
     /// </summary>
     internal static string BuildPowerChartSvg(
         IReadOnlyList<DataExportService.CycleGrid> grids,
         int maxCycles,
-        string fontFamily)
+        string fontFamily,
+        bool isChinese = true)
     {
         const float width = 1000f;
         var seriesCount = Math.Max(5, maxCycles);
@@ -582,13 +593,15 @@ internal static class LegacyPdfReportBuilder
               .Append(F(v)).Append("</text>");
         }
 
-        // 轴标题
+        // 轴标题（按中英文页面本地化）
         sb.Append("<text x=\"").Append(F(left)).Append("\" y=\"").Append(F(top - 12))
           .Append("\" text-anchor=\"start\" font-family=\"").Append(EscapeSvg(fontFamily))
-          .Append("\" font-size=\"16\" fill=\"#000000\">功率（W）</text>");
+          .Append("\" font-size=\"16\" fill=\"#000000\">")
+          .Append(isChinese ? "功率（W）" : "Power (W)").Append("</text>");
         sb.Append("<text x=\"").Append(F(right + 12)).Append("\" y=\"").Append(F(bottom + 18))
           .Append("\" text-anchor=\"start\" font-family=\"").Append(EscapeSvg(fontFamily))
-          .Append("\" font-size=\"16\" fill=\"#000000\">位置（mm）</text>");
+          .Append("\" font-size=\"16\" fill=\"#000000\">")
+          .Append(isChinese ? "位置（mm）" : "Location (mm)").Append("</text>");
 
         // 数据系列（与旧版图表一致：取原始数据第 16~38 行，位置为 X、功率为 Y）
         sb.Append("<g clip-path=\"url(#plot)\">");
@@ -636,7 +649,9 @@ internal static class LegacyPdfReportBuilder
             AppendMarker(sb, i, legendX + 17, y, color);
             sb.Append("<text x=\"").Append(F(legendX + 42)).Append("\" y=\"").Append(F(y + 5))
               .Append("\" font-family=\"").Append(EscapeSvg(fontFamily))
-              .Append("\" font-size=\"13\" fill=\"#000000\">周期").Append(i + 1).Append("功率</text>");
+              .Append("\" font-size=\"13\" fill=\"#000000\">")
+              .Append(isChinese ? "周期" : "Period ").Append(i + 1)
+              .Append(isChinese ? "功率" : " Power").Append("</text>");
         }
 
         sb.Append("</svg>");
