@@ -426,18 +426,16 @@ public sealed class ModbusTcpAcquisitionIntegrationTests
     }
 
     [Fact]
-    public async Task Acquisition_CycleCountResetToZero_RequestsCurveClearAndStartsFreshSession()
+    public async Task Acquisition_CycleCountResetWhileIdle_WaitsForNextTriggerToStartFreshSession()
     {
         var client = new MutablePlcClient { Trigger = 1, CycleCount = 1 };
         await using var service = new DataAcquisitionService(_ => client);
         var sessionStarts = 0;
         var sessionCompleted = 0;
-        var idleResets = 0;
         var samples = new List<MeasurementSample>();
 
         service.SessionStarted += (_, _) => Interlocked.Increment(ref sessionStarts);
         service.SessionCompleted += (_, _) => Interlocked.Increment(ref sessionCompleted);
-        service.CycleCountReset += (_, _) => Interlocked.Increment(ref idleResets);
         service.SampleReceived += (_, sample) =>
         {
             lock (samples)
@@ -473,40 +471,36 @@ public sealed class ModbusTcpAcquisitionIntegrationTests
             Assert.All(samples, s => Assert.Equal(ForceDirection.Pull, s.ForceDirection));
         }
 
-        // Active acquisition: resetting the PLC cycle count to 0 clears old curves and starts a new session.
+        // 采集中次数归零：结束旧周期并开启新会话（由界面清空旧曲线）。
         client.CycleCount = 0;
         await WaitUntilAsync(() => Volatile.Read(ref sessionStarts) == 2, TimeSpan.FromSeconds(8));
         Assert.Equal(1, Volatile.Read(ref sessionCompleted));
 
-        // Staying at 0 must not keep clearing/recreating sessions on every poll.
+        // 持续为 0 不重复触发新会话。
         await Task.Delay(250);
         Assert.Equal(2, Volatile.Read(ref sessionStarts));
-        Assert.Equal(0, Volatile.Read(ref idleResets));
 
-        // Stop the trigger; old curves remain on screen until PLC count resets to 0 while idle.
+        // 触发停止后，空闲时次数归零不应立即清空/开启新会话，等待下一次触发再开始新测试。
         client.Trigger = 0;
         await WaitUntilAsync(() => service.State == AcquisitionState.MonitoringTrigger, TimeSpan.FromSeconds(8));
+        var completedAfterStop = Volatile.Read(ref sessionCompleted);
+
         client.CycleCount = 1;
         // 固定 100ms 轮询：至少留出一个轮询周期让空闲态读到 CycleCount=1 并解除 zeroCycleLatched。
         await Task.Delay(300);
-
         client.CycleCount = 0;
-        await WaitUntilAsync(() => Volatile.Read(ref idleResets) == 1, TimeSpan.FromSeconds(8));
-        await Task.Delay(250);
-        Assert.Equal(1, Volatile.Read(ref idleResets));
+        await Task.Delay(350);
+        Assert.Equal(2, Volatile.Read(ref sessionStarts));
+        Assert.Equal(completedAfterStop, Volatile.Read(ref sessionCompleted));
 
-        // After a new test, resetting the count to 0 while idle clears the curves again.
-        client.CycleCount = 2;
+        // 下一次读取到触发（新测试）时才开启新会话，由界面清空旧曲线。
         client.Trigger = 1;
         await WaitUntilAsync(() => Volatile.Read(ref sessionStarts) == 3, TimeSpan.FromSeconds(8));
         client.Trigger = 0;
         await WaitUntilAsync(
-            () => service.State == AcquisitionState.MonitoringTrigger && Volatile.Read(ref sessionCompleted) == 3,
+            () => service.State == AcquisitionState.MonitoringTrigger
+                  && Volatile.Read(ref sessionCompleted) == completedAfterStop + 1,
             TimeSpan.FromSeconds(8));
-        client.CycleCount = 0;
-        await WaitUntilAsync(() => Volatile.Read(ref idleResets) == 2, TimeSpan.FromSeconds(8));
-        await Task.Delay(250);
-        Assert.Equal(2, Volatile.Read(ref idleResets));
     }
 
     [Fact]

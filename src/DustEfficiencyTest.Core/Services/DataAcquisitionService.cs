@@ -118,7 +118,6 @@ public sealed class DataAcquisitionService : IAsyncDisposable
     public event EventHandler<AcquisitionCycleCompletedEventArgs>? CycleCompleted;
     public event EventHandler<MeasurementSample>? SampleReceived;
     public event EventHandler<AcquisitionSessionCompletedEventArgs>? SessionCompleted;
-    public event EventHandler? CycleCountReset;
     public event EventHandler<string>? ErrorOccurred;
 
     public DataAcquisitionService(Func<bool, IPlcClient> clientFactory)
@@ -670,7 +669,11 @@ public sealed class DataAcquisitionService : IAsyncDisposable
             {
                 totalSampleCount++;
                 samplesInCycle++;
-                SampleReceived?.Invoke(this, sample with { SampleIndex = totalSampleCount });
+                InvokeSubscribersSafely(
+                    SampleReceived,
+                    this,
+                    sample with { SampleIndex = totalSampleCount },
+                    nameof(SampleReceived));
             }
 
             pendingSamples.Clear();
@@ -716,19 +719,23 @@ public sealed class DataAcquisitionService : IAsyncDisposable
                             $"轮询耗时异常: {pollElapsedMs:F0}ms, cycle={currentCycleNumber}, trigger={triggerValue}, " +
                             $"rawCycle={reading.RawCycleCount}, distance={reading.Distance:F2}");
                     }
-                    TriggerValueUpdated?.Invoke(this, triggerValue);
-                    LiveReadingsReceived?.Invoke(this, new LiveReadingsEventArgs
-                    {
-                        Timestamp = readAt,
-                        Distance = reading.Distance,
-                        Pressure = reading.Pressure,
-                        Voltage = reading.Voltage,
-                        Current = reading.Current,
-                        Power = reading.Power,
-                        StartPosition = reading.StartPosition,
-                        EndPosition = reading.EndPosition,
-                        ForceDirection = reading.ForceDirection
-                    });
+                    InvokeSubscribersSafely(TriggerValueUpdated, this, triggerValue, nameof(TriggerValueUpdated));
+                    InvokeSubscribersSafely(
+                        LiveReadingsReceived,
+                        this,
+                        new LiveReadingsEventArgs
+                        {
+                            Timestamp = readAt,
+                            Distance = reading.Distance,
+                            Pressure = reading.Pressure,
+                            Voltage = reading.Voltage,
+                            Current = reading.Current,
+                            Power = reading.Power,
+                            StartPosition = reading.StartPosition,
+                            EndPosition = reading.EndPosition,
+                            ForceDirection = reading.ForceDirection
+                        },
+                        nameof(LiveReadingsReceived));
 
                     if (!cycleActive && triggerValue == cfg.TriggerStartValue)
                     {
@@ -747,12 +754,16 @@ public sealed class DataAcquisitionService : IAsyncDisposable
                             lastEffectiveCycle = effectiveCycle;
                             sessionStopwatch.Restart();
 
-                            SessionStarted?.Invoke(this, new AcquisitionSessionStartedEventArgs
-                            {
-                                StartTime = DateTime.Now,
-                                SettingsSnapshot = cfg.Clone(),
-                                TargetCycleCount = currentCycleNumber
-                            });
+                            InvokeSubscribersSafely(
+                                SessionStarted,
+                                this,
+                                new AcquisitionSessionStartedEventArgs
+                                {
+                                    StartTime = DateTime.Now,
+                                    SettingsSnapshot = cfg.Clone(),
+                                    TargetCycleCount = currentCycleNumber
+                                },
+                                nameof(SessionStarted));
                             AppFileLog.Info("ACQ",
                                 $"会话开始(触发上升沿): cycle={currentCycleNumber}, trigger={triggerValue}, rawCycle={reading.RawCycleCount}, distance={reading.Distance:F2}, forceDir={reading.ForceDirection}");
                         }
@@ -763,12 +774,16 @@ public sealed class DataAcquisitionService : IAsyncDisposable
                             currentCycleNumber = effectiveCycle;
                             lastEffectiveCycle = effectiveCycle;
 
-                            SessionResumed?.Invoke(this, new AcquisitionSessionStartedEventArgs
-                            {
-                                StartTime = DateTime.Now,
-                                SettingsSnapshot = cfg.Clone(),
-                                TargetCycleCount = currentCycleNumber
-                            });
+                            InvokeSubscribersSafely(
+                                SessionResumed,
+                                this,
+                                new AcquisitionSessionStartedEventArgs
+                                {
+                                    StartTime = DateTime.Now,
+                                    SettingsSnapshot = cfg.Clone(),
+                                    TargetCycleCount = currentCycleNumber
+                                },
+                                nameof(SessionResumed));
                             AppFileLog.Info("ACQ",
                                 $"会话续测(触发上升沿): cycle={currentCycleNumber}, rawCycle={reading.RawCycleCount}, distance={reading.Distance:F2}");
                         }
@@ -780,11 +795,15 @@ public sealed class DataAcquisitionService : IAsyncDisposable
                         cycleStopwatch.Restart();
                         SetState(AcquisitionState.Acquiring);
 
-                        CycleStarted?.Invoke(this, new AcquisitionCycleStartedEventArgs
-                        {
-                            CycleNumber = currentCycleNumber,
-                            TargetCycleCount = currentCycleNumber
-                        });
+                        InvokeSubscribersSafely(
+                            CycleStarted,
+                            this,
+                            new AcquisitionCycleStartedEventArgs
+                            {
+                                CycleNumber = currentCycleNumber,
+                                TargetCycleCount = currentCycleNumber
+                            },
+                            nameof(CycleStarted));
 
                         // 检测到启动信号的这一拍视为 1300 ms 时间窗的起点，不采样；首个采样点在本拍之后 20 ms。
                         continue;
@@ -800,30 +819,39 @@ public sealed class DataAcquisitionService : IAsyncDisposable
                         sessionActive = false;
                         sessionStopwatch.Stop();
 
-                        CycleCompleted?.Invoke(this, new AcquisitionCycleCompletedEventArgs
-                        {
-                            CycleNumber = currentCycleNumber,
-                            TargetCycleCount = currentCycleNumber,
-                            SamplesInCycle = samplesInCycle,
-                            TotalSampleCount = totalSampleCount
-                        });
+                        InvokeSubscribersSafely(
+                            CycleCompleted,
+                            this,
+                            new AcquisitionCycleCompletedEventArgs
+                            {
+                                CycleNumber = currentCycleNumber,
+                                TargetCycleCount = currentCycleNumber,
+                                SamplesInCycle = samplesInCycle,
+                                TotalSampleCount = totalSampleCount
+                            },
+                            nameof(CycleCompleted));
 
-                        SessionCompleted?.Invoke(this, new AcquisitionSessionCompletedEventArgs
-                        {
-                            EndTime = DateTime.Now,
-                            SampleCount = totalSampleCount,
-                            CompletedCycleCount = cyclesInSession,
-                            TargetCycleCount = currentCycleNumber,
-                            TargetReached = true
-                        });
+                        InvokeSubscribersSafely(
+                            SessionCompleted,
+                            this,
+                            new AcquisitionSessionCompletedEventArgs
+                            {
+                                EndTime = DateTime.Now,
+                                SampleCount = totalSampleCount,
+                                CompletedCycleCount = cyclesInSession,
+                                TargetCycleCount = currentCycleNumber,
+                                TargetReached = true
+                            },
+                            nameof(SessionCompleted));
 
                         SetState(AcquisitionState.MonitoringTrigger);
                         continue;
                     }
                     else if (!cycleActive)
                     {
-                        // Idle: keep watching the cycle count so that resetting it to 0 on the PLC
-                        // clears any curves still displayed from the previous test.
+                        // 空闲时只记录“次数已归零/新测试已复位”的状态，不在此时清空界面曲线；
+                        // 等下一次读取到采集触发条件（触发上升沿）时再按新测试开启会话并清空旧曲线，
+                        // 避免试验结束后 PLC 自动归零就把结果曲线清掉、来不及查看或导出。
                         var rawCycle = reading.RawCycleCount;
                         if (rawCycle <= 0)
                         {
@@ -838,7 +866,6 @@ public sealed class DataAcquisitionService : IAsyncDisposable
                                     cyclesInSession = 0;
                                     currentCycleNumber = 0;
                                     samplesInCycle = 0;
-                                    CycleCountReset?.Invoke(this, EventArgs.Empty);
                                 }
                             }
                         }
@@ -862,22 +889,30 @@ public sealed class DataAcquisitionService : IAsyncDisposable
                             AppFileLog.Warning("ACQ",
                                 $"周期回退/归零切换: oldCycle={currentCycleNumber}, newCycle={effectiveCycle}, resetByZeroCycle={resetByZeroCycle}, rawCycle={reading.RawCycleCount}");
                             EmitPendingSamples(allowPartial: true);
-                            CycleCompleted?.Invoke(this, new AcquisitionCycleCompletedEventArgs
-                            {
-                                CycleNumber = currentCycleNumber,
-                                TargetCycleCount = currentCycleNumber,
-                                SamplesInCycle = samplesInCycle,
-                                TotalSampleCount = totalSampleCount
-                            });
+                            InvokeSubscribersSafely(
+                                CycleCompleted,
+                                this,
+                                new AcquisitionCycleCompletedEventArgs
+                                {
+                                    CycleNumber = currentCycleNumber,
+                                    TargetCycleCount = currentCycleNumber,
+                                    SamplesInCycle = samplesInCycle,
+                                    TotalSampleCount = totalSampleCount
+                                },
+                                nameof(CycleCompleted));
 
-                            SessionCompleted?.Invoke(this, new AcquisitionSessionCompletedEventArgs
-                            {
-                                EndTime = DateTime.Now,
-                                SampleCount = totalSampleCount,
-                                CompletedCycleCount = cyclesInSession,
-                                TargetCycleCount = currentCycleNumber,
-                                TargetReached = true
-                            });
+                            InvokeSubscribersSafely(
+                                SessionCompleted,
+                                this,
+                                new AcquisitionSessionCompletedEventArgs
+                                {
+                                    EndTime = DateTime.Now,
+                                    SampleCount = totalSampleCount,
+                                    CompletedCycleCount = cyclesInSession,
+                                    TargetCycleCount = currentCycleNumber,
+                                    TargetReached = true
+                                },
+                                nameof(SessionCompleted));
 
                             totalSampleCount = 0;
                             cyclesInSession = 1;
@@ -888,18 +923,26 @@ public sealed class DataAcquisitionService : IAsyncDisposable
                             sessionStopwatch.Restart();
                             cycleStopwatch.Restart();
 
-                            SessionStarted?.Invoke(this, new AcquisitionSessionStartedEventArgs
-                            {
-                                StartTime = DateTime.Now,
-                                SettingsSnapshot = cfg.Clone(),
-                                TargetCycleCount = currentCycleNumber
-                            });
+                            InvokeSubscribersSafely(
+                                SessionStarted,
+                                this,
+                                new AcquisitionSessionStartedEventArgs
+                                {
+                                    StartTime = DateTime.Now,
+                                    SettingsSnapshot = cfg.Clone(),
+                                    TargetCycleCount = currentCycleNumber
+                                },
+                                nameof(SessionStarted));
 
-                            CycleStarted?.Invoke(this, new AcquisitionCycleStartedEventArgs
-                            {
-                                CycleNumber = currentCycleNumber,
-                                TargetCycleCount = currentCycleNumber
-                            });
+                            InvokeSubscribersSafely(
+                                CycleStarted,
+                                this,
+                                new AcquisitionCycleStartedEventArgs
+                                {
+                                    CycleNumber = currentCycleNumber,
+                                    TargetCycleCount = currentCycleNumber
+                                },
+                                nameof(CycleStarted));
                             cycleBoundaryThisTick = true;
                         }
                         else if (effectiveCycle > lastEffectiveCycle)
@@ -907,13 +950,17 @@ public sealed class DataAcquisitionService : IAsyncDisposable
                             AppFileLog.Info("ACQ",
                                 $"周期递增: {lastEffectiveCycle}->{effectiveCycle}, cycleElapsedMs={cycleStopwatch.Elapsed.TotalMilliseconds:F0}, roundIndex={currentRoundIndex}");
                             EmitPendingSamples(allowPartial: true);
-                            CycleCompleted?.Invoke(this, new AcquisitionCycleCompletedEventArgs
-                            {
-                                CycleNumber = currentCycleNumber,
-                                TargetCycleCount = currentCycleNumber,
-                                SamplesInCycle = samplesInCycle,
-                                TotalSampleCount = totalSampleCount
-                            });
+                            InvokeSubscribersSafely(
+                                CycleCompleted,
+                                this,
+                                new AcquisitionCycleCompletedEventArgs
+                                {
+                                    CycleNumber = currentCycleNumber,
+                                    TargetCycleCount = currentCycleNumber,
+                                    SamplesInCycle = samplesInCycle,
+                                    TotalSampleCount = totalSampleCount
+                                },
+                                nameof(CycleCompleted));
 
                             cyclesInSession++;
                             currentCycleNumber = effectiveCycle;
@@ -922,11 +969,15 @@ public sealed class DataAcquisitionService : IAsyncDisposable
                             currentRoundIndex = 0;
                             cycleStopwatch.Restart();
 
-                            CycleStarted?.Invoke(this, new AcquisitionCycleStartedEventArgs
-                            {
-                                CycleNumber = currentCycleNumber,
-                                TargetCycleCount = currentCycleNumber
-                            });
+                            InvokeSubscribersSafely(
+                                CycleStarted,
+                                this,
+                                new AcquisitionCycleStartedEventArgs
+                                {
+                                    CycleNumber = currentCycleNumber,
+                                    TargetCycleCount = currentCycleNumber
+                                },
+                                nameof(CycleStarted));
                             cycleBoundaryThisTick = true;
                         }
 
@@ -972,7 +1023,7 @@ public sealed class DataAcquisitionService : IAsyncDisposable
                             // 20 ms 采样先进入本轮缓冲（供 100 ms 网格插值写入表格/落库），
                             // 同时发布到实时显示流，让界面曲线/卡片按 20 ms 刷新。
                             pendingSamples.Add(new RoundSample(sample, roundElapsedMs));
-                            DisplaySampleReceived?.Invoke(this, sample);
+                            InvokeSubscribersSafely(DisplaySampleReceived, this, sample, nameof(DisplaySampleReceived));
                         }
                     }
                 }
@@ -984,7 +1035,7 @@ public sealed class DataAcquisitionService : IAsyncDisposable
                 {
                     AppFileLog.Error("ACQ", $"通讯读取异常: cycle={currentCycleNumber}, state={State}", ex);
                     SetState(AcquisitionState.Error);
-                    ErrorOccurred?.Invoke(this, $"通讯读取异常: {ex.Message}");
+                    InvokeSubscribersSafely(ErrorOccurred, this, $"通讯读取异常: {ex.Message}", nameof(ErrorOccurred));
                     break;
                 }
             }
@@ -997,23 +1048,31 @@ public sealed class DataAcquisitionService : IAsyncDisposable
                 sessionStopwatch.Stop();
                 if (cycleActive)
                 {
-                    CycleCompleted?.Invoke(this, new AcquisitionCycleCompletedEventArgs
-                    {
-                        CycleNumber = currentCycleNumber,
-                        TargetCycleCount = currentCycleNumber,
-                        SamplesInCycle = samplesInCycle,
-                        TotalSampleCount = totalSampleCount
-                    });
+                    InvokeSubscribersSafely(
+                        CycleCompleted,
+                        this,
+                        new AcquisitionCycleCompletedEventArgs
+                        {
+                            CycleNumber = currentCycleNumber,
+                            TargetCycleCount = currentCycleNumber,
+                            SamplesInCycle = samplesInCycle,
+                            TotalSampleCount = totalSampleCount
+                        },
+                        nameof(CycleCompleted));
                 }
 
-                SessionCompleted?.Invoke(this, new AcquisitionSessionCompletedEventArgs
-                {
-                    EndTime = DateTime.Now,
-                    SampleCount = totalSampleCount,
-                    CompletedCycleCount = cyclesInSession,
-                    TargetCycleCount = currentCycleNumber,
-                    TargetReached = false
-                });
+                InvokeSubscribersSafely(
+                    SessionCompleted,
+                    this,
+                    new AcquisitionSessionCompletedEventArgs
+                    {
+                        EndTime = DateTime.Now,
+                        SampleCount = totalSampleCount,
+                        CompletedCycleCount = cyclesInSession,
+                        TargetCycleCount = currentCycleNumber,
+                        TargetReached = false
+                    },
+                    nameof(SessionCompleted));
             }
         }
     }
@@ -1403,7 +1462,55 @@ public sealed class DataAcquisitionService : IAsyncDisposable
     private void SetState(AcquisitionState state)
     {
         State = state;
-        StateChanged?.Invoke(this, state);
+        InvokeSubscribersSafely(StateChanged, this, state, nameof(StateChanged));
+    }
+
+    /// <summary>
+    /// 逐个调用事件订阅者并隔离其异常：UI 层回调抛错只记日志，不能冒泡到采集循环被
+    /// 当成“通讯读取异常”而把状态打成 Error（那会触发误报“连接中断”并反复重连）。
+    /// </summary>
+    private static void InvokeSubscribersSafely<TEventArgs>(
+        EventHandler<TEventArgs>? handler,
+        object sender,
+        TEventArgs args,
+        string eventName)
+    {
+        if (handler is null)
+        {
+            return;
+        }
+
+        foreach (var subscriber in handler.GetInvocationList())
+        {
+            try
+            {
+                ((EventHandler<TEventArgs>)subscriber)(sender, args);
+            }
+            catch (Exception ex)
+            {
+                AppFileLog.Error("ACQ", $"事件回调异常({eventName}) 已忽略: {ex.GetType().Name}: {ex.Message}");
+            }
+        }
+    }
+
+    private static void InvokeSubscribersSafely(EventHandler? handler, object sender, string eventName)
+    {
+        if (handler is null)
+        {
+            return;
+        }
+
+        foreach (var subscriber in handler.GetInvocationList())
+        {
+            try
+            {
+                ((EventHandler)subscriber)(sender, EventArgs.Empty);
+            }
+            catch (Exception ex)
+            {
+                AppFileLog.Error("ACQ", $"事件回调异常({eventName}) 已忽略: {ex.GetType().Name}: {ex.Message}");
+            }
+        }
     }
 
     public async ValueTask DisposeAsync()

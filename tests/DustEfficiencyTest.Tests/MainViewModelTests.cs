@@ -526,7 +526,7 @@ public sealed class MainViewModelTests : IDisposable
     }
 
     [Fact]
-    public async Task ViewModel_ClearsExistingCurves_WhenPlcCycleCountBecomesZero()
+    public async Task ViewModel_KeepsCurvesWhenIdleCycleCountResetsToZero_AndClearsWhenNextTriggerStartsNewTest()
     {
         var factory = new TestDbContextFactory(_dbPath);
         var repo = new TestDataRepository(factory);
@@ -554,18 +554,25 @@ public sealed class MainViewModelTests : IDisposable
             TimeSpan.FromSeconds(10));
         Assert.Equal(4, vm.ActiveCurveCount);
 
-        // PLC 次数归零：现有的曲线、采样点与计数都应被清除。
+        // 空闲时 PLC 次数归零：不清空，保留曲线供查看和导出。
         acq.SetSimulatorCycleCount(0);
-        await WaitUntilAsync(
-            () => vm.ActiveCurveCount == 0 && vm.PressurePlotModel.Series.Count == 0,
-            TimeSpan.FromSeconds(3));
+        await Task.Delay(400);
+        Assert.Equal(4, vm.ActiveCurveCount);
+        Assert.Equal(4, vm.PressurePlotModel.Series.Count);
+        Assert.Equal(4, vm.PowerPlotModel.Series.Count);
+        Assert.True(vm.CollectedSampleCount > 0);
 
-        Assert.Empty(vm.PressurePlotModel.Series);
-        Assert.Empty(vm.PowerPlotModel.Series);
-        Assert.Equal(0, vm.CollectedSampleCount);
-        Assert.Equal(0, vm.TargetCycleCount);
+        // 下一次读取到采集触发条件（新测试开始）：清空旧曲线并重新采集。
+        vm.SimTriggerOnCommand.Execute(null);
+        await WaitUntilAsync(
+            () => vm.TargetCycleCount == 1 && vm.ActiveCurveCount == 2,
+            TimeSpan.FromSeconds(10));
+
+        Assert.Equal(2, vm.PressurePlotModel.Series.Count);
+        Assert.Equal(2, vm.PowerPlotModel.Series.Count);
+        Assert.Equal(1, vm.CurrentCycleNumber);
         Assert.Equal(0, vm.CompletedCycleCount);
-        Assert.Contains("采集次数为 0", vm.StatusMessage);
+        vm.SimTriggerOffCommand.Execute(null);
     }
 
     [Fact]

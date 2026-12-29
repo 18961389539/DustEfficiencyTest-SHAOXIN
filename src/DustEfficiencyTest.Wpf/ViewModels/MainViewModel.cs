@@ -1131,7 +1131,6 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         _acquisitionService.CycleCompleted += OnCycleCompleted;
         _acquisitionService.SampleReceived += OnSampleReceived;
         _acquisitionService.SessionCompleted += OnSessionCompleted;
-        _acquisitionService.CycleCountReset += OnCycleCountReset;
         _acquisitionService.ErrorOccurred += OnErrorOccurred;
         if (_scaleReader is not null)
         {
@@ -2616,21 +2615,6 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         return (clearedCurveCount, clearedPointCount);
     }
 
-    private void OnCycleCountReset(object? sender, EventArgs e)
-    {
-        _rawSampleRecorder.Stop();
-        _dispatcher.Invoke(() =>
-        {
-            var (clearedCurveCount, clearedPointCount) = ClearChartsState();
-            SetStatusMessage(
-                $"PLC 采集次数为 0，已清除现有曲线：{clearedCurveCount} 条曲线，{clearedPointCount} 个采样点",
-                UiMessageSeverity.Info);
-            AppendLog(
-                $"检测到 PLC 采集次数为 0，已清除现有 {clearedCurveCount} 条曲线和 {clearedPointCount} 个采样点。",
-                UiMessageSeverity.Info);
-        });
-    }
-
     [RelayCommand(CanExecute = nameof(CanExportCurrent))]
     private async Task ExportExcelAsync()
     {
@@ -3480,7 +3464,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             {
                 if (Volatile.Read(ref _displayResetVersion) != resetVersion)
                 {
-                    // 曲线已在会话保存期间被清空（例如 PLC 次数归零），不再回填旧会话计数。
+                    // 曲线已在会话保存期间被清空（例如手动清空），不再回填旧会话计数。
                     return;
                 }
 
@@ -4647,17 +4631,6 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     private void AppendLog(string message, UiMessageSeverity severity = UiMessageSeverity.Info)
     {
-        lock (_activityLogSync)
-        {
-            ActivityLogs.Insert(0, new ActivityLogEntry(DateTime.Now, severity, message));
-            if (ActivityLogs.Count > 100)
-            {
-                ActivityLogs.RemoveAt(ActivityLogs.Count - 1);
-            }
-
-            RebuildVisibleActivityLogs();
-        }
-
         try
         {
             var line = $"[{severity}] {message}";
@@ -4677,6 +4650,25 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         catch
         {
             // 文件日志失败不影响界面日志。
+        }
+
+        // 采集线程、串口线程与后台持久化回调都可能调用这里；ActivityLogs / VisibleActivityLogs
+        // 绑定到界面列表，只能在调度程序线程上修改，否则会抛跨线程 NotSupportedException。
+        // 在 UI 线程调用时 _dispatcher.Invoke 同步内联执行；在后台线程调用时投递到 UI 线程。
+        _dispatcher.Invoke(() => AppendLogOnUiThread(message, severity));
+    }
+
+    private void AppendLogOnUiThread(string message, UiMessageSeverity severity)
+    {
+        lock (_activityLogSync)
+        {
+            ActivityLogs.Insert(0, new ActivityLogEntry(DateTime.Now, severity, message));
+            if (ActivityLogs.Count > 100)
+            {
+                ActivityLogs.RemoveAt(ActivityLogs.Count - 1);
+            }
+
+            RebuildVisibleActivityLogs();
         }
     }
 

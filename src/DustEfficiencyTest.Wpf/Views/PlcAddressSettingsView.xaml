@@ -113,7 +113,7 @@
                                FontSize="11.5"
                                TextWrapping="Wrap"
                                VerticalAlignment="Center"
-                               Text="允许采集触发 = 1 开始 / 0 停止  →  吸灰次数递增叠加曲线，归零开启新测试  →  距离 &gt; 0 的采样点为有效点" />
+                               Text="允许采集触发 = 1 开始 / 0 停止  →  吸灰次数递增叠加曲线，归零后再次触发开启新测试并清空图表  →  距离 &gt; 0 的采样点为有效点" />
                 </DockPanel>
             </Border>
 

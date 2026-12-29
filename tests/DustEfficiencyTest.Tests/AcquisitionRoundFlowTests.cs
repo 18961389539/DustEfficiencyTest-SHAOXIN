@@ -82,6 +82,55 @@ public sealed class AcquisitionRoundFlowTests
         }
     }
 
+    [Fact]
+    public async Task Acquisition_SubscriberException_DoesNotTurnIntoErrorState()
+    {
+        var client = new RoundFlowPlcClient();
+        await using var service = new DataAcquisitionService(_ => client);
+        var settings = new AcquisitionSettings { IpAddress = "127.0.0.1" };
+        var errors = new List<string>();
+        var states = new List<AcquisitionState>();
+        var firstSample = new TaskCompletionSource<MeasurementSample>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+
+        service.StateChanged += (_, state) =>
+        {
+            lock (states)
+            {
+                states.Add(state);
+            }
+        };
+        // 模拟 UI 订阅者在采集线程上抛异常（例如跨线程修改绑定集合）。
+        service.SessionStarted += (_, _) => throw new InvalidOperationException("模拟 UI 回调异常");
+        service.TriggerValueUpdated += (_, _) => throw new InvalidOperationException("模拟 UI 回调异常");
+        service.SampleReceived += (_, sample) => firstSample.TrySetResult(sample);
+        service.ErrorOccurred += (_, message) =>
+        {
+            lock (errors)
+            {
+                errors.Add(message);
+            }
+        };
+
+        await service.ConnectAsync(settings);
+        service.StartMonitoring();
+
+        await firstSample.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(AcquisitionState.Acquiring, service.State);
+        lock (errors)
+        {
+            Assert.Empty(errors);
+        }
+
+        lock (states)
+        {
+            Assert.DoesNotContain(AcquisitionState.Error, states);
+        }
+
+        await service.DisconnectAsync();
+    }
+
     private static async Task WaitUntilAsync(Func<bool> condition, TimeSpan timeout)
     {
         var deadline = DateTime.UtcNow + timeout;
