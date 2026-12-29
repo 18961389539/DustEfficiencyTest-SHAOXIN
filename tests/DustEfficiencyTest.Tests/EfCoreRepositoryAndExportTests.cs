@@ -907,8 +907,8 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         Assert.Equal("60312 Test Record", english.Name);
 
         // 2) 旧版版式完整保留：合并标题、程序信息/电参数/原始数据区块、单位与数值格式
-        Assert.Equal("苏州丰夏电器科技有限公司\n吸尘器吸尘能力测试记录", report.Cell("B2").GetString());
-        Assert.Equal("Suzhou Fengxia Electrical Technology Co.,Ltd\nVacuum cleaner dust collection performance test record", english.Cell("B2").GetString());
+        Assert.Equal("苏州布拉捷有限公司\n吸尘器吸尘能力测试记录", report.Cell("B2").GetString());
+        Assert.Equal("Suzhou BLG Co.,Ltd\nVacuum cleaner dust collection performance test record", english.Cell("B2").GetString());
         Assert.Equal("程序信息：", report.Cell("B7").GetString());
         Assert.Equal("电参数：", report.Cell("B10").GetString());
         Assert.Equal("原始数据：", report.Cell("B12").GetString());

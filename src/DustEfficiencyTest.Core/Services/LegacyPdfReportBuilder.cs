@@ -99,8 +99,8 @@ internal static class LegacyPdfReportBuilder
     private static void ComposeTitleBlock(ColumnDescriptor col, bool isChinese, TestSessionSummary session)
     {
         var title = isChinese
-            ? "苏州丰夏电器科技有限公司\n吸尘器吸尘能力测试记录"
-            : "Suzhou Fengxia Electrical Technology Co.,Ltd\nVacuum cleaner dust collection performance test record";
+            ? "苏州布拉捷有限公司\n吸尘器吸尘能力测试记录"
+            : "Suzhou BLG Co.,Ltd\nVacuum cleaner dust collection performance test record";
         var labels = isChinese
             ? new[] { "测试编号", "产品编号", "测试部门", "测试标准", "测试员" }
             : new[] { "Test number", "Product number", "Test department", "Test criteria", "Tester" };
