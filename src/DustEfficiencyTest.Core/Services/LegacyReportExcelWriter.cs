@@ -25,6 +25,29 @@ public sealed partial class DataExportService
         string[] PowerTexts,
         string[] ForceTexts);
 
+    /// <summary>
+    /// 把单个周期的有效采样点整理成报表两段（各 13 行）：
+    /// 同时存在拉力与推力点时按方向分段（拉力在前、推力在后）；否则保持顺序并平均分为两段。
+    /// 点数超过 13 时按等间隔重采样到 13 行。
+    /// </summary>
+    private static (List<MeasurementSample> FirstBlock, List<MeasurementSample> SecondBlock) FitCycleBlocks(
+        IReadOnlyList<MeasurementSample> points)
+    {
+        var pullPoints = points.Where(p => p.ForceDirection == ForceDirection.Pull).ToList();
+        var pushPoints = points.Where(p => p.ForceDirection == ForceDirection.Push).ToList();
+        if (pullPoints.Count > 0 && pushPoints.Count > 0)
+        {
+            return (
+                FitToRowCount(pullPoints, LegacyBlockRowCount),
+                FitToRowCount(pushPoints, LegacyBlockRowCount));
+        }
+
+        var fitted = FitToRowCount(points, LegacyCycleRowCount);
+        return (
+            fitted.Take(LegacyBlockRowCount).ToList(),
+            fitted.Skip(LegacyBlockRowCount).ToList());
+    }
+
     private static void WriteLegacyFormatSheets(
         WorkbookPart workbookPart,
         Sheets sheetsElement,
@@ -76,9 +99,12 @@ public sealed partial class DataExportService
         var grids = new List<CycleGrid>(maxCycles);
         for (var j = 0; j < maxCycles; j++)
         {
+            // 有施力方向数据时：前 13 行取拉力（Pull）段、后 13 行取推力（Push）段；
+            // 没有方向信息（旧数据/测试）时保持原先按顺序填 26 行的行为。
             var points = j < cycleGroups.Count
-                ? FitToTemplateRows(cycleGroups[j].AllPoints)
+                ? cycleGroups[j].AllPoints
                 : new List<MeasurementSample>();
+            var (firstBlock, secondBlock) = FitCycleBlocks(points);
             var times = new double[LegacyCycleRowCount];
             var positions = new double[LegacyCycleRowCount];
             var powers = new double[LegacyCycleRowCount];
@@ -90,24 +116,29 @@ public sealed partial class DataExportService
 
             for (var k = 0; k < LegacyCycleRowCount; k++)
             {
-                if (k < points.Count)
+                // 旧版报表的原始数据区每周期固定 26 行（前后两段各 13 行）：
+                // 时间列固定按采样节拍 100 → 1300 ms 循环（与空行时间序列一致），共两轮。
+                var blockIndex = k % LegacyBlockRowCount;
+                var gridTime = (blockIndex + 1) * 100d;
+                timeTexts[k] = gridTime.ToString("F1", CultureInfo.InvariantCulture);
+                times[k] = gridTime;
+
+                var block = k < LegacyBlockRowCount ? firstBlock : secondBlock;
+                if (blockIndex < block.Count)
                 {
-                    var pt = points[k];
-                    timeTexts[k] = pt.CycleElapsedMs.ToString("F1", CultureInfo.InvariantCulture);
+                    var pt = block[blockIndex];
                     positionTexts[k] = PositionValueFormat.Format(pt.Distance, positionDecimalPlaces);
                     powerTexts[k] = pt.Power.ToString("F2", CultureInfo.InvariantCulture);
                     forceTexts[k] = pt.Pressure.ToString("F2", CultureInfo.InvariantCulture);
                 }
                 else
                 {
-                    // 旧版报表的原始数据区每周期固定 26 行（前后两段各 13 行），空行保留时间序列与 0 值。
-                    timeTexts[k] = (((k % LegacyBlockRowCount) + 1) * 100).ToString("F1", CultureInfo.InvariantCulture);
+                    // 空行保留时间序列与 0 值。
                     positionTexts[k] = "0";
                     powerTexts[k] = "0";
                     forceTexts[k] = "0";
                 }
 
-                times[k] = ParseNumber(timeTexts[k], ((k % LegacyBlockRowCount) + 1) * 100d);
                 positions[k] = ParseNumber(positionTexts[k], 0d);
                 powers[k] = ParseNumber(powerTexts[k], 0d);
                 forces[k] = ParseNumber(forceTexts[k], 0d);

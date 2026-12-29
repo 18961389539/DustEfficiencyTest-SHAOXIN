@@ -1226,17 +1226,20 @@ public sealed partial class DataExportService
         resourceStream.CopyTo(output);
     }
 
-    private static List<MeasurementSample> FitToTemplateRows(IReadOnlyList<MeasurementSample> points)
+    private static List<MeasurementSample> FitToTemplateRows(IReadOnlyList<MeasurementSample> points) =>
+        FitToRowCount(points, TemplateCycleRowCapacity);
+
+    private static List<MeasurementSample> FitToRowCount(IReadOnlyList<MeasurementSample> points, int rowCount)
     {
-        if (points.Count <= TemplateCycleRowCapacity)
+        if (points.Count <= rowCount)
         {
             return points.ToList();
         }
 
-        var sampled = new List<MeasurementSample>(TemplateCycleRowCapacity);
-        for (var i = 0; i < TemplateCycleRowCapacity; i++)
+        var sampled = new List<MeasurementSample>(rowCount);
+        for (var i = 0; i < rowCount; i++)
         {
-            var idx = (int)Math.Round(i * (points.Count - 1.0) / (TemplateCycleRowCapacity - 1.0));
+            var idx = (int)Math.Round(i * (points.Count - 1.0) / (rowCount - 1.0));
             sampled.Add(points[idx]);
         }
 
@@ -1318,24 +1321,29 @@ public sealed partial class DataExportService
                 writer.SetCell($"{timeCol}13", $"周期：{cycleGroups[j].CycleNumber}");
             }
 
-            var rowPoints = hasGroup ? FitToTemplateRows(cycleGroups[j].CurvePoints) : new List<MeasurementSample>();
+            List<MeasurementSample> firstBlock = [];
+            List<MeasurementSample> secondBlock = [];
+            if (hasGroup)
+            {
+                (firstBlock, secondBlock) = FitCycleBlocks(cycleGroups[j].CurvePoints);
+            }
             for (var k = 0; k < TemplateCycleRowCapacity; k++)
             {
                 var row = TemplateCycleRowStart + k;
-                if (k < rowPoints.Count)
+                // 时间列固定按采样节拍 100 → 1300 ms 循环（每 13 行一轮，共两轮）。
+                var blockIndex = k % LegacyBlockRowCount;
+                var gridTime = (blockIndex + 1) * 100d;
+                writer.SetCell($"{timeCol}{row}", gridTime.ToString("F1", CultureInfo.InvariantCulture));
+                var block = k < LegacyBlockRowCount ? firstBlock : secondBlock;
+                if (blockIndex < block.Count)
                 {
-                    var pt = rowPoints[k];
-                    // 时间保留 1 位小数，与「原始数据明细」的「本次相对时间 (ms)」精度一致（原 F0 会取整）
-                    writer.SetCell($"{timeCol}{row}", pt.CycleElapsedMs.ToString("F1", CultureInfo.InvariantCulture));
+                    var pt = block[blockIndex];
                     writer.SetCell($"{posCol}{row}", PositionValueFormat.Format(pt.Distance, positionDecimalPlaces));
                     writer.SetCell($"{powerCol}{row}", pt.Power.ToString("F2", CultureInfo.InvariantCulture));
                     writer.SetCell($"{pullCol}{row}", pt.Pressure.ToString("F2", CultureInfo.InvariantCulture));
                 }
                 else
                 {
-                    // 没有数据时清空整行（包括时间列）：模板的周期 4/5 与第 36~41 行原本带有示例数据，
-                    // 只清位置/功率会残留旧的时间值。
-                    writer.SetCell($"{timeCol}{row}", null);
                     writer.SetCell($"{posCol}{row}", null);
                     writer.SetCell($"{powerCol}{row}", null);
                     writer.SetCell($"{pullCol}{row}", null);

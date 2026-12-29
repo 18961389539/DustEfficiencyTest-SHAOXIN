@@ -76,6 +76,12 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     private readonly List<int> _energyCycleOrder = new();
     private readonly List<MeasurementSample> _pendingDbBatch = new();
     private readonly object _persistenceSync = new();
+    private readonly object _liveDisplaySync = new();
+    private readonly Queue<MeasurementSample> _pendingDisplaySamples = new();
+    private bool _displayDrainScheduled;
+    private long _lastPlotInvalidateTick;
+    // 实时曲线重绘上限（20 fps）：20 ms 采样数据仍全部进入曲线，但合并批量重绘，避免 OxyPlot 50 Hz 渲染把 UI 线程压死。
+    private const int LivePlotRefreshIntervalMs = 50;
     private readonly SemaphoreSlim _connectionLifecycleLock = new(1, 1);
     private Task _persistenceTail = Task.CompletedTask;
     private CancellationTokenSource? _autoConnectionCts;
@@ -1126,6 +1132,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         _acquisitionService.StateChanged += OnAcquisitionStateChanged;
         _acquisitionService.TriggerValueUpdated += OnTriggerValueUpdated;
         _acquisitionService.LiveReadingsReceived += OnLiveReadingsReceived;
+        _acquisitionService.DisplaySampleReceived += OnDisplaySampleReceived;
         _acquisitionService.SessionStarted += OnSessionStarted;
         _acquisitionService.SessionResumed += OnSessionResumed;
         _acquisitionService.CycleStarted += OnCycleStarted;
@@ -3212,7 +3219,69 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             }
             AppendLog(
                 $"第 {e.CycleNumber} 次曲线采集完成，本次 {e.SamplesInCycle} 点，累计 {e.TotalSampleCount} 点。");
+            InvalidateAllPlots();
         });
+    }
+
+    private void OnDisplaySampleReceived(object? sender, MeasurementSample sample)
+    {
+        lock (_liveDisplaySync)
+        {
+            _pendingDisplaySamples.Enqueue(sample);
+            if (_displayDrainScheduled)
+            {
+                return;
+            }
+
+            _displayDrainScheduled = true;
+        }
+
+        _dispatcher.Invoke(DrainPendingDisplaySamples);
+    }
+
+    private void DrainPendingDisplaySamples()
+    {
+        List<MeasurementSample> batch;
+        lock (_liveDisplaySync)
+        {
+            batch = new List<MeasurementSample>(_pendingDisplaySamples);
+            _pendingDisplaySamples.Clear();
+            _displayDrainScheduled = false;
+        }
+
+        if (_isDisposed || LoadedHistorySessionId is not null)
+        {
+            return;
+        }
+
+        var added = false;
+        foreach (var sample in batch)
+        {
+            if (!sample.IsInPositionRange)
+            {
+                continue;
+            }
+
+            // 实时曲线点按 20 ms 采样流全部加入（不进入样本列表、不落库、不计入表格/统计），
+            // 但重绘按 LivePlotRefreshIntervalMs 限频合并，避免 UI 线程被 4 张图的 50 Hz 重绘拖死。
+            AddSampleToPlots(sample);
+            added = true;
+        }
+
+        if (!added)
+        {
+            return;
+        }
+
+        ActiveCurveCount = _pressureSeriesByCycle.Count;
+        var now = Environment.TickCount64;
+        if (now - _lastPlotInvalidateTick < LivePlotRefreshIntervalMs)
+        {
+            return;
+        }
+
+        _lastPlotInvalidateTick = now;
+        InvalidateAllPlots();
     }
 
     private void OnSampleReceived(object? sender, MeasurementSample sample)
@@ -3248,12 +3317,9 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
             if (sampleWithSerialScale.IsInPositionRange)
             {
-                // 只有有效区间内的采样点会进入曲线与功率/速度统计：
-                // 无效点无需重算能效，也无需触发四个 OxyPlot 模型重绘。
-                AddSampleToPlots(sampleWithSerialScale);
-                ActiveCurveCount = _pressureSeriesByCycle.Count;
+                // 曲线由 20 ms 实时显示流（OnDisplaySampleReceived）绘制；
+                // 这里仅用 100 ms 表格样本刷新能效/速度统计。
                 RecalculateUnitEnergyConsumption();
-                InvalidateAllPlots();
             }
 
             var directionText = sampleWithSerialScale.ForceDirection == ForceDirection.Unknown

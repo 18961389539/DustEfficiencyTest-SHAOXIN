@@ -109,6 +109,8 @@ public sealed class DataAcquisitionService : IAsyncDisposable
     public event EventHandler<AcquisitionState>? StateChanged;
     public event EventHandler<int>? TriggerValueUpdated;
     public event EventHandler<LiveReadingsEventArgs>? LiveReadingsReceived;
+    /// <summary>20 ms 采集/显示用采样流（仅用于界面实时曲线，不落库、不计入表格样本）。</summary>
+    public event EventHandler<MeasurementSample>? DisplaySampleReceived;
     public event EventHandler<AcquisitionSessionStartedEventArgs>? SessionStarted;
     public event EventHandler<AcquisitionSessionStartedEventArgs>? SessionResumed;
     public event EventHandler<AcquisitionCycleStartedEventArgs>? CycleStarted;
@@ -573,17 +575,54 @@ public sealed class DataAcquisitionService : IAsyncDisposable
         var trackedGeneration = Volatile.Read(ref _sessionGeneration);
         var sessionStopwatch = new Stopwatch();
         var cycleStopwatch = new Stopwatch();
-        // 当前 1300 ms 轮次内尚未提交的采样点；采满一轮（13 点）才发布，
-        // 启动信号=0 时未采满的整轮直接丢弃。
-        var pendingSamples = new List<MeasurementSample>(SamplesPerRound);
+        // 当前 1300 ms 轮次内按 20 ms 采到的全部点；一轮结束或周期切换时按 100 ms 网格
+        // 抽取 13 个点发布给界面样本/数据库/报表；启动信号=0 时未满 1300 ms 的整轮丢弃。
+        var pendingSamples = new List<RoundSample>(FixedRoundDurationMs / FixedSampleIntervalMs + 2);
+        var currentRoundIndex = 0;
 
-        void EmitPendingSamples()
+        void EmitPendingSamples(bool allowPartial)
         {
-            foreach (var pending in pendingSamples)
+            if (pendingSamples.Count == 0)
             {
+                return;
+            }
+
+            var used = new bool[pendingSamples.Count];
+            for (var gridIndex = 0; gridIndex < SamplesPerRound; gridIndex++)
+            {
+                var targetMs = (gridIndex + 1) * TableSampleIntervalMs;
+                var bestIndex = -1;
+                var bestDelta = double.MaxValue;
+                for (var i = 0; i < pendingSamples.Count; i++)
+                {
+                    if (used[i])
+                    {
+                        continue;
+                    }
+
+                    var delta = Math.Abs(pendingSamples[i].RoundElapsedMs - targetMs);
+                    if (delta < bestDelta)
+                    {
+                        bestDelta = delta;
+                        bestIndex = i;
+                    }
+                }
+
+                if (bestIndex < 0)
+                {
+                    break;
+                }
+
+                // 周期切换导致的半轮：只提交确实落在 100 ms 网格附近的点，不把末尾点硬凑到未到达的格点。
+                if (allowPartial && bestDelta > TableSampleIntervalMs / 2d)
+                {
+                    continue;
+                }
+
+                used[bestIndex] = true;
                 totalSampleCount++;
                 samplesInCycle++;
-                SampleReceived?.Invoke(this, pending with { SampleIndex = totalSampleCount });
+                SampleReceived?.Invoke(this, pendingSamples[bestIndex].Sample with { SampleIndex = totalSampleCount });
             }
 
             pendingSamples.Clear();
@@ -677,6 +716,7 @@ public sealed class DataAcquisitionService : IAsyncDisposable
                         cycleActive = true;
                         samplesInCycle = 0;
                         pendingSamples.Clear();
+                        currentRoundIndex = 0;
                         cycleStopwatch.Restart();
                         SetState(AcquisitionState.Acquiring);
 
@@ -686,7 +726,7 @@ public sealed class DataAcquisitionService : IAsyncDisposable
                             TargetCycleCount = currentCycleNumber
                         });
 
-                        // 检测到启动信号的这一拍视为新一轮时间窗的起点，不采样；首个采样点在本拍之后 100 ms。
+                        // 检测到启动信号的这一拍视为 1300 ms 时间窗的起点，不采样；首个采样点在本拍之后 20 ms。
                         continue;
                     }
                     else if (cycleActive && triggerValue == cfg.TriggerStopValue)
@@ -756,8 +796,8 @@ public sealed class DataAcquisitionService : IAsyncDisposable
 
                         if (resetByZeroCycle || effectiveCycle < lastEffectiveCycle)
                         {
-                            // 周期/会话切换：先提交旧周期当前轮次已缓冲的采样点，再关闭旧周期。
-                            EmitPendingSamples();
+                            // 周期/会话切换：先提交旧周期当前轮次已到达 100 ms 网格的点，再关闭旧周期。
+                            EmitPendingSamples(allowPartial: true);
                             CycleCompleted?.Invoke(this, new AcquisitionCycleCompletedEventArgs
                             {
                                 CycleNumber = currentCycleNumber,
@@ -780,6 +820,7 @@ public sealed class DataAcquisitionService : IAsyncDisposable
                             currentCycleNumber = effectiveCycle;
                             lastEffectiveCycle = effectiveCycle;
                             samplesInCycle = 0;
+                            currentRoundIndex = 0;
                             sessionStopwatch.Restart();
                             cycleStopwatch.Restart();
 
@@ -799,7 +840,7 @@ public sealed class DataAcquisitionService : IAsyncDisposable
                         }
                         else if (effectiveCycle > lastEffectiveCycle)
                         {
-                            EmitPendingSamples();
+                            EmitPendingSamples(allowPartial: true);
                             CycleCompleted?.Invoke(this, new AcquisitionCycleCompletedEventArgs
                             {
                                 CycleNumber = currentCycleNumber,
@@ -812,6 +853,7 @@ public sealed class DataAcquisitionService : IAsyncDisposable
                             currentCycleNumber = effectiveCycle;
                             lastEffectiveCycle = effectiveCycle;
                             samplesInCycle = 0;
+                            currentRoundIndex = 0;
                             cycleStopwatch.Restart();
 
                             CycleStarted?.Invoke(this, new AcquisitionCycleStartedEventArgs
@@ -824,9 +866,17 @@ public sealed class DataAcquisitionService : IAsyncDisposable
 
                         if (!cycleBoundaryThisTick)
                         {
-                            // 先写入本轮缓冲，待一轮采满（100→1300 ms，共 13 点）后一次性发布；
-                            // 本轮未满即遇到启动信号=0 时缓冲直接丢弃。
-                            pendingSamples.Add(new MeasurementSample(
+                            var cycleElapsedMs = cycleStopwatch.Elapsed.TotalMilliseconds;
+                            var roundIndex = (int)Math.Floor(cycleElapsedMs / FixedRoundDurationMs);
+                            var roundElapsedMs = cycleElapsedMs - roundIndex * FixedRoundDurationMs;
+                            if (roundIndex > currentRoundIndex)
+                            {
+                                // 到达 1300 ms：提交上一轮按 100 ms 网格抽取的 13 个表格点，开始下一轮。
+                                EmitPendingSamples(allowPartial: false);
+                                currentRoundIndex = roundIndex;
+                            }
+
+                            var sample = new MeasurementSample(
                                 SampleIndex: 0,
                                 Timestamp: DateTime.Now,
                                 ElapsedMs: Math.Round(sessionStopwatch.Elapsed.TotalMilliseconds, 1),
@@ -837,16 +887,16 @@ public sealed class DataAcquisitionService : IAsyncDisposable
                                 Current: reading.Current,
                                 Power: reading.Power,
                                 CycleNumber: currentCycleNumber,
-                                CycleElapsedMs: Math.Round(cycleStopwatch.Elapsed.TotalMilliseconds, 1),
+                                CycleElapsedMs: Math.Round(cycleElapsedMs, 1),
                                 ScaleWeight: 0f,
                                 StartPosition: reading.StartPosition,
                                 EndPosition: reading.EndPosition,
-                                ForceDirection: reading.ForceDirection));
+                                ForceDirection: reading.ForceDirection);
 
-                            if (pendingSamples.Count >= SamplesPerRound)
-                            {
-                                EmitPendingSamples();
-                            }
+                            // 20 ms 采样先进入本轮缓冲（供 100 ms 网格取点写入表格/落库），
+                            // 同时发布到实时显示流，让界面曲线/卡片按 20 ms 刷新。
+                            pendingSamples.Add(new RoundSample(sample, roundElapsedMs));
+                            DisplaySampleReceived?.Invoke(this, sample);
                         }
                     }
                 }
@@ -953,14 +1003,17 @@ public sealed class DataAcquisitionService : IAsyncDisposable
 
     private const int MaxRegistersPerBatch = 100;
 
-    /// <summary>固定采样间隔：每 100 ms 采样一次。</summary>
-    public const int FixedSampleIntervalMs = 100;
+    /// <summary>固定采集/显示间隔：每 20 ms 采集并刷新一次。</summary>
+    public const int FixedSampleIntervalMs = 20;
 
-    /// <summary>固定单轮时长：每轮从 100 ms 采到 1300 ms，共 13 个点后开启下一轮。</summary>
+    /// <summary>表格写入间隔：报表/保存按 100 ms 取点（从 20 ms 采样流中按 100 ms 网格取点）。</summary>
+    public const int TableSampleIntervalMs = 100;
+
+    /// <summary>固定单轮时长（真实时间）：每轮从 100 ms 采到 1300 ms 后开启下一轮。</summary>
     public const int FixedRoundDurationMs = 1300;
 
-    /// <summary>单轮采样点数（1300 / 100 = 13）；同一轮未采满时遇到启动信号=0 整轮丢弃。</summary>
-    public const int SamplesPerRound = FixedRoundDurationMs / FixedSampleIntervalMs;
+    /// <summary>单轮写入表格的点数（1300 / 100 = 13）；同一轮未满时遇到启动信号=0 整轮丢弃。</summary>
+    public const int SamplesPerRound = FixedRoundDurationMs / TableSampleIntervalMs;
 
     private sealed record RuntimeConfig(AcquisitionSettings Settings, ChannelReadPlan Plan);
 
@@ -1195,6 +1248,9 @@ public sealed class DataAcquisitionService : IAsyncDisposable
 
         return new PlcChannelSnapshot(triggerValue, reading, captured);
     }
+
+    /// <summary>本轮缓冲中的 20 ms 采样点及其相对本轮起点的毫秒偏移。</summary>
+    private readonly record struct RoundSample(MeasurementSample Sample, double RoundElapsedMs);
 
     private readonly record struct MeasurementReading(
         int RawCycleCount,

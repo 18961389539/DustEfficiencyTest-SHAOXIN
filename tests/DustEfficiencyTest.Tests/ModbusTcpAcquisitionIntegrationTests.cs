@@ -478,7 +478,7 @@ public sealed class ModbusTcpAcquisitionIntegrationTests
         Assert.Equal(1, Volatile.Read(ref sessionCompleted));
 
         // Staying at 0 must not keep clearing/recreating sessions on every poll.
-        await Task.Delay(150);
+        await Task.Delay(250);
         Assert.Equal(2, Volatile.Read(ref sessionStarts));
         Assert.Equal(0, Volatile.Read(ref idleResets));
 
@@ -486,11 +486,12 @@ public sealed class ModbusTcpAcquisitionIntegrationTests
         client.Trigger = 0;
         await WaitUntilAsync(() => service.State == AcquisitionState.MonitoringTrigger, TimeSpan.FromSeconds(8));
         client.CycleCount = 1;
-        await Task.Delay(80);
+        // 固定 100ms 轮询：至少留出一个轮询周期让空闲态读到 CycleCount=1 并解除 zeroCycleLatched。
+        await Task.Delay(300);
 
         client.CycleCount = 0;
         await WaitUntilAsync(() => Volatile.Read(ref idleResets) == 1, TimeSpan.FromSeconds(8));
-        await Task.Delay(150);
+        await Task.Delay(250);
         Assert.Equal(1, Volatile.Read(ref idleResets));
 
         // After a new test, resetting the count to 0 while idle clears the curves again.
@@ -503,7 +504,7 @@ public sealed class ModbusTcpAcquisitionIntegrationTests
             TimeSpan.FromSeconds(8));
         client.CycleCount = 0;
         await WaitUntilAsync(() => Volatile.Read(ref idleResets) == 2, TimeSpan.FromSeconds(8));
-        await Task.Delay(150);
+        await Task.Delay(250);
         Assert.Equal(2, Volatile.Read(ref idleResets));
     }
 

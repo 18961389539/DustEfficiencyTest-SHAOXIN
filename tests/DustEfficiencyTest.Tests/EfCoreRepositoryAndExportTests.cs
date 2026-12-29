@@ -182,18 +182,22 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         Assert.Equal(1.87, reportSheet.Cell("D16").GetValue<double>(), precision: 2);
         Assert.Equal(110.25, reportSheet.Cell("E16").GetValue<double>(), precision: 2);
 
-        Assert.Equal(50.0, reportSheet.Cell("F16").GetValue<double>(), precision: 1);
+        Assert.Equal(100.0, reportSheet.Cell("F16").GetValue<double>(), precision: 1);
         Assert.Equal(100.0, reportSheet.Cell("G16").GetValue<double>(), precision: 2);
         Assert.Equal(2.00, reportSheet.Cell("H16").GetValue<double>(), precision: 2);
         Assert.Equal(130.75, reportSheet.Cell("I16").GetValue<double>(), precision: 2);
 
-        // 每周期固定 26 行：空行保留 100..1300 的时间序列，其余字段为 0（旧版报表特征）
-        Assert.Equal(200.0, reportSheet.Cell("B17").GetValue<double>(), precision: 1);
+        // 每周期固定 26 行：时间列固定按 100ms 节拍 100 → 1300 循环两轮，空行其余字段为 0
+        for (var k = 0; k < 13; k++)
+        {
+            var expectedTime = (k + 1) * 100.0;
+            Assert.Equal(expectedTime, reportSheet.Cell($"B{16 + k}").GetValue<double>(), precision: 1);
+            Assert.Equal(expectedTime, reportSheet.Cell($"B{29 + k}").GetValue<double>(), precision: 1);
+        }
+
         Assert.Equal(0.0, reportSheet.Cell("C17").GetValue<double>(), precision: 2);
         Assert.Equal(0.0, reportSheet.Cell("D17").GetValue<double>(), precision: 2);
         Assert.Equal(0.0, reportSheet.Cell("E17").GetValue<double>(), precision: 2);
-        Assert.Equal(100.0, reportSheet.Cell("B29").GetValue<double>(), precision: 1);
-        Assert.Equal(1300.0, reportSheet.Cell("B41").GetValue<double>(), precision: 1);
 
         // Row 42 / 43: 拉力均值 / 推力均值（前 13 行与后 13 行分别取平均）
         Assert.Equal("拉力均值", reportSheet.Cell("D42").GetString());
@@ -295,7 +299,7 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         // 旧版报表行 42/43 为拉力/推力均值；周期 1 超过 26 个点被重采样，最后一行（row 41）对应原始第 40 个点
         Assert.Equal("能耗：", reportSheet.Cell("B44").GetString());
         Assert.Equal("拉力均值", reportSheet.Cell("D42").GetString());
-        Assert.Equal(4000.0, reportSheet.Cell("B41").GetValue<double>(), precision: 1);
+        Assert.Equal(1300.0, reportSheet.Cell("B41").GetValue<double>(), precision: 1);
         Assert.Equal(410.0, reportSheet.Cell("C41").GetValue<double>(), precision: 1);
         Assert.Equal(1539.0, reportSheet.Cell("D41").GetValue<double>(), precision: 2);
         Assert.Equal(159.0, reportSheet.Cell("E41").GetValue<double>(), precision: 2);
@@ -303,7 +307,7 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         // Cycle 6 written to columns V..Y (time / position / power / resistance)
         Assert.Equal("周期：6", reportSheet.Cell("V13").GetString());
         Assert.Contains("V13:Y13", reportSheet.MergedRanges.Select(r => r.RangeAddress.ToString()));
-        Assert.Equal(200.0, reportSheet.Cell("V16").GetValue<double>(), precision: 1);
+        Assert.Equal(100.0, reportSheet.Cell("V16").GetValue<double>(), precision: 1);
         Assert.Equal(600.0, reportSheet.Cell("W16").GetValue<double>(), precision: 2);
         Assert.Equal(1600.0, reportSheet.Cell("X16").GetValue<double>(), precision: 2);
         Assert.Equal(140.0, reportSheet.Cell("Y16").GetValue<double>(), precision: 2);
@@ -603,7 +607,7 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         Assert.Equal(0.0, reportSheet.Cell("C17").GetValue<double>(), precision: 2);
         Assert.Equal(0.0, reportSheet.Cell("D17").GetValue<double>(), precision: 2);
         Assert.Equal(0.0, reportSheet.Cell("E17").GetValue<double>(), precision: 2);
-        Assert.Equal(200.0, reportSheet.Cell("F16").GetValue<double>(), precision: 1);
+        Assert.Equal(100.0, reportSheet.Cell("F16").GetValue<double>(), precision: 1);
         Assert.Equal(250.0, reportSheet.Cell("G16").GetValue<double>(), precision: 2);
         Assert.Equal(2000.0, reportSheet.Cell("H16").GetValue<double>(), precision: 2);
         Assert.Equal(130.75, reportSheet.Cell("I16").GetValue<double>(), precision: 2);
@@ -941,16 +945,16 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         Assert.Equal("移动阻力", report.Cell("Y14").GetString());
         Assert.Equal("ms", report.Cell("V15").GetString());
         Assert.Equal("W", report.Cell("X15").GetString());
-        Assert.Equal(200.0, report.Cell("V16").GetValue<double>(), precision: 1);
+        Assert.Equal(100.0, report.Cell("V16").GetValue<double>(), precision: 1);
         Assert.Equal(570.0, report.Cell("W16").GetValue<double>(), precision: 1);
         Assert.Equal(106.0, report.Cell("X16").GetValue<double>(), precision: 2);
         Assert.Equal(3.5, report.Cell("Y16").GetValue<double>(), precision: 2);
-        Assert.Equal(400.0, report.Cell("V17").GetValue<double>(), precision: 1);
+        Assert.Equal(200.0, report.Cell("V17").GetValue<double>(), precision: 1);
         Assert.Equal(571.0, report.Cell("W17").GetValue<double>(), precision: 1);
         Assert.Equal(106.0, report.Cell("X17").GetValue<double>(), precision: 2);
         Assert.Equal(300.0, report.Cell("V18").GetValue<double>(), precision: 1);
         Assert.Equal(0.0, report.Cell("X18").GetValue<double>(), precision: 2);
-        Assert.Equal(200.0, report.Cell("AL16").GetValue<double>(), precision: 1);
+        Assert.Equal(100.0, report.Cell("AL16").GetValue<double>(), precision: 1);
         Assert.Equal(610.0, report.Cell("AM16").GetValue<double>(), precision: 1);
         Assert.Equal(110.0, report.Cell("AN16").GetValue<double>(), precision: 2);
         Assert.Equal(3.5, report.Cell("AO16").GetValue<double>(), precision: 2);
@@ -1523,6 +1527,72 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         var pdfBytes = await File.ReadAllBytesAsync(pdfPath);
         Assert.Equal("%PDF-", System.Text.Encoding.ASCII.GetString(pdfBytes, 0, 5));
         Assert.True(pdfBytes.Length > 1000);
+    }
+
+    [Fact]
+    public async Task ExportService_RawTableUsesCyclicTimeGridAndSplitsDirectionBlocks()
+    {
+        var exportService = new DataExportService();
+        var session = new TestSessionSummary(
+            Id: 21,
+            SessionName: "能效测试_时间网格",
+            StartTime: new DateTime(2026, 12, 29, 17, 0, 0),
+            EndTime: new DateTime(2026, 12, 29, 17, 0, 10),
+            SampleIntervalMs: 100,
+            PlcIp: "192.168.6.6",
+            PlcPort: 502,
+            TriggerAddress: "D3002",
+            DistanceAddress: "D3004",
+            PressureAddress: "D3006",
+            VoltageAddress: "D3008",
+            CurrentAddress: "D3010",
+            PowerAddress: "D3012",
+            SampleCount: 40,
+            CycleCountAddress: "D3000",
+            TargetCycleCount: 1,
+            CompletedCycleCount: 1);
+
+        // 实际 CycleElapsedMs 带抖动、不连续，且每个方向有 20 个点（超过 13 行容量）。
+        var samples = new List<MeasurementSample>();
+        long index = 0;
+        for (var i = 0; i < 20; i++)
+        {
+            index++;
+            samples.Add(new MeasurementSample(
+                index, session.StartTime.AddMilliseconds(index * 100.0), index * 100.0, 1,
+                700 - i * 35, 120f, 220f, 8f, 1500f,
+                CycleNumber: 1, CycleElapsedMs: index * 100.0 + 33.3,
+                ScaleWeight: 0f, StartPosition: 0, EndPosition: 0, ForceDirection: ForceDirection.Pull));
+        }
+
+        for (var i = 0; i < 20; i++)
+        {
+            index++;
+            samples.Add(new MeasurementSample(
+                index, session.StartTime.AddMilliseconds(index * 100.0), index * 100.0, 1,
+                800 - i * 40, 130f, 220f, 8f, 1500f,
+                CycleNumber: 1, CycleElapsedMs: 2666 + index * 100.0 + 33.3,
+                ScaleWeight: 0f, StartPosition: 0, EndPosition: 0, ForceDirection: ForceDirection.Push));
+        }
+
+        var xlsxPath = Path.Combine(_tempDir, "cyclic_time_grid.xlsx");
+        await exportService.ExportToExcelAsync(xlsxPath, session, samples);
+        using var wb = new XLWorkbook(xlsxPath);
+        var report = wb.Worksheet("38048.2测试记录");
+
+        // 时间列固定 100 → 1300 循环两轮，与真实抖动时间无关
+        for (var k = 0; k < 13; k++)
+        {
+            var expectedTime = (k + 1) * 100.0;
+            Assert.Equal(expectedTime, report.Cell($"B{16 + k}").GetValue<double>(), precision: 1);
+            Assert.Equal(expectedTime, report.Cell($"B{29 + k}").GetValue<double>(), precision: 1);
+        }
+
+        // 前 13 行来自拉力段（降采样：首 700、末 35），后 13 行来自推力段（首 800、末 40）
+        Assert.Equal(700.0, report.Cell("C16").GetValue<double>(), precision: 2);
+        Assert.Equal(35.0, report.Cell("C28").GetValue<double>(), precision: 2);
+        Assert.Equal(800.0, report.Cell("C29").GetValue<double>(), precision: 2);
+        Assert.Equal(40.0, report.Cell("C41").GetValue<double>(), precision: 2);
     }
 
     private static string printAreaText(IXLWorksheet worksheet)
