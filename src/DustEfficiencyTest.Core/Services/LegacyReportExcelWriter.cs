@@ -37,7 +37,7 @@ public sealed partial class DataExportService
         var maxCycles = Math.Max(TemplateCycleCount, cycleGroups.Count);
         var grids = BuildCycleGrids(cycleGroups, session.PositionDecimalPlaces, maxCycles);
 
-        // 模板前两张表分别为中文、英文记录表（与旧版报表一致，表名保持 60312测试记录 / 60312 Test Record）。
+        // 模板前两张表分别为中文、英文记录表（表名 38048.2测试记录 / 38048.2 Test Record）。
         var contentSheets = sheets.Take(2).ToList();
         for (var sheetIndex = 0; sheetIndex < contentSheets.Count; sheetIndex++)
         {
@@ -246,7 +246,7 @@ public sealed partial class DataExportService
             ["R2"] = session.SessionName,
             ["R3"] = "—",
             ["R4"] = isEnglish ? "Laboratory" : "实验室",
-            ["R5"] = "GB/T 38048.2-2021",
+            ["R5"] = StandardMultiTrialEvaluator.StandardName,
             ["R6"] = "OP001",
             ["D8"] = isEnglish ? "Dust collection performance test" : "吸灰器吸灰能力测试",
             ["H8"] = PositionValueFormat.Format(header.AshSpreadStart, header.AshSpreadDecimalPlaces),

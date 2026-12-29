@@ -8,7 +8,7 @@ using QuestPDF.Infrastructure;
 namespace DustEfficiencyTest.Core.Services;
 
 /// <summary>
-/// 按旧版报表（60312 测试记录）版式生成 PDF：第一页中文、第二页英文，
+/// 按 GB/T 38048.2-2021 测试记录版式生成 PDF：第一页中文、第二页英文，
 /// 包含程序信息、电参数、5 个周期原始数据、拉力/推力均值、能耗、地毯吸尘能力与功率曲线。
 /// </summary>
 internal static class LegacyPdfReportBuilder
@@ -109,7 +109,7 @@ internal static class LegacyPdfReportBuilder
             session.SessionName,
             "—",
             isChinese ? "实验室" : "Laboratory",
-            "GB/T 38048.2-2021",
+            StandardMultiTrialEvaluator.StandardName,
             "OP001"
         };
 

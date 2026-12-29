@@ -116,7 +116,7 @@ internal static class PdfReportBuilder
             InfoCell(table, "测试编号", session.SessionName);
             InfoCell(table, "产品编号", "—");
             InfoCell(table, "测试部门", "实验室");
-            InfoCell(table, "测试标准", GetTestModeDisplayName(session.TestMode));
+            InfoCell(table, "测试标准", StandardMultiTrialEvaluator.StandardName);
             InfoCell(table, "测试员", "OP001");
             InfoCell(table, "采样间隔", $"{session.SampleIntervalMs} ms");
             InfoCell(table, "开始时间", session.StartTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture));

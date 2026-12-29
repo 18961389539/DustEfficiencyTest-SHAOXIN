@@ -22,7 +22,7 @@ public static class StandardMultiTrialEvaluator
     /// <summary>5.1.6 / 5.3.7：3 次结果的极差超过 3 个百分点时，追加 2 次试验取 5 次均值。</summary>
     public const double AllowedSpreadPercent = 3.0d;
 
-    private const string StandardName = "GB/T 38048.2-2021";
+    public const string StandardName = "GB/T 38048.2-2021";
 
     public static MultiTrialEvaluationResult Evaluate(
         TestMode mode,

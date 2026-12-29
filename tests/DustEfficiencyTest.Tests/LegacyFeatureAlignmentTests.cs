@@ -223,7 +223,7 @@ public sealed class LegacyFeatureAlignmentTests : IDisposable
 
         using var workbook = new XLWorkbook(outputPath);
         Assert.Equal(2, workbook.Worksheets.Count);
-        var worksheet = workbook.Worksheet("60312测试记录");
+        var worksheet = workbook.Worksheet("38048.2测试记录");
         Assert.Equal("GB/T 38048.2-2021", worksheet.Cell("R5").GetString());
         Assert.Equal("吸灰器吸灰能力测试", worksheet.Cell("D8").GetString());
         Assert.Equal("硬地板吸灰能力：", worksheet.Cell("B48").GetString());
@@ -275,7 +275,7 @@ public sealed class LegacyFeatureAlignmentTests : IDisposable
         await new DataExportService().ExportToExcelAsync(outputPath, summary, samples);
 
         using var workbook = new XLWorkbook(outputPath);
-        var worksheet = workbook.Worksheet("60312测试记录");
+        var worksheet = workbook.Worksheet("38048.2测试记录");
         Assert.Equal("GB/T 38048.2-2021", worksheet.Cell("R5").GetString());
         Assert.Equal("地板缝吸灰能力：", worksheet.Cell("B48").GetString());
         Assert.Equal("板条净重（g）", worksheet.Cell("F49").GetString());

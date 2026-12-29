@@ -156,10 +156,10 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
 
         using var wb = new XLWorkbook(xlsxPath);
 
-        // 还原旧版报表：中文与英文两张记录表，表名保持模板的「60312测试记录 / 60312 Test Record」
+        // 还原旧版报表：中文与英文两张记录表，表名保持模板的「38048.2测试记录 / 38048.2 Test Record」
         Assert.Equal(2, wb.Worksheets.Count);
-        var reportSheet = wb.Worksheet("60312测试记录");
-        var englishSheet = wb.Worksheet("60312 Test Record");
+        var reportSheet = wb.Worksheet("38048.2测试记录");
+        var englishSheet = wb.Worksheet("38048.2 Test Record");
         Assert.Contains("吸尘器吸尘能力测试记录", reportSheet.Cell("B2").GetString());
         Assert.Contains("Vacuum cleaner dust collection performance test record", englishSheet.Cell("B2").GetString());
         Assert.Equal("程序信息：", reportSheet.Cell("B7").GetString());
@@ -291,7 +291,7 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
 
         using var wb = new XLWorkbook(xlsxPath);
         Assert.Equal(2, wb.Worksheets.Count);
-        var reportSheet = wb.Worksheet("60312测试记录");
+        var reportSheet = wb.Worksheet("38048.2测试记录");
 
         // 旧版报表行 42/43 为拉力/推力均值；周期 1 超过 26 个点被重采样，最后一行（row 41）对应原始第 40 个点
         Assert.Equal("能耗：", reportSheet.Cell("B44").GetString());
@@ -365,7 +365,7 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         await exportService.ExportToExcelAsync(xlsxPath, session, samples);
 
         using var wb = new XLWorkbook(xlsxPath);
-        var reportSheet = wb.Worksheet("60312测试记录");
+        var reportSheet = wb.Worksheet("38048.2测试记录");
         Assert.Equal("地毯吸尘能力：", reportSheet.Cell("B48").GetString());
         Assert.Equal("地刷宽度（mm）", reportSheet.Cell("B49").GetString());
         Assert.Equal(280.0, reportSheet.Cell("D49").GetValue<double>(), precision: 2);
@@ -597,7 +597,7 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
 
         // 旧版报表只有两张记录表，没有单独的原始数据明细表；有效区间外的采样点不再写入
         Assert.Equal(2, wb.Worksheets.Count);
-        var reportSheet = wb.Worksheet("60312测试记录");
+        var reportSheet = wb.Worksheet("38048.2测试记录");
         Assert.Equal(100.0, reportSheet.Cell("B16").GetValue<double>(), precision: 1);
         Assert.Equal(100.0, reportSheet.Cell("C16").GetValue<double>(), precision: 2);
         Assert.Equal(1500.0, reportSheet.Cell("D16").GetValue<double>(), precision: 2);
@@ -658,8 +658,8 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         await exportService.ExportToExcelAsync(xlsxPath, session, samples);
         using var wb = new XLWorkbook(xlsxPath);
         Assert.Equal(2, wb.Worksheets.Count);
-        var reportSheet = wb.Worksheet("60312测试记录");
-        var englishSheet = wb.Worksheet("60312 Test Record");
+        var reportSheet = wb.Worksheet("38048.2测试记录");
+        var englishSheet = wb.Worksheet("38048.2 Test Record");
 
         // 硬地板模式：旧版报表第 48~49 行的标题与三步称重单元格
         Assert.Equal("硬地板吸灰能力：", reportSheet.Cell("B48").GetString());
@@ -898,13 +898,13 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         await exportService.ExportToExcelAsync(xlsxPath, session, samples);
 
         using var wb = new XLWorkbook(xlsxPath);
-        var report = wb.Worksheet("60312测试记录");
-        var english = wb.Worksheet("60312 Test Record");
+        var report = wb.Worksheet("38048.2测试记录");
+        var english = wb.Worksheet("38048.2 Test Record");
 
         // 1) 模板残留的 Sheet1 / Sheet2 已移除；两张记录表名称与旧版报表一致
         Assert.Equal(2, wb.Worksheets.Count);
         Assert.DoesNotContain(wb.Worksheets, ws => ws.Name is "Sheet1" or "Sheet2");
-        Assert.Equal("60312 Test Record", english.Name);
+        Assert.Equal("38048.2 Test Record", english.Name);
 
         // 2) 旧版版式完整保留：合并标题、程序信息/电参数/原始数据区块、单位与数值格式
         Assert.Equal("苏州布拉捷有限公司\n吸尘器吸尘能力测试记录", report.Cell("B2").GetString());
@@ -1004,7 +1004,7 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         var chart2Entry = zip.GetEntry("xl/charts/chart2.xml")!;
         using var reader2 = new StreamReader(chart2Entry.Open());
         var chart2Xml = await reader2.ReadToEndAsync();
-        Assert.Contains("'60312 Test Record'!$AM$16:$AM$38", chart2Xml);
+        Assert.Contains("'38048.2 Test Record'!$AM$16:$AM$38", chart2Xml);
         Assert.Equal(10, System.Text.RegularExpressions.Regex.Matches(chart2Xml, "<c:ser>").Count);
 
         // 8) 打印区域扩展到 AO 列，仍为 A4 纵向、按一页缩放
@@ -1054,7 +1054,7 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         await exportService.ExportToExcelAsync(xlsxPath, session, samples);
         using var wb = new XLWorkbook(xlsxPath);
         Assert.Equal(2, wb.Worksheets.Count);
-        var report = wb.Worksheet("60312测试记录");
+        var report = wb.Worksheet("38048.2测试记录");
         Assert.Equal(20d, report.Cell("L9").GetDouble(), precision: 2);
         Assert.Equal(420d, report.Cell("P9").GetDouble(), precision: 2);
         Assert.Equal(100d, report.Cell("B16").GetDouble(), precision: 1);
@@ -1116,7 +1116,7 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         var xlsxPath = Path.Combine(_tempDir, "program_info.xlsx");
         await exportService.ExportToExcelAsync(xlsxPath, session, samples);
         using var wb = new XLWorkbook(xlsxPath);
-        var report = wb.Worksheet("60312测试记录");
+        var report = wb.Worksheet("38048.2测试记录");
         Assert.Equal(100.2d, report.Cell("H8").GetDouble(), precision: 3);
         Assert.Equal(100.5d, report.Cell("L8").GetDouble(), precision: 3);
         Assert.Equal(4, report.Cell("P8").GetValue<int>());
@@ -1191,7 +1191,7 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
 
         using var wb = new XLWorkbook(xlsxPath);
         Assert.Equal(2, wb.Worksheets.Count);
-        var report = wb.Worksheet("60312测试记录");
+        var report = wb.Worksheet("38048.2测试记录");
 
         // 周期 11~15 的标题、合并与数据都被写入，不再被截断在 10 个周期
         Assert.Equal("周期：11", report.Cell("AP13").GetString());
@@ -1294,8 +1294,8 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
 
         using var wb = new XLWorkbook(xlsxPath);
         Assert.Equal(2, wb.Worksheets.Count);
-        var report = wb.Worksheet("60312测试记录");
-        var english = wb.Worksheet("60312 Test Record");
+        var report = wb.Worksheet("38048.2测试记录");
+        var english = wb.Worksheet("38048.2 Test Record");
         Assert.DoesNotContain(wb.Worksheets, ws => ws.Name == "原始数据明细");
 
         // 1) 旧版版式：保留模板的打印区域（A4 纵向、一页缩放）、产品编号占位符与网格线

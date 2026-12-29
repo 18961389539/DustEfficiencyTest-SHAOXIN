@@ -1251,7 +1251,7 @@ public sealed partial class DataExportService
             ["R2"] = session.SessionName,
             ["R3"] = "—",
             ["R4"] = "实验室",
-            ["R5"] = GetTestModeDisplayName(session.TestMode),
+            ["R5"] = StandardMultiTrialEvaluator.StandardName,
             ["R6"] = "OP001",
             ["D8"] = "吸灰器吸灰能力测试",
             ["H8"] = PositionValueFormat.Format(header.AshSpreadStart, header.AshSpreadDecimalPlaces),
