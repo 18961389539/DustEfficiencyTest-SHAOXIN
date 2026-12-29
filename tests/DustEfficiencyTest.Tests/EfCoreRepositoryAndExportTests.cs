@@ -296,13 +296,14 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         Assert.Equal(2, wb.Worksheets.Count);
         var reportSheet = wb.Worksheet("38048.2测试记录");
 
-        // 旧版报表行 42/43 为拉力/推力均值；周期 1 超过 26 个点被重采样，最后一行（row 41）对应原始第 40 个点
+        // 旧版报表行 42/43 为拉力/推力均值；周期 1 超过 26 个点时两段各取前 13 个连续采样点，
+        // 最后一行（row 41）对应原始第 26 个点（i=25）
         Assert.Equal("能耗：", reportSheet.Cell("B44").GetString());
         Assert.Equal("拉力均值", reportSheet.Cell("D42").GetString());
         Assert.Equal(1300.0, reportSheet.Cell("B41").GetValue<double>(), precision: 1);
-        Assert.Equal(410.0, reportSheet.Cell("C41").GetValue<double>(), precision: 1);
-        Assert.Equal(1539.0, reportSheet.Cell("D41").GetValue<double>(), precision: 2);
-        Assert.Equal(159.0, reportSheet.Cell("E41").GetValue<double>(), precision: 2);
+        Assert.Equal(270.0, reportSheet.Cell("C41").GetValue<double>(), precision: 1);
+        Assert.Equal(1525.0, reportSheet.Cell("D41").GetValue<double>(), precision: 2);
+        Assert.Equal(145.0, reportSheet.Cell("E41").GetValue<double>(), precision: 2);
 
         // Cycle 6 written to columns V..Y (time / position / power / resistance)
         Assert.Equal("周期：6", reportSheet.Cell("V13").GetString());
@@ -1588,11 +1589,12 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
             Assert.Equal(expectedTime, report.Cell($"B{29 + k}").GetValue<double>(), precision: 1);
         }
 
-        // 前 13 行来自拉力段（降采样：首 700、末 35），后 13 行来自推力段（首 800、末 40）
+        // 前 13 行来自拉力段的前 13 个连续采样点（首 700、末 700-12*35=280），
+        // 后 13 行来自推力段的前 13 个连续采样点（首 800、末 800-12*40=320）
         Assert.Equal(700.0, report.Cell("C16").GetValue<double>(), precision: 2);
-        Assert.Equal(35.0, report.Cell("C28").GetValue<double>(), precision: 2);
+        Assert.Equal(280.0, report.Cell("C28").GetValue<double>(), precision: 2);
         Assert.Equal(800.0, report.Cell("C29").GetValue<double>(), precision: 2);
-        Assert.Equal(40.0, report.Cell("C41").GetValue<double>(), precision: 2);
+        Assert.Equal(320.0, report.Cell("C41").GetValue<double>(), precision: 2);
     }
 
     private static string printAreaText(IXLWorksheet worksheet)

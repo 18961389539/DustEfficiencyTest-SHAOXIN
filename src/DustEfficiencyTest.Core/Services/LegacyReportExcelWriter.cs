@@ -27,8 +27,9 @@ public sealed partial class DataExportService
 
     /// <summary>
     /// 把单个周期的有效采样点整理成报表两段（各 13 行）：
-    /// 同时存在拉力与推力点时按方向分段（拉力在前、推力在后）；否则保持顺序并平均分为两段。
-    /// 点数超过 13 时按等间隔重采样到 13 行。
+    /// 同时存在拉力与推力点时按方向分段（前 13 行拉力、后 13 行推力），否则按顺序分为两段。
+    /// 每段取连续的 13 个表格采样点；采集端已把 20 ms 原始流线性插值到精确的 100 ms 网格
+    /// （100 → 1300 ms），因此位置差与 100 ms 时间步长严格对应。
     /// </summary>
     private static (List<MeasurementSample> FirstBlock, List<MeasurementSample> SecondBlock) FitCycleBlocks(
         IReadOnlyList<MeasurementSample> points)
@@ -38,14 +39,13 @@ public sealed partial class DataExportService
         if (pullPoints.Count > 0 && pushPoints.Count > 0)
         {
             return (
-                FitToRowCount(pullPoints, LegacyBlockRowCount),
-                FitToRowCount(pushPoints, LegacyBlockRowCount));
+                pullPoints.Take(LegacyBlockRowCount).ToList(),
+                pushPoints.Take(LegacyBlockRowCount).ToList());
         }
 
-        var fitted = FitToRowCount(points, LegacyCycleRowCount);
         return (
-            fitted.Take(LegacyBlockRowCount).ToList(),
-            fitted.Skip(LegacyBlockRowCount).ToList());
+            points.Take(LegacyBlockRowCount).ToList(),
+            points.Skip(LegacyBlockRowCount).Take(LegacyBlockRowCount).ToList());
     }
 
     private static void WriteLegacyFormatSheets(
@@ -100,7 +100,7 @@ public sealed partial class DataExportService
         for (var j = 0; j < maxCycles; j++)
         {
             // 有施力方向数据时：前 13 行取拉力（Pull）段、后 13 行取推力（Push）段；
-            // 没有方向信息（旧数据/测试）时保持原先按顺序填 26 行的行为。
+            // 没有方向信息（旧数据/测试）时按顺序取 26 个连续采样点。
             var points = j < cycleGroups.Count
                 ? cycleGroups[j].AllPoints
                 : new List<MeasurementSample>();

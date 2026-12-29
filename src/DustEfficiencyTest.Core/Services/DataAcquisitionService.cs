@@ -575,54 +575,91 @@ public sealed class DataAcquisitionService : IAsyncDisposable
         var trackedGeneration = Volatile.Read(ref _sessionGeneration);
         var sessionStopwatch = new Stopwatch();
         var cycleStopwatch = new Stopwatch();
-        // 当前 1300 ms 轮次内按 20 ms 采到的全部点；一轮结束或周期切换时按 100 ms 网格
-        // 抽取 13 个点发布给界面样本/数据库/报表；启动信号=0 时未满 1300 ms 的整轮丢弃。
+        // 当前 1300 ms 轮次内按 20 ms 采到的全部点；一轮结束或周期切换时对 20 ms 原始流做
+        // 线性插值，按 100 ms 网格（100 → 1300 ms）发布 13 个时间严格对齐的表格点给界面样本/
+        // 数据库/报表；启动信号=0 时未满 1300 ms 的整轮丢弃。
         var pendingSamples = new List<RoundSample>(FixedRoundDurationMs / FixedSampleIntervalMs + 2);
         var currentRoundIndex = 0;
+        // 上一轮最后一个 20 ms 点（折算到当前轮时间轴，通常为负值）；轮询卡顿导致本轮
+        // 首个点晚于 100 ms 网格时，用它作为左邻点补插值，保证每轮仍稳定发布 13 个点。
+        RoundSample? previousRoundTail = null;
 
-        void EmitPendingSamples(bool allowPartial)
+        void EmitPendingSamples(bool allowPartial, RoundSample? nextBracket = null)
         {
             if (pendingSamples.Count == 0)
             {
                 return;
             }
 
-            var used = new bool[pendingSamples.Count];
+            var roundBaseMs = currentRoundIndex * FixedRoundDurationMs;
             for (var gridIndex = 0; gridIndex < SamplesPerRound; gridIndex++)
             {
                 var targetMs = (gridIndex + 1) * TableSampleIntervalMs;
-                var bestIndex = -1;
-                var bestDelta = double.MaxValue;
+
+                // 找到把 targetMs 夹在中间的两个 20 ms 原始点；网格点由二者线性插值得到，
+                // 使发布样本的时间严格落在 100 ms 网格上，位置与名义时间步长一一对应。
+                RoundSample? left = null;
+                RoundSample? right = null;
                 for (var i = 0; i < pendingSamples.Count; i++)
                 {
-                    if (used[i])
+                    var candidate = pendingSamples[i];
+                    if (candidate.RoundElapsedMs <= targetMs)
+                    {
+                        left = candidate;
+                    }
+                    else
+                    {
+                        right = candidate;
+                        break;
+                    }
+                }
+
+                // 1300 ms 目标点位于轮末，本轮最后一个 20 ms 点约在 1280 ms，
+                // 需用下一轮首个 20 ms 点（时间折算到本轮）作为右邻点插值。
+                if (right is null && nextBracket is RoundSample bracket)
+                {
+                    right = bracket;
+                }
+
+                if (left is null)
+                {
+                    // 本轮开头缺左邻点：优先用上一轮末点，没有则回退到右侧首个点（保持每轮 13 点）。
+                    if (previousRoundTail is RoundSample tail)
+                    {
+                        left = tail;
+                    }
+                    else if (right is not null)
+                    {
+                        left = right;
+                    }
+                    else
+                    {
+                        continue;
+                    }
+                }
+
+                if (right is null)
+                {
+                    // 周期切换导致的半轮：只保留已到达网格点附近（≤ 半格）的最后一个点，不硬凑未到达的格点。
+                    if (!allowPartial ||
+                        targetMs - left.Value.RoundElapsedMs > TableSampleIntervalMs / 2d)
                     {
                         continue;
                     }
 
-                    var delta = Math.Abs(pendingSamples[i].RoundElapsedMs - targetMs);
-                    if (delta < bestDelta)
-                    {
-                        bestDelta = delta;
-                        bestIndex = i;
-                    }
+                    right = left;
                 }
 
-                if (bestIndex < 0)
-                {
-                    break;
-                }
-
-                // 周期切换导致的半轮：只提交确实落在 100 ms 网格附近的点，不把末尾点硬凑到未到达的格点。
-                if (allowPartial && bestDelta > TableSampleIntervalMs / 2d)
-                {
-                    continue;
-                }
-
-                used[bestIndex] = true;
+                var interpolated = TableSampleGrid.Interpolate(
+                    left.Value.Sample,
+                    left.Value.RoundElapsedMs,
+                    right.Value.Sample,
+                    right.Value.RoundElapsedMs,
+                    targetMs,
+                    roundBaseMs);
                 totalSampleCount++;
                 samplesInCycle++;
-                SampleReceived?.Invoke(this, pendingSamples[bestIndex].Sample with { SampleIndex = totalSampleCount });
+                SampleReceived?.Invoke(this, interpolated with { SampleIndex = totalSampleCount });
             }
 
             pendingSamples.Clear();
@@ -717,6 +754,7 @@ public sealed class DataAcquisitionService : IAsyncDisposable
                         samplesInCycle = 0;
                         pendingSamples.Clear();
                         currentRoundIndex = 0;
+                        previousRoundTail = null;
                         cycleStopwatch.Restart();
                         SetState(AcquisitionState.Acquiring);
 
@@ -821,6 +859,7 @@ public sealed class DataAcquisitionService : IAsyncDisposable
                             lastEffectiveCycle = effectiveCycle;
                             samplesInCycle = 0;
                             currentRoundIndex = 0;
+                            previousRoundTail = null;
                             sessionStopwatch.Restart();
                             cycleStopwatch.Restart();
 
@@ -854,6 +893,7 @@ public sealed class DataAcquisitionService : IAsyncDisposable
                             lastEffectiveCycle = effectiveCycle;
                             samplesInCycle = 0;
                             currentRoundIndex = 0;
+                            previousRoundTail = null;
                             cycleStopwatch.Restart();
 
                             CycleStarted?.Invoke(this, new AcquisitionCycleStartedEventArgs
@@ -869,12 +909,6 @@ public sealed class DataAcquisitionService : IAsyncDisposable
                             var cycleElapsedMs = cycleStopwatch.Elapsed.TotalMilliseconds;
                             var roundIndex = (int)Math.Floor(cycleElapsedMs / FixedRoundDurationMs);
                             var roundElapsedMs = cycleElapsedMs - roundIndex * FixedRoundDurationMs;
-                            if (roundIndex > currentRoundIndex)
-                            {
-                                // 到达 1300 ms：提交上一轮按 100 ms 网格抽取的 13 个表格点，开始下一轮。
-                                EmitPendingSamples(allowPartial: false);
-                                currentRoundIndex = roundIndex;
-                            }
 
                             var sample = new MeasurementSample(
                                 SampleIndex: 0,
@@ -893,7 +927,26 @@ public sealed class DataAcquisitionService : IAsyncDisposable
                                 EndPosition: reading.EndPosition,
                                 ForceDirection: reading.ForceDirection);
 
-                            // 20 ms 采样先进入本轮缓冲（供 100 ms 网格取点写入表格/落库），
+                            if (roundIndex > currentRoundIndex)
+                            {
+                                // 到达 1300 ms：以本拍（下一轮首个 20 ms 点，时间折算到上一轮）作为
+                                // 1300 ms 网格点的右邻点，把上一轮插值出的 13 个表格点一次性提交。
+                                var roundDelta = roundIndex - currentRoundIndex;
+                                var bracketElapsedMs = roundElapsedMs + roundDelta * FixedRoundDurationMs;
+                                var tail = pendingSamples.Count > 0 ? pendingSamples[^1] : (RoundSample?)null;
+                                EmitPendingSamples(allowPartial: false, new RoundSample(sample, bracketElapsedMs));
+                                if (tail is RoundSample tailSample)
+                                {
+                                    // 记录上一轮末点并折算到新一轮时间轴（通常为负偏移），供轮首缺左邻点时插值。
+                                    previousRoundTail = new RoundSample(
+                                        tailSample.Sample,
+                                        tailSample.RoundElapsedMs - roundDelta * FixedRoundDurationMs);
+                                }
+
+                                currentRoundIndex = roundIndex;
+                            }
+
+                            // 20 ms 采样先进入本轮缓冲（供 100 ms 网格插值写入表格/落库），
                             // 同时发布到实时显示流，让界面曲线/卡片按 20 ms 刷新。
                             pendingSamples.Add(new RoundSample(sample, roundElapsedMs));
                             DisplaySampleReceived?.Invoke(this, sample);
