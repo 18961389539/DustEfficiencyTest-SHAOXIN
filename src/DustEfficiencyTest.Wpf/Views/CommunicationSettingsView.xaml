@@ -203,7 +203,7 @@
                                             MinHeight="34"
                                             AutomationProperties.Name="连接后读取一次"
                                             AutomationProperties.AcceleratorKey="Ctrl+R"
-                                            ToolTip="临时连接并读取一次触发、次数、距离及四条曲线数据；不会正式开始采集 (Ctrl+R)" />
+                                            ToolTip="临时连接并读取一次触发、次数、距离及全部测量通道数据；不会正式开始采集 (Ctrl+R)" />
                                 </Grid>
                                 <Border CornerRadius="6"
                                         Padding="11,9"

@@ -70,23 +70,23 @@ public sealed class MainViewModelTests : IDisposable
         Assert.Null(vm.ExpandedPlotKey);
         Assert.False(vm.IsAnyPlotExpanded);
 
-        vm.TogglePlotFillCommand.Execute(MainViewModel.VoltagePlotKey);
-        Assert.Equal(MainViewModel.VoltagePlotKey, vm.ExpandedPlotKey);
-        Assert.True(vm.IsVoltagePlotExpanded);
+        vm.TogglePlotFillCommand.Execute(MainViewModel.PowerPlotKey);
+        Assert.Equal(MainViewModel.PowerPlotKey, vm.ExpandedPlotKey);
+        Assert.True(vm.IsPowerPlotExpanded);
         Assert.True(vm.IsAnyPlotExpanded);
         Assert.False(vm.IsPressurePlotExpanded);
 
-        vm.TogglePlotFillCommand.Execute(MainViewModel.CurrentPlotKey);
-        Assert.True(vm.IsCurrentPlotExpanded);
-        Assert.False(vm.IsVoltagePlotExpanded);
+        vm.TogglePlotFillCommand.Execute(MainViewModel.PressurePlotKey);
+        Assert.True(vm.IsPressurePlotExpanded);
+        Assert.False(vm.IsPowerPlotExpanded);
 
-        vm.TogglePlotFillCommand.Execute(MainViewModel.CurrentPlotKey);
+        vm.TogglePlotFillCommand.Execute(MainViewModel.PressurePlotKey);
         Assert.Null(vm.ExpandedPlotKey);
         Assert.False(vm.IsAnyPlotExpanded);
     }
 
     [Fact]
-    public async Task ViewModel_SimulatorLifecycle_UpdatesFourCurvesAndSavesHistory()
+    public async Task ViewModel_SimulatorLifecycle_UpdatesCurvesAndSavesHistory()
     {
         var factory = new TestDbContextFactory(_dbPath);
         var repo = new TestDataRepository(factory);
@@ -131,8 +131,8 @@ public sealed class MainViewModelTests : IDisposable
         Assert.Equal("逐次递增 · 归零开启新测试 · 次", vm.CycleCountChannel.MetaText);
         Assert.Equal("曲线 X 轴 · mm", vm.DistanceChannel.MetaText);
         Assert.Equal("压力曲线 · N", vm.PressureChannel.MetaText);
-        Assert.Equal("电压曲线 · V", vm.VoltageChannel.MetaText);
-        Assert.Equal("电流曲线 · A", vm.CurrentChannel.MetaText);
+        Assert.Equal("电压采集 · V", vm.VoltageChannel.MetaText);
+        Assert.Equal("电流采集 · A", vm.CurrentChannel.MetaText);
         Assert.Equal("功率曲线 · W", vm.PowerChannel.MetaText);
         Assert.Equal("有效区间下界 · mm", vm.StartPositionChannel.MetaText);
         Assert.Equal("有效区间上界 · mm", vm.EndPositionChannel.MetaText);
@@ -195,8 +195,6 @@ public sealed class MainViewModelTests : IDisposable
         Assert.Contains(PlcDataType.Float32, vm.PressureChannel.AvailableDataTypes);
         Assert.Contains("mm", vm.PressurePlotModel.Axes[0].Title);
         Assert.Contains("N", vm.PressurePlotModel.Axes[1].Title);
-        Assert.Contains("V", vm.VoltagePlotModel.Axes[1].Title);
-        Assert.Contains("A", vm.CurrentPlotModel.Axes[1].Title);
         Assert.Contains("W", vm.PowerPlotModel.Axes[1].Title);
         Assert.DoesNotContain("D3004", vm.PressurePlotModel.Axes[0].Title);
         Assert.Contains("D3004", vm.PressurePlotModel.Axes[0].ToolTip);
@@ -313,12 +311,12 @@ public sealed class MainViewModelTests : IDisposable
         Assert.Equal("等待 PLC 触发", vm.ChartEmptyStateTitle);
 
         vm.PressurePlotModel.Axes[0].Zoom(100, 240);
-        Assert.Equal(100, vm.VoltagePlotModel.Axes[0].ActualMinimum);
-        Assert.Equal(240, vm.CurrentPlotModel.Axes[0].ActualMaximum);
+        Assert.Equal(100, vm.PowerPlotModel.Axes[0].ActualMinimum);
+        Assert.Equal(240, vm.PowerPlotModel.Axes[0].ActualMaximum);
         vm.ResetZoomCommand.Execute(null);
 
         // Start trigger D3002 = 1 with D3000 = 1 -> 1 cycle split into push (solid) and pull (dashed) 2 curves;
-        // step D3000 = 2..10 -> 20 curves on same 4 charts!
+        // step D3000 = 2..10 -> 20 curves on both charts!
         vm.SimTriggerOnCommand.Execute(null);
         await WaitUntilAsync(() => vm.ActiveCurveCount == 2 && vm.CurrentCycleNumber == 1, TimeSpan.FromSeconds(10));
         Assert.Equal(2, vm.PressurePlotModel.Series.Count);
@@ -335,12 +333,10 @@ public sealed class MainViewModelTests : IDisposable
             vm.SimNextCycleCommand.Execute(null);
             await WaitUntilAsync(
                 () => vm.ActiveCurveCount == cycle * 2 && vm.CurrentCycleNumber == cycle,
-                TimeSpan.FromSeconds(10));
+                TimeSpan.FromSeconds(20));
         }
 
         Assert.Equal(20, vm.PressurePlotModel.Series.Count);
-        Assert.Equal(20, vm.VoltagePlotModel.Series.Count);
-        Assert.Equal(20, vm.CurrentPlotModel.Series.Count);
         Assert.Equal(20, vm.PowerPlotModel.Series.Count);
         Assert.All(vm.PressurePlotModel.Series.Cast<LineSeries>(), series => Assert.NotEmpty(series.Points));
 
@@ -443,8 +439,6 @@ public sealed class MainViewModelTests : IDisposable
         Assert.NotEmpty(liveXs);
         Assert.All(liveXs, x => Assert.True(x > 0));
         Assert.Contains(100, liveXs);
-        Assert.Equal(liveXs, ((LineSeries)vm.VoltagePlotModel.Series[0]).Points.Select(p => (int)p.X).ToArray());
-        Assert.Equal(liveXs, ((LineSeries)vm.CurrentPlotModel.Series[0]).Points.Select(p => (int)p.X).ToArray());
         Assert.Equal(liveXs, ((LineSeries)vm.PowerPlotModel.Series[0]).Points.Select(p => (int)p.X).ToArray());
 
         // Reload from EF Core history -> filtering must also apply cleanly
@@ -497,8 +491,6 @@ public sealed class MainViewModelTests : IDisposable
         // 每次采集模拟前半程推力、后半程拉力，各自成一条曲线：3 次 = 6 条曲线
         Assert.Equal(6, vm.ActiveCurveCount);
         Assert.Equal(6, vm.PressurePlotModel.Series.Count);
-        Assert.Equal(6, vm.VoltagePlotModel.Series.Count);
-        Assert.Equal(6, vm.CurrentPlotModel.Series.Count);
         Assert.Equal(6, vm.PowerPlotModel.Series.Count);
         Assert.Contains(vm.PressurePlotModel.Series.Cast<LineSeries>(), s => s.Title == "第 1 次 · 推力");
         Assert.Contains(vm.PressurePlotModel.Series.Cast<LineSeries>(), s => s.Title == "第 1 次 · 拉力");
@@ -510,8 +502,6 @@ public sealed class MainViewModelTests : IDisposable
         Assert.Contains("距离", vm.ChartHoverSummaryText);
         Assert.Contains("推力", vm.ChartHoverSummaryText);
         Assert.Single(vm.PressurePlotModel.Annotations);
-        Assert.Single(vm.VoltagePlotModel.Annotations);
-        Assert.Single(vm.CurrentPlotModel.Annotations);
         Assert.Single(vm.PowerPlotModel.Annotations);
         vm.ClearChartHover();
         Assert.False(vm.IsChartHoverVisible);
@@ -564,15 +554,13 @@ public sealed class MainViewModelTests : IDisposable
             TimeSpan.FromSeconds(10));
         Assert.Equal(4, vm.ActiveCurveCount);
 
-        // PLC 次数归零：现有的四条曲线、采样点与计数都应被清除。
+        // PLC 次数归零：现有的曲线、采样点与计数都应被清除。
         acq.SetSimulatorCycleCount(0);
         await WaitUntilAsync(
             () => vm.ActiveCurveCount == 0 && vm.PressurePlotModel.Series.Count == 0,
             TimeSpan.FromSeconds(3));
 
         Assert.Empty(vm.PressurePlotModel.Series);
-        Assert.Empty(vm.VoltagePlotModel.Series);
-        Assert.Empty(vm.CurrentPlotModel.Series);
         Assert.Empty(vm.PowerPlotModel.Series);
         Assert.Equal(0, vm.CollectedSampleCount);
         Assert.Equal(0, vm.TargetCycleCount);

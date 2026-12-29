@@ -120,7 +120,7 @@
             <Setter Property="MinHeight" Value="22" />
             <Setter Property="FontSize" Value="11" />
             <Setter Property="Focusable" Value="False" />
-            <Setter Property="ToolTip" Value="填充满四个图表区域，再次点击恢复" />
+            <Setter Property="ToolTip" Value="填充满图表区域，再次点击恢复" />
         </Style>
 
         <Style x:Key="ModeSegmentRadioButtonStyle" TargetType="RadioButton">
@@ -750,7 +750,7 @@
                     </Border>
                 </UniformGrid>
 
-                <!-- Real-Time Curves Card (4 Interactive Curves in Dark Canvas Theme) -->
+                <!-- Real-Time Curves Card (Pressure & Power Interactive Curves in Dark Canvas Theme) -->
                 <Border Grid.Row="2" Style="{StaticResource MainCardStyle}" Padding="12">
                     <Grid>
                         <Grid.RowDefinitions>
@@ -782,10 +782,6 @@
                         </DockPanel>
 
                         <Grid Grid.Row="1">
-                            <Grid.RowDefinitions>
-                                <RowDefinition Height="*" />
-                                <RowDefinition Height="*" />
-                            </Grid.RowDefinitions>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="*" />
@@ -795,18 +791,11 @@
                                     Background="#0D1117" CornerRadius="6" BorderBrush="#30363D" BorderThickness="1" Padding="4">
                                 <Border.Style>
                                     <Style TargetType="Border">
-                                        <Setter Property="Margin" Value="0,0,5,5" />
+                                        <Setter Property="Margin" Value="0,0,5,0" />
                                         <Style.Triggers>
                                             <DataTrigger Binding="{Binding ExpandedPlotKey}" Value="Pressure">
-                                                <Setter Property="Grid.RowSpan" Value="2" />
                                                 <Setter Property="Grid.ColumnSpan" Value="2" />
                                                 <Setter Property="Margin" Value="0" />
-                                            </DataTrigger>
-                                            <DataTrigger Binding="{Binding ExpandedPlotKey}" Value="Voltage">
-                                                <Setter Property="Visibility" Value="Collapsed" />
-                                            </DataTrigger>
-                                            <DataTrigger Binding="{Binding ExpandedPlotKey}" Value="Current">
-                                                <Setter Property="Visibility" Value="Collapsed" />
                                             </DataTrigger>
                                             <DataTrigger Binding="{Binding ExpandedPlotKey}" Value="Power">
                                                 <Setter Property="Visibility" Value="Collapsed" />
@@ -833,96 +822,13 @@
                                     Background="#0D1117" CornerRadius="6" BorderBrush="#30363D" BorderThickness="1" Padding="4">
                                 <Border.Style>
                                     <Style TargetType="Border">
-                                        <Setter Property="Margin" Value="5,0,0,5" />
+                                        <Setter Property="Margin" Value="5,0,0,0" />
                                         <Style.Triggers>
-                                            <DataTrigger Binding="{Binding ExpandedPlotKey}" Value="Voltage">
-                                                <Setter Property="Grid.RowSpan" Value="2" />
+                                            <DataTrigger Binding="{Binding ExpandedPlotKey}" Value="Power">
                                                 <Setter Property="Grid.ColumnSpan" Value="2" />
                                                 <Setter Property="Margin" Value="0" />
                                             </DataTrigger>
                                             <DataTrigger Binding="{Binding ExpandedPlotKey}" Value="Pressure">
-                                                <Setter Property="Visibility" Value="Collapsed" />
-                                            </DataTrigger>
-                                            <DataTrigger Binding="{Binding ExpandedPlotKey}" Value="Current">
-                                                <Setter Property="Visibility" Value="Collapsed" />
-                                            </DataTrigger>
-                                            <DataTrigger Binding="{Binding ExpandedPlotKey}" Value="Power">
-                                                <Setter Property="Visibility" Value="Collapsed" />
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </Border.Style>
-                                <Grid>
-                                    <oxy:PlotView Model="{Binding VoltagePlotModel}"
-                                                  Background="#0D1117"
-                                                  MouseMove="OnPlotMouseMove"
-                                                  MouseLeave="OnPlotMouseLeave" />
-                                    <Button Style="{StaticResource PlotFillButtonStyle}"
-                                            Content="{Binding ExpandedPlotKey, Converter={StaticResource PlotFillButtonTextConverter}, ConverterParameter=Voltage}"
-                                            Command="{Binding TogglePlotFillCommand}"
-                                            CommandParameter="Voltage"
-                                            HorizontalAlignment="Right"
-                                            VerticalAlignment="Top"
-                                            Margin="0,2,6,0" />
-                                </Grid>
-                            </Border>
-
-                            <Border Grid.Row="1" Grid.Column="0"
-                                    Background="#0D1117" CornerRadius="6" BorderBrush="#30363D" BorderThickness="1" Padding="4">
-                                <Border.Style>
-                                    <Style TargetType="Border">
-                                        <Setter Property="Margin" Value="0,5,5,0" />
-                                        <Style.Triggers>
-                                            <DataTrigger Binding="{Binding ExpandedPlotKey}" Value="Current">
-                                                <Setter Property="Grid.RowSpan" Value="2" />
-                                                <Setter Property="Grid.ColumnSpan" Value="2" />
-                                                <Setter Property="Margin" Value="0" />
-                                            </DataTrigger>
-                                            <DataTrigger Binding="{Binding ExpandedPlotKey}" Value="Pressure">
-                                                <Setter Property="Visibility" Value="Collapsed" />
-                                            </DataTrigger>
-                                            <DataTrigger Binding="{Binding ExpandedPlotKey}" Value="Voltage">
-                                                <Setter Property="Visibility" Value="Collapsed" />
-                                            </DataTrigger>
-                                            <DataTrigger Binding="{Binding ExpandedPlotKey}" Value="Power">
-                                                <Setter Property="Visibility" Value="Collapsed" />
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </Border.Style>
-                                <Grid>
-                                    <oxy:PlotView Model="{Binding CurrentPlotModel}"
-                                                  Background="#0D1117"
-                                                  MouseMove="OnPlotMouseMove"
-                                                  MouseLeave="OnPlotMouseLeave" />
-                                    <Button Style="{StaticResource PlotFillButtonStyle}"
-                                            Content="{Binding ExpandedPlotKey, Converter={StaticResource PlotFillButtonTextConverter}, ConverterParameter=Current}"
-                                            Command="{Binding TogglePlotFillCommand}"
-                                            CommandParameter="Current"
-                                            HorizontalAlignment="Right"
-                                            VerticalAlignment="Top"
-                                            Margin="0,2,6,0" />
-                                </Grid>
-                            </Border>
-
-                            <Border Grid.Row="1" Grid.Column="1"
-                                    Background="#0D1117" CornerRadius="6" BorderBrush="#30363D" BorderThickness="1" Padding="4">
-                                <Border.Style>
-                                    <Style TargetType="Border">
-                                        <Setter Property="Margin" Value="5,5,0,0" />
-                                        <Style.Triggers>
-                                            <DataTrigger Binding="{Binding ExpandedPlotKey}" Value="Power">
-                                                <Setter Property="Grid.RowSpan" Value="2" />
-                                                <Setter Property="Grid.ColumnSpan" Value="2" />
-                                                <Setter Property="Margin" Value="0" />
-                                            </DataTrigger>
-                                            <DataTrigger Binding="{Binding ExpandedPlotKey}" Value="Pressure">
-                                                <Setter Property="Visibility" Value="Collapsed" />
-                                            </DataTrigger>
-                                            <DataTrigger Binding="{Binding ExpandedPlotKey}" Value="Voltage">
-                                                <Setter Property="Visibility" Value="Collapsed" />
-                                            </DataTrigger>
-                                            <DataTrigger Binding="{Binding ExpandedPlotKey}" Value="Current">
                                                 <Setter Property="Visibility" Value="Collapsed" />
                                             </DataTrigger>
                                         </Style.Triggers>
@@ -962,8 +868,7 @@
                                            MaxWidth="680" />
                             </Border>
 
-                            <Border Grid.RowSpan="2"
-                                    Grid.ColumnSpan="2"
+                            <Border Grid.ColumnSpan="2"
                                     Background="#D90D1117"
                                     CornerRadius="6"
                                     IsHitTestVisible="False"

@@ -65,8 +65,6 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     private readonly IDispatcherService _dispatcher;
 
     private readonly Dictionary<(int CycleNumber, ForceDirection Direction), LineSeries> _pressureSeriesByCycle = new();
-    private readonly Dictionary<(int CycleNumber, ForceDirection Direction), LineSeries> _voltageSeriesByCycle = new();
-    private readonly Dictionary<(int CycleNumber, ForceDirection Direction), LineSeries> _currentSeriesByCycle = new();
     private readonly Dictionary<(int CycleNumber, ForceDirection Direction), LineSeries> _powerSeriesByCycle = new();
     private readonly List<Axis> _sharedPlotXAxes = new();
     private readonly Dictionary<PlotModel, LineAnnotation> _plotCursorAnnotations = new();
@@ -76,12 +74,15 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     private readonly List<int> _energyCycleOrder = new();
     private readonly List<MeasurementSample> _pendingDbBatch = new();
     private readonly object _persistenceSync = new();
-    private readonly object _liveDisplaySync = new();
+    private readonly object _uiRefreshSync = new();
     private readonly Queue<MeasurementSample> _pendingDisplaySamples = new();
-    private bool _displayDrainScheduled;
+    private LiveReadingsEventArgs? _pendingLiveReadings;
+    private int? _pendingTriggerValue;
+    private bool _uiRefreshScheduled;
     private long _lastPlotInvalidateTick;
-    // 实时曲线重绘上限（20 fps）：20 ms 采样数据仍全部进入曲线，但合并批量重绘，避免 OxyPlot 50 Hz 渲染把 UI 线程压死。
-    private const int LivePlotRefreshIntervalMs = 50;
+    // 实时曲线重绘上限（10 fps）：20 ms 采样点仍全部进入曲线，但合并批量重绘并限频，
+    // 避免多张图的 OxyPlot 渲染把 UI 线程压死。
+    private const int LivePlotRefreshIntervalMs = 100;
     private readonly SemaphoreSlim _connectionLifecycleLock = new(1, 1);
     private Task _persistenceTail = Task.CompletedTask;
     private CancellationTokenSource? _autoConnectionCts;
@@ -102,26 +103,18 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     private int _displayResetVersion;
 
     public PlotModel PressurePlotModel { get; }
-    public PlotModel VoltagePlotModel { get; }
-    public PlotModel CurrentPlotModel { get; }
     public PlotModel PowerPlotModel { get; }
 
     public const string PressurePlotKey = "Pressure";
-    public const string VoltagePlotKey = "Voltage";
-    public const string CurrentPlotKey = "Current";
     public const string PowerPlotKey = "Power";
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsPressurePlotExpanded))]
-    [NotifyPropertyChangedFor(nameof(IsVoltagePlotExpanded))]
-    [NotifyPropertyChangedFor(nameof(IsCurrentPlotExpanded))]
     [NotifyPropertyChangedFor(nameof(IsPowerPlotExpanded))]
     [NotifyPropertyChangedFor(nameof(IsAnyPlotExpanded))]
     private string? _expandedPlotKey;
 
     public bool IsPressurePlotExpanded => ExpandedPlotKey == PressurePlotKey;
-    public bool IsVoltagePlotExpanded => ExpandedPlotKey == VoltagePlotKey;
-    public bool IsCurrentPlotExpanded => ExpandedPlotKey == CurrentPlotKey;
     public bool IsPowerPlotExpanded => ExpandedPlotKey == PowerPlotKey;
     public bool IsAnyPlotExpanded => ExpandedPlotKey is not null;
 
@@ -822,7 +815,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         AcquisitionState.Error => "通讯恢复后将自动重连并继续监听",
         AcquisitionState.Disconnected or AcquisitionState.Connecting => "连接成功后自动开始监听触发信号",
         AcquisitionState.Acquiring => "当前仅绘制距离大于 0 的采样点",
-        _ => "触发后将同时绘制压力、电压、电流和功率曲线"
+        _ => "触发后将同时绘制压力和功率曲线"
     };
     public bool IsChartHoverVisible => ChartHoverSample is not null && !IsChartEmpty;
     public string ChartHoverSummaryText => ChartHoverSample is { } sample
@@ -1030,9 +1023,9 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         PressureChannel = new AddressChannelViewModel(
             "压力", "D3006", PlcDataType.Float32, requireHoldingRegister: true, unit: "N", role: "压力曲线");
         VoltageChannel = new AddressChannelViewModel(
-            "电压", "D3008", PlcDataType.Float32, requireHoldingRegister: true, unit: "V", role: "电压曲线");
+            "电压", "D3008", PlcDataType.Float32, requireHoldingRegister: true, unit: "V", role: "电压采集");
         CurrentChannel = new AddressChannelViewModel(
-            "电流", "D3010", PlcDataType.Float32, requireHoldingRegister: true, unit: "A", role: "电流曲线");
+            "电流", "D3010", PlcDataType.Float32, requireHoldingRegister: true, unit: "A", role: "电流采集");
         PowerChannel = new AddressChannelViewModel(
             "功率", "D3012", PlcDataType.Float32, requireHoldingRegister: true, unit: "W", role: "功率曲线");
         StartPositionChannel = new AddressChannelViewModel(
@@ -1124,8 +1117,6 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         AshPressStartChannel.SetPositionDecimalPlaces(AshPressDecimalPlaces);
         AshPressEndChannel.SetPositionDecimalPlaces(AshPressDecimalPlaces);
         PressurePlotModel = CreatePlotModel("距离 - 压力曲线", "距离 (mm)", "压力 (N)");
-        VoltagePlotModel = CreatePlotModel("距离 - 电压曲线", "距离 (mm)", "电压 (V)");
-        CurrentPlotModel = CreatePlotModel("距离 - 电流曲线", "距离 (mm)", "电流 (A)");
         PowerPlotModel = CreatePlotModel("距离 - 功率曲线", "距离 (mm)", "功率 (W)");
         InitializeSharedPlotInteractions();
 
@@ -2582,13 +2573,9 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     private void ResetZoom()
     {
         PressurePlotModel.ResetAllAxes();
-        VoltagePlotModel.ResetAllAxes();
-        CurrentPlotModel.ResetAllAxes();
         PowerPlotModel.ResetAllAxes();
 
         PressurePlotModel.InvalidatePlot(false);
-        VoltagePlotModel.InvalidatePlot(false);
-        CurrentPlotModel.InvalidatePlot(false);
         PowerPlotModel.InvalidatePlot(false);
     }
 
@@ -3050,36 +3037,23 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     private void OnTriggerValueUpdated(object? sender, int value)
     {
-        _dispatcher.Invoke(() =>
+        lock (_uiRefreshSync)
         {
-            CurrentTriggerValue = value;
-            LastDataReceivedAt = DateTime.Now;
-        });
+            _pendingTriggerValue = value;
+        }
+
+        ScheduleUiRefresh();
     }
 
     private void OnLiveReadingsReceived(object? sender, LiveReadingsEventArgs e)
     {
-        _dispatcher.Invoke(() =>
+        // 高频（20 ms）数据只更新线程安全快照，由合并后的 UI 刷新统一应用到界面。
+        lock (_uiRefreshSync)
         {
-            // 待机监听时也实时刷新主页 6 个参数卡片；曲线、采样点与统计仍只在 SampleReceived 中更新。
-            if (LoadedHistorySessionId is not null)
-            {
-                return;
-            }
+            _pendingLiveReadings = e;
+        }
 
-            LatestDistance = e.Distance;
-            LatestPressure = e.Pressure;
-            LatestVoltage = e.Voltage;
-            LatestCurrent = e.Current;
-            LatestPower = e.Power;
-            LatestStartPosition = e.StartPosition;
-            LatestEndPosition = e.EndPosition;
-            LatestInPositionRange = e.IsInPositionRange;
-            if (_scaleReader?.LatestWeight is { } weight && weight > 0f)
-            {
-                LatestScaleWeight = weight;
-            }
-        });
+        ScheduleUiRefresh();
     }
 
     private void OnSessionStarted(object? sender, AcquisitionSessionStartedEventArgs e)
@@ -3225,37 +3199,86 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     private void OnDisplaySampleReceived(object? sender, MeasurementSample sample)
     {
-        lock (_liveDisplaySync)
+        lock (_uiRefreshSync)
         {
             _pendingDisplaySamples.Enqueue(sample);
-            if (_displayDrainScheduled)
+        }
+
+        ScheduleUiRefresh();
+    }
+
+    /// <summary>
+    /// 20 ms 高频事件（触发值、实时读数、曲线显示点）只写线程安全快照，并最多挂起一个 UI 刷新任务，
+    /// 保证 Dispatcher 队列不会随采集频率堆积，UI 线程始终能处理输入与渲染。
+    /// </summary>
+    private void ScheduleUiRefresh()
+    {
+        lock (_uiRefreshSync)
+        {
+            if (_uiRefreshScheduled)
             {
                 return;
             }
 
-            _displayDrainScheduled = true;
+            _uiRefreshScheduled = true;
         }
 
-        _dispatcher.Invoke(DrainPendingDisplaySamples);
+        _dispatcher.Invoke(DrainUiRefresh);
     }
 
-    private void DrainPendingDisplaySamples()
+    private void DrainUiRefresh()
     {
-        List<MeasurementSample> batch;
-        lock (_liveDisplaySync)
+        List<MeasurementSample> displayBatch;
+        LiveReadingsEventArgs? live;
+        int? triggerValue;
+        lock (_uiRefreshSync)
         {
-            batch = new List<MeasurementSample>(_pendingDisplaySamples);
+            displayBatch = _pendingDisplaySamples.Count > 0
+                ? new List<MeasurementSample>(_pendingDisplaySamples)
+                : new List<MeasurementSample>();
             _pendingDisplaySamples.Clear();
-            _displayDrainScheduled = false;
+            live = _pendingLiveReadings;
+            _pendingLiveReadings = null;
+            triggerValue = _pendingTriggerValue;
+            _pendingTriggerValue = null;
+            _uiRefreshScheduled = false;
         }
 
-        if (_isDisposed || LoadedHistorySessionId is not null)
+        if (_isDisposed)
+        {
+            return;
+        }
+
+        if (triggerValue is int value)
+        {
+            CurrentTriggerValue = value;
+            LastDataReceivedAt = DateTime.Now;
+        }
+
+        if (live is not null && LoadedHistorySessionId is null)
+        {
+            // 待机监听时也实时刷新主页 6 个参数卡片；曲线、采样点与统计仍只在 SampleReceived 中更新。
+            LatestDistance = live.Distance;
+            LatestPressure = live.Pressure;
+            LatestVoltage = live.Voltage;
+            LatestCurrent = live.Current;
+            LatestPower = live.Power;
+            LatestStartPosition = live.StartPosition;
+            LatestEndPosition = live.EndPosition;
+            LatestInPositionRange = live.IsInPositionRange;
+            if (_scaleReader?.LatestWeight is { } weight && weight > 0f)
+            {
+                LatestScaleWeight = weight;
+            }
+        }
+
+        if (displayBatch.Count == 0 || LoadedHistorySessionId is not null)
         {
             return;
         }
 
         var added = false;
-        foreach (var sample in batch)
+        foreach (var sample in displayBatch)
         {
             if (!sample.IsInPositionRange)
             {
@@ -3263,7 +3286,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             }
 
             // 实时曲线点按 20 ms 采样流全部加入（不进入样本列表、不落库、不计入表格/统计），
-            // 但重绘按 LivePlotRefreshIntervalMs 限频合并，避免 UI 线程被 4 张图的 50 Hz 重绘拖死。
+            // 但重绘按 LivePlotRefreshIntervalMs 限频合并，避免 OxyPlot 高频渲染把 UI 线程压死。
             AddSampleToPlots(sample);
             added = true;
         }
@@ -3603,16 +3626,10 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     {
         ClearChartHover();
         PressurePlotModel.Series.Clear();
-        VoltagePlotModel.Series.Clear();
-        CurrentPlotModel.Series.Clear();
         PowerPlotModel.Series.Clear();
         _pressureSeriesByCycle.Clear();
-        _voltageSeriesByCycle.Clear();
-        _currentSeriesByCycle.Clear();
         _powerSeriesByCycle.Clear();
         SetLegendVisibility(PressurePlotModel, false);
-        SetLegendVisibility(VoltagePlotModel, false);
-        SetLegendVisibility(CurrentPlotModel, false);
         SetLegendVisibility(PowerPlotModel, false);
         InvalidateAllPlots();
     }
@@ -3628,10 +3645,6 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         var seriesKey = (sample.CycleNumber, sample.ForceDirection);
         GetOrCreateCycleSeries(PressurePlotModel, _pressureSeriesByCycle, seriesKey, "压力", "N")
             .Points.Add(new DataPoint(sample.Distance, sample.Pressure));
-        GetOrCreateCycleSeries(VoltagePlotModel, _voltageSeriesByCycle, seriesKey, "电压", "V")
-            .Points.Add(new DataPoint(sample.Distance, sample.Voltage));
-        GetOrCreateCycleSeries(CurrentPlotModel, _currentSeriesByCycle, seriesKey, "电流", "A")
-            .Points.Add(new DataPoint(sample.Distance, sample.Current));
         GetOrCreateCycleSeries(PowerPlotModel, _powerSeriesByCycle, seriesKey, "功率", "W")
             .Points.Add(new DataPoint(sample.Distance, sample.Power));
     }
@@ -3663,9 +3676,9 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             // 拉力段用虚线，与同色实线的推力段区分（同一次采集内同时存在推力/拉力时仍可分辨）。
             LineStyle = key.Direction == ForceDirection.Pull ? LineStyle.Dash : LineStyle.Solid,
             StrokeThickness = 2.0,
-            MarkerType = MarkerType.Circle,
-            MarkerSize = 2.5,
-            MarkerFill = color,
+            // 20 ms 实时曲线点数很密，不绘制数据点标记以大幅降低 OxyPlot 渲染开销。
+            MarkerType = MarkerType.None,
+            MarkerSize = 0,
             CanTrackerInterpolatePoints = false,
             TrackerFormatString = $"{{0}}\n距离: {{2:F2}} mm\n{metricName}: {{4:F2}} {unit}"
         };
@@ -3687,7 +3700,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     private void InitializeSharedPlotInteractions()
     {
-        foreach (var model in new[] { PressurePlotModel, VoltagePlotModel, CurrentPlotModel, PowerPlotModel })
+        foreach (var model in new[] { PressurePlotModel, PowerPlotModel })
         {
             var xAxis = model.Axes.First(axis => axis.Position == AxisPosition.Bottom);
 #pragma warning disable CS0618
@@ -3800,8 +3813,6 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     private void InvalidateAllPlots()
     {
         PressurePlotModel.InvalidatePlot(true);
-        VoltagePlotModel.InvalidatePlot(true);
-        CurrentPlotModel.InvalidatePlot(true);
         PowerPlotModel.InvalidatePlot(true);
     }
 
@@ -3813,18 +3824,6 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             "压力 (N)",
             $"PLC 地址: {settings.DistanceAddress}",
             $"PLC 地址: {settings.PressureAddress}");
-        SetAxesTitle(
-            VoltagePlotModel,
-            "距离 (mm)",
-            "电压 (V)",
-            $"PLC 地址: {settings.DistanceAddress}",
-            $"PLC 地址: {settings.VoltageAddress}");
-        SetAxesTitle(
-            CurrentPlotModel,
-            "距离 (mm)",
-            "电流 (A)",
-            $"PLC 地址: {settings.DistanceAddress}",
-            $"PLC 地址: {settings.CurrentAddress}");
         SetAxesTitle(
             PowerPlotModel,
             "距离 (mm)",
