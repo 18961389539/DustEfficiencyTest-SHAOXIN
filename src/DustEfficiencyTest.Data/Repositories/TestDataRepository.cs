@@ -1,21 +1,41 @@
 using DustEfficiencyTest.Core.Models;
+using DustEfficiencyTest.Core.Storage;
 using DustEfficiencyTest.Data.Entities;
+using DustEfficiencyTest.Data.Storage;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using System.Data.Common;
 
 namespace DustEfficiencyTest.Data.Repositories;
 
-public sealed class TestDataRepository : ITestDataRepository
+public sealed class TestDataRepository : ITestDataRepository, IDataDirectoryProvider
 {
     private readonly IDbContextFactory<AppDbContext> _contextFactory;
+    private readonly LocalDataLayout _layout;
 
     public TestDataRepository(IDbContextFactory<AppDbContext> contextFactory)
     {
         _contextFactory = contextFactory;
+        using var db = contextFactory.CreateDbContext();
+        var connectionString = db.Database.GetConnectionString() ?? string.Empty;
+        var builder = new SqliteConnectionStringBuilder(connectionString);
+        _layout = AppStoragePaths.ForDatabase(builder.DataSource);
     }
+
+    public LocalDataLayout DataLayout => _layout;
 
     public async Task EnsureInitializedAsync(CancellationToken cancellationToken = default)
     {
+        _layout.EnsureDirectories();
+        var restored = TryRestoreFromMarker();
+        if (!restored)
+        {
+            DatabaseBackupService.BackupDatabase(
+                _layout.DatabasePath,
+                _layout.DatabaseBackupsDirectory,
+                "startup");
+        }
+
         await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
         await db.Database.EnsureCreatedAsync(cancellationToken).ConfigureAwait(false);
         await UpgradeLegacySchemaAsync(db, cancellationToken).ConfigureAwait(false);
@@ -37,6 +57,11 @@ public sealed class TestDataRepository : ITestDataRepository
 
     public async Task SaveSettingsAsync(AcquisitionSettings settings, CancellationToken cancellationToken = default)
     {
+        DatabaseBackupService.BackupDatabase(
+            _layout.DatabasePath,
+            _layout.DatabaseBackupsDirectory,
+            "settings");
+
         await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
         var config = await db.PlcConfigs.OrderBy(c => c.Id).FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false);
         if (config is null)
@@ -51,6 +76,7 @@ public sealed class TestDataRepository : ITestDataRepository
         }
 
         await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        SettingsProfileService.Save(settings, _layout);
     }
 
     public async Task<TestSessionSummary> CreateSessionAsync(
@@ -233,6 +259,11 @@ public sealed class TestDataRepository : ITestDataRepository
 
     public async Task DeleteSessionAsync(int sessionId, CancellationToken cancellationToken = default)
     {
+        DatabaseBackupService.BackupDatabase(
+            _layout.DatabasePath,
+            _layout.DatabaseBackupsDirectory,
+            "delete-session");
+
         await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
         var session = await db.TestSessions.FirstOrDefaultAsync(s => s.Id == sessionId, cancellationToken).ConfigureAwait(false);
         if (session is not null)
@@ -240,6 +271,27 @@ public sealed class TestDataRepository : ITestDataRepository
             db.TestSessions.Remove(session);
             await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
         }
+    }
+
+    private bool TryRestoreFromMarker()
+    {
+        var markerPath = Path.Combine(_layout.ConfigDirectory, "restore_database.db");
+        if (!File.Exists(markerPath))
+        {
+            return false;
+        }
+
+        DatabaseBackupService.RestoreDatabase(
+            markerPath,
+            _layout.DatabasePath,
+            _layout.DatabaseBackupsDirectory);
+
+        var archivePath = LocalDataBackupManager.BuildBackupPath(
+            markerPath,
+            _layout.MigrationBackupsDirectory,
+            "restored");
+        File.Move(markerPath, archivePath, overwrite: false);
+        return true;
     }
 
     private static async Task UpgradeLegacySchemaAsync(

@@ -6,8 +6,10 @@ using System.Windows.Interop;
 using System.Windows.Threading;
 using DustEfficiencyTest.Core.Modbus;
 using DustEfficiencyTest.Core.Services;
+using DustEfficiencyTest.Core.Storage;
 using DustEfficiencyTest.Data;
 using DustEfficiencyTest.Data.Repositories;
+using DustEfficiencyTest.Data.Storage;
 using DustEfficiencyTest.Wpf.Services;
 using DustEfficiencyTest.Wpf.ViewModels;
 using Microsoft.EntityFrameworkCore;
@@ -19,6 +21,7 @@ public partial class App : Application
 {
     private ServiceProvider? _serviceProvider;
     private SingleInstanceGuard? _singleInstanceGuard;
+    private CancellationTokenSource? _backupCts;
 
     protected override async void OnStartup(StartupEventArgs e)
     {
@@ -51,9 +54,21 @@ public partial class App : Application
             return;
         }
 
+        try
+        {
+            LocalDataMigration.MigrateLegacyData(AppContext.BaseDirectory);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show($"旧配置迁移失败: {ex.Message}", "初始化错误", MessageBoxButton.OK, MessageBoxImage.Error);
+            Shutdown(1);
+            return;
+        }
+
         var services = new ServiceCollection();
         ConfigureServices(services);
         _serviceProvider = services.BuildServiceProvider();
+        StartPeriodicBackup();
 
         var mainWindow = _serviceProvider.GetRequiredService<MainWindow>();
         var mainViewModel = _serviceProvider.GetRequiredService<MainViewModel>();
@@ -83,6 +98,10 @@ public partial class App : Application
             await _serviceProvider.DisposeAsync();
         }
 
+        _backupCts?.Cancel();
+        _backupCts?.Dispose();
+        _backupCts = null;
+
         if (_singleInstanceGuard is not null)
         {
             _singleInstanceGuard.ActivationRequested -= OnActivationRequested;
@@ -91,6 +110,35 @@ public partial class App : Application
         }
 
         base.OnExit(e);
+    }
+
+    private void StartPeriodicBackup()
+    {
+        _backupCts = new CancellationTokenSource();
+        var token = _backupCts.Token;
+        _ = Task.Run(async () =>
+        {
+            using var timer = new PeriodicTimer(TimeSpan.FromMinutes(10));
+            try
+            {
+                while (await timer.WaitForNextTickAsync(token).ConfigureAwait(false))
+                {
+                    var layout = AppStoragePaths.Default;
+                    DatabaseBackupService.BackupDatabase(
+                        layout.DatabasePath,
+                        layout.DatabaseBackupsDirectory,
+                        "periodic");
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                // 正常退出
+            }
+            catch (Exception)
+            {
+                // 周期备份失败不应影响主程序运行；下次 tick 会继续尝试
+            }
+        }, token);
     }
 
     private void OnActivationRequested(object? sender, EventArgs e)
@@ -172,7 +220,7 @@ public partial class App : Application
 
     private static void ConfigureServices(IServiceCollection services)
     {
-        var dbPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "dust_efficiency_test.db");
+        var dbPath = AppStoragePaths.Default.DatabasePath;
         services.AddDbContextFactory<AppDbContext>(options =>
             options.UseSqlite($"Data Source={dbPath}"));
 

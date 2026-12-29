@@ -2,12 +2,11 @@ using System.ComponentModel;
 using System.Collections.ObjectModel;
 using System.IO;
 using System.Net;
-using System.Text.Json;
-using System.Text.Json.Serialization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using DustEfficiencyTest.Core.Models;
 using DustEfficiencyTest.Core.Services;
+using DustEfficiencyTest.Core.Storage;
 using DustEfficiencyTest.Data.Repositories;
 using DustEfficiencyTest.Wpf.Services;
 using OxyPlot;
@@ -54,14 +53,6 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         PlcDataType.Int32,
         PlcDataType.UInt32
     ];
-
-    private static readonly JsonSerializerOptions SettingsProfileJsonOptions = new()
-    {
-        WriteIndented = true,
-        PropertyNameCaseInsensitive = true,
-        UnmappedMemberHandling = JsonUnmappedMemberHandling.Skip,
-        Converters = { new JsonStringEnumConverter() }
-    };
 
     private static readonly int[] StandardScaleBaudRates = [1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200];
 
@@ -1727,13 +1718,21 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             : "PLC 地址与数据类型已与默认配置一致。";
     }
 
+    private LocalDataLayout ResolveDataLayout() =>
+        _repository is IDataDirectoryProvider provider
+            ? provider.DataLayout
+            : AppStoragePaths.Default;
+
     [RelayCommand(CanExecute = nameof(CanExportSettingsProfile))]
     private void ExportSettingsProfile()
     {
+        var defaultPath = Path.Combine(
+            ResolveDataLayout().ConfigDirectory,
+            "DustEfficiencyTest_settings.json");
         var filePath = _dialogService.ShowSaveFileDialog(
             "导出设置配置",
             "JSON 配置文件 (*.json)|*.json|所有文件 (*.*)|*.*",
-            "DustEfficiencyTest_settings.json");
+            defaultPath);
         if (string.IsNullOrWhiteSpace(filePath))
         {
             return;
@@ -1741,15 +1740,32 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
         try
         {
+            var layout = ResolveDataLayout();
+            SettingsProfileService.BackupBeforeOverwrite(filePath, layout);
             var settings = BuildSettingsSnapshot();
-            var json = JsonSerializer.Serialize(settings, SettingsProfileJsonOptions);
-            File.WriteAllText(filePath, json);
+            var json = SettingsProfileService.Serialize(settings);
+            LocalDataBackupManager.WriteJsonAtomically(filePath, json);
             SettingsFeedbackMessage = $"配置已导出：{filePath}";
         }
         catch (Exception ex)
         {
             SettingsFeedbackMessage = $"导出配置失败：{ex.Message}";
             _dialogService.ShowError("导出配置失败", ex.Message);
+        }
+    }
+
+    [RelayCommand]
+    private void OpenBackupFolder()
+    {
+        try
+        {
+            var backupDirectory = ResolveDataLayout().BackupsDirectory;
+            Directory.CreateDirectory(backupDirectory);
+            _dialogService.OpenFile(backupDirectory);
+        }
+        catch (Exception ex)
+        {
+            _dialogService.ShowError("打开备份目录失败", ex.Message);
         }
     }
 
@@ -1767,8 +1783,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         try
         {
             var json = File.ReadAllText(filePath);
-            var imported = JsonSerializer.Deserialize<AcquisitionSettings>(json, SettingsProfileJsonOptions)
-                ?? throw new InvalidDataException("配置文件为空或格式无法识别。");
+            var imported = SettingsProfileService.Deserialize(json);
             if (imported.ProfileVersion > AcquisitionLimits.CurrentProfileVersion)
             {
                 throw new InvalidDataException(
@@ -2894,6 +2909,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
         var candidates = new[]
         {
+            Path.Combine(ResolveDataLayout().TemplatesDirectory, fileName),
             Path.Combine(ResolveReportOutputDirectory(), fileName),
             Path.Combine(AppContext.BaseDirectory, fileName),
             Path.Combine(AppContext.BaseDirectory, "Templates", fileName)

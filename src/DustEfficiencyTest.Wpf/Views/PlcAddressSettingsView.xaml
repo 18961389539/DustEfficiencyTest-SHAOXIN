@@ -23,10 +23,9 @@
                   Padding="0,12,0,0">
         <StackPanel>
             <DockPanel Margin="4,0,0,10" LastChildFill="True">
-                <StackPanel DockPanel.Dock="Right"
-                            Orientation="Horizontal"
-                            VerticalAlignment="Center"
-                            Margin="12,0,0,0">
+                <WrapPanel DockPanel.Dock="Right"
+                           VerticalAlignment="Center"
+                           Margin="12,0,0,0">
                     <Button x:Name="ReadOnceFromAddressPageButton"
                             Content="读取一次 (Ctrl+R)"
                             Command="{Binding TestSettingsReadOnceCommand}"
@@ -70,7 +69,18 @@
                             FontSize="11.5"
                             AutomationProperties.Name="导出当前配置为 JSON"
                             ToolTip="将当前完整设置配置导出为 JSON 文件" />
-                </StackPanel>
+                    <Button x:Name="OpenBackupFolderButton"
+                            Content="备份目录"
+                            Command="{Binding OpenBackupFolderCommand}"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            MinHeight="0"
+                            Height="28"
+                            Padding="10,0"
+                            FontSize="11.5"
+                            Margin="0,0,8,0"
+                            AutomationProperties.Name="打开配置与数据库备份目录"
+                            ToolTip="打开 LOCALAPPDATA 中的备份目录；恢复数据库时请先关闭程序，再把备份文件复制到 Config/restore_database.db 后重启" />
+                </WrapPanel>
                 <StackPanel>
                     <TextBlock Text="PLC 数据地址"
                                Style="{StaticResource SectionTitleStyle}" />
