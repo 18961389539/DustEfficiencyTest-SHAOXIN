@@ -342,6 +342,15 @@ public sealed class TestDataRepository : ITestDataRepository, IDataDirectoryProv
             await EnsureColumnAsync(connection, "PlcConfigs", "ReportOutputDirectory", "TEXT NOT NULL DEFAULT 'Reports'", cancellationToken);
             await EnsureColumnAsync(connection, "PlcConfigs", "ReportTemplateFileName", "TEXT NOT NULL DEFAULT 'Report.xlsx'", cancellationToken);
             await EnsureColumnAsync(connection, "PlcConfigs", "OpenReportAfterExport", "INTEGER NOT NULL DEFAULT 1", cancellationToken);
+            await EnsureColumnAsync(connection, "PlcConfigs", "ReportCompanyNameChinese", "TEXT NOT NULL DEFAULT '苏州布拉捷有限公司'", cancellationToken);
+            await EnsureColumnAsync(connection, "PlcConfigs", "ReportCompanyNameEnglish", "TEXT NOT NULL DEFAULT 'Suzhou BLG Co.,Ltd'", cancellationToken);
+            await EnsureColumnAsync(connection, "PlcConfigs", "ReportProductNumber", "TEXT NOT NULL DEFAULT '—'", cancellationToken);
+            await EnsureColumnAsync(connection, "PlcConfigs", "ReportProductName", "TEXT NOT NULL DEFAULT ''", cancellationToken);
+            await EnsureColumnAsync(connection, "PlcConfigs", "ReportOperator", "TEXT NOT NULL DEFAULT 'OP001'", cancellationToken);
+            await EnsureColumnAsync(connection, "PlcConfigs", "ReportTestNumberChinese", "TEXT NOT NULL DEFAULT ''", cancellationToken);
+            await EnsureColumnAsync(connection, "PlcConfigs", "ReportTestNumberEnglish", "TEXT NOT NULL DEFAULT ''", cancellationToken);
+            await EnsureColumnAsync(connection, "PlcConfigs", "ReportDepartmentChinese", "TEXT NOT NULL DEFAULT '实验室'", cancellationToken);
+            await EnsureColumnAsync(connection, "PlcConfigs", "ReportDepartmentEnglish", "TEXT NOT NULL DEFAULT 'Laboratory'", cancellationToken);
 
             var defaultReportOutputDirectory = ReportOutputDefaults.DefaultDirectory;
             if (!string.IsNullOrWhiteSpace(defaultReportOutputDirectory))

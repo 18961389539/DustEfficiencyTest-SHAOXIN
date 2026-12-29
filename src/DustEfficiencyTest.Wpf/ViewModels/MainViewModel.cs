@@ -257,6 +257,33 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     private bool _openReportAfterExport = true;
 
     [ObservableProperty]
+    private string _reportCompanyNameChinese = "苏州布拉捷有限公司";
+
+    [ObservableProperty]
+    private string _reportCompanyNameEnglish = "Suzhou BLG Co.,Ltd";
+
+    [ObservableProperty]
+    private string _reportProductNumber = "—";
+
+    [ObservableProperty]
+    private string _reportProductName = string.Empty;
+
+    [ObservableProperty]
+    private string _reportOperator = "OP001";
+
+    [ObservableProperty]
+    private string _reportTestNumberChinese = string.Empty;
+
+    [ObservableProperty]
+    private string _reportTestNumberEnglish = string.Empty;
+
+    [ObservableProperty]
+    private string _reportDepartmentChinese = "实验室";
+
+    [ObservableProperty]
+    private string _reportDepartmentEnglish = "Laboratory";
+
+    [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(SimTriggerOnCommand))]
     [NotifyCanExecuteChangedFor(nameof(SimTriggerOffCommand))]
     [NotifyCanExecuteChangedFor(nameof(SimNextCycleCommand))]
@@ -400,6 +427,11 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     [NotifyPropertyChangedFor(nameof(ScaleAndReportErrorBadgeText))]
     private int _scaleAndReportErrorCount;
 
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ReportInfoTabHasErrors))]
+    [NotifyPropertyChangedFor(nameof(ReportInfoErrorBadgeText))]
+    private int _reportInfoErrorCount;
+
     public bool CommunicationTabHasErrors => CommunicationErrorCount > 0;
     public string CommunicationErrorBadgeText => CommunicationErrorCount.ToString();
 
@@ -408,6 +440,9 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     public bool ScaleAndReportTabHasErrors => ScaleAndReportErrorCount > 0;
     public string ScaleAndReportErrorBadgeText => ScaleAndReportErrorCount.ToString();
+
+    public bool ReportInfoTabHasErrors => ReportInfoErrorCount > 0;
+    public string ReportInfoErrorBadgeText => ReportInfoErrorCount.ToString();
 
     [ObservableProperty]
     private DateTime? _lastScaleDataReceivedAt;
@@ -688,6 +723,44 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
                File.Exists(Path.Combine(AppContext.BaseDirectory, template)) ||
                File.Exists(Path.Combine(AppContext.BaseDirectory, "Templates", template));
     }
+
+    public string ReportCompanyNameChineseValidationMessage =>
+        ValidateReportText(ReportCompanyNameChinese, "中文公司名称", required: true, 80);
+    public string ReportCompanyNameEnglishValidationMessage =>
+        ValidateReportText(ReportCompanyNameEnglish, "英文公司名称", required: true, 120);
+    public string ReportProductNumberValidationMessage =>
+        ValidateReportText(ReportProductNumber, "产品编号", required: false, 60);
+    public string ReportProductNameValidationMessage =>
+        ValidateReportText(ReportProductName, "产品名称", required: false, 80);
+    public string ReportOperatorValidationMessage =>
+        ValidateReportText(ReportOperator, "作业员（测试员）", required: false, 40);
+    public string ReportTestNumberChineseValidationMessage =>
+        ValidateReportText(ReportTestNumberChinese, "中文测试编号", required: false, 60);
+    public string ReportTestNumberEnglishValidationMessage =>
+        ValidateReportText(ReportTestNumberEnglish, "英文测试编号", required: false, 60);
+    public string ReportDepartmentChineseValidationMessage =>
+        ValidateReportText(ReportDepartmentChinese, "中文测试部门", required: false, 40);
+    public string ReportDepartmentEnglishValidationMessage =>
+        ValidateReportText(ReportDepartmentEnglish, "英文测试部门", required: false, 40);
+
+    private static string ValidateReportText(string? value, string label, bool required, int maxLength)
+    {
+        var text = value?.Trim() ?? string.Empty;
+        if (text.Length == 0)
+        {
+            return required ? $"请填写{label}。" : string.Empty;
+        }
+
+        if (text.Contains('\r') || text.Contains('\n'))
+        {
+            return $"{label}不能包含换行符。";
+        }
+
+        return text.Length > maxLength
+            ? $"{label}不能超过 {maxLength} 个字符。"
+            : string.Empty;
+    }
+
     public bool HasIpAddressValidationError => IpAddressValidationMessage.Length > 0;
     public bool HasPortValidationError => PortValidationMessage.Length > 0;
     public bool HasSlaveIdValidationError => SlaveIdValidationMessage.Length > 0;
@@ -698,6 +771,15 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     public bool HasScaleCaptureValidationError => ScaleCaptureValidationMessage.Length > 0;
     public bool HasReportOutputValidationError => ReportOutputValidationMessage.Length > 0;
     public bool HasReportTemplateValidationError => ReportTemplateValidationMessage.Length > 0;
+    public bool HasReportCompanyNameChineseValidationError => ReportCompanyNameChineseValidationMessage.Length > 0;
+    public bool HasReportCompanyNameEnglishValidationError => ReportCompanyNameEnglishValidationMessage.Length > 0;
+    public bool HasReportProductNumberValidationError => ReportProductNumberValidationMessage.Length > 0;
+    public bool HasReportProductNameValidationError => ReportProductNameValidationMessage.Length > 0;
+    public bool HasReportOperatorValidationError => ReportOperatorValidationMessage.Length > 0;
+    public bool HasReportTestNumberChineseValidationError => ReportTestNumberChineseValidationMessage.Length > 0;
+    public bool HasReportTestNumberEnglishValidationError => ReportTestNumberEnglishValidationMessage.Length > 0;
+    public bool HasReportDepartmentChineseValidationError => ReportDepartmentChineseValidationMessage.Length > 0;
+    public bool HasReportDepartmentEnglishValidationError => ReportDepartmentEnglishValidationMessage.Length > 0;
     public bool IsSettingsConfigurationValid => SettingsValidationErrorCount == 0;
     public bool HasSettingsValidationErrors => SettingsValidationErrorCount > 0;
     public string SettingsValidationSummary => IsSettingsConfigurationValid
@@ -724,7 +806,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     {
         AcquisitionState.Error => "等待 PLC 恢复连接",
         AcquisitionState.Disconnected or AcquisitionState.Connecting => "等待 PLC 连接",
-        AcquisitionState.Acquiring => "等待进入有效位置区间",
+        AcquisitionState.Acquiring => "等待有效采样点（距离 > 0）",
         _ when CollectedSampleCount > 0 && CurrentSessionTitle.Contains("历史", StringComparison.Ordinal) =>
             "该记录没有有效区间数据",
         _ => "等待 PLC 触发"
@@ -733,7 +815,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     {
         AcquisitionState.Error => "通讯恢复后将自动重连并继续监听",
         AcquisitionState.Disconnected or AcquisitionState.Connecting => "连接成功后自动开始监听触发信号",
-        AcquisitionState.Acquiring => $"当前数据需严格位于 {LatestStartPositionText} 与 {LatestEndPositionText} mm 之间",
+        AcquisitionState.Acquiring => "当前仅绘制距离大于 0 的采样点",
         _ => "触发后将同时绘制压力、电压、电流和功率曲线"
     };
     public bool IsChartHoverVisible => ChartHoverSample is not null && !IsChartEmpty;
@@ -1142,6 +1224,15 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     partial void OnReportOutputDirectoryChanged(string value) => RefreshSettingsEditorState();
     partial void OnReportTemplateFileNameChanged(string value) => RefreshSettingsEditorState();
     partial void OnOpenReportAfterExportChanged(bool value) => RefreshSettingsEditorState();
+    partial void OnReportCompanyNameChineseChanged(string value) => RefreshSettingsEditorState();
+    partial void OnReportCompanyNameEnglishChanged(string value) => RefreshSettingsEditorState();
+    partial void OnReportProductNumberChanged(string value) => RefreshSettingsEditorState();
+    partial void OnReportProductNameChanged(string value) => RefreshSettingsEditorState();
+    partial void OnReportOperatorChanged(string value) => RefreshSettingsEditorState();
+    partial void OnReportTestNumberChineseChanged(string value) => RefreshSettingsEditorState();
+    partial void OnReportTestNumberEnglishChanged(string value) => RefreshSettingsEditorState();
+    partial void OnReportDepartmentChineseChanged(string value) => RefreshSettingsEditorState();
+    partial void OnReportDepartmentEnglishChanged(string value) => RefreshSettingsEditorState();
 
     partial void OnDustWeightChanged(float value)
     {
@@ -2781,6 +2872,16 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
         var summary = ApplyCurrentProfileToSummary(
             session ?? BuildFallbackSummary(validSamples.Count));
+        var reportHeader = new ReportHeaderInfo(
+            ReportCompanyNameChinese,
+            ReportCompanyNameEnglish,
+            ReportProductNumber,
+            ReportProductName,
+            ReportOperator,
+            ReportTestNumberChinese,
+            ReportTestNumberEnglish,
+            ReportDepartmentChinese,
+            ReportDepartmentEnglish);
         var filePath = DataExportService.CreateUniqueReportPath(
             ResolveReportOutputDirectory(),
             DateTime.Now,
@@ -2791,7 +2892,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         {
             if (isPdf)
             {
-                await _exportService.ExportToPdfAsync(filePath, summary, validSamples);
+                await _exportService.ExportToPdfAsync(filePath, summary, validSamples, headerInfo: reportHeader);
             }
             else
             {
@@ -2799,7 +2900,8 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
                     filePath,
                     summary,
                     validSamples,
-                    templateFilePath: ResolveReportTemplatePath());
+                    templateFilePath: ResolveReportTemplatePath(),
+                    headerInfo: reportHeader);
             }
 
             SetStatusMessage(
@@ -3160,7 +3262,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             SetStatusMessage(
                 sampleWithSerialScale.IsInPositionRange
                     ? $"正在采集第 {sampleWithSerialScale.CycleNumber} 次曲线{directionText} (同图共 {ActiveCurveCount} 条)"
-                    : $"第 {sampleWithSerialScale.CycleNumber} 次等待进入有效位置区间 ({PositionValueFormat.Format(sampleWithSerialScale.StartPosition, PositionDecimalPlaces)} < {PositionValueFormat.Format(sampleWithSerialScale.Distance, PositionDecimalPlaces)} < {PositionValueFormat.Format(sampleWithSerialScale.EndPosition, PositionDecimalPlaces)})",
+                    : $"第 {sampleWithSerialScale.CycleNumber} 次等待距离大于 0 的有效采样点（当前距离 {PositionValueFormat.Format(sampleWithSerialScale.Distance, PositionDecimalPlaces)} mm）",
                 UiMessageSeverity.Info);
         });
     }
@@ -3776,6 +3878,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         CommunicationErrorCount = validationErrors.Count(e => e.Section == SettingsErrorSection.Communication);
         PlcAddressErrorCount = validationErrors.Count(e => e.Section == SettingsErrorSection.PlcAddress);
         ScaleAndReportErrorCount = validationErrors.Count(e => e.Section == SettingsErrorSection.ScaleAndReport);
+        ReportInfoErrorCount = validationErrors.Count(e => e.Section == SettingsErrorSection.ReportInfo);
         IsSettingsDirty = _savedSettings is not null && !AreSettingsEquivalent(draft, _savedSettings);
         UpdateSettingsChangeSummary(draft);
         if (SettingsValidationErrorCount > 0 || IsSettingsDirty)
@@ -3819,6 +3922,15 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         OnPropertyChanged(nameof(ScaleCaptureValidationMessage));
         OnPropertyChanged(nameof(ReportOutputValidationMessage));
         OnPropertyChanged(nameof(ReportTemplateValidationMessage));
+        OnPropertyChanged(nameof(ReportCompanyNameChineseValidationMessage));
+        OnPropertyChanged(nameof(ReportCompanyNameEnglishValidationMessage));
+        OnPropertyChanged(nameof(ReportProductNumberValidationMessage));
+        OnPropertyChanged(nameof(ReportProductNameValidationMessage));
+        OnPropertyChanged(nameof(ReportOperatorValidationMessage));
+        OnPropertyChanged(nameof(ReportTestNumberChineseValidationMessage));
+        OnPropertyChanged(nameof(ReportTestNumberEnglishValidationMessage));
+        OnPropertyChanged(nameof(ReportDepartmentChineseValidationMessage));
+        OnPropertyChanged(nameof(ReportDepartmentEnglishValidationMessage));
         OnPropertyChanged(nameof(HasIpAddressValidationError));
         OnPropertyChanged(nameof(HasPortValidationError));
         OnPropertyChanged(nameof(HasSlaveIdValidationError));
@@ -3829,6 +3941,15 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         OnPropertyChanged(nameof(HasScaleCaptureValidationError));
         OnPropertyChanged(nameof(HasReportOutputValidationError));
         OnPropertyChanged(nameof(HasReportTemplateValidationError));
+        OnPropertyChanged(nameof(HasReportCompanyNameChineseValidationError));
+        OnPropertyChanged(nameof(HasReportCompanyNameEnglishValidationError));
+        OnPropertyChanged(nameof(HasReportProductNumberValidationError));
+        OnPropertyChanged(nameof(HasReportProductNameValidationError));
+        OnPropertyChanged(nameof(HasReportOperatorValidationError));
+        OnPropertyChanged(nameof(HasReportTestNumberChineseValidationError));
+        OnPropertyChanged(nameof(HasReportTestNumberEnglishValidationError));
+        OnPropertyChanged(nameof(HasReportDepartmentChineseValidationError));
+        OnPropertyChanged(nameof(HasReportDepartmentEnglishValidationError));
 
         if (!preserveFeedback && !IsSavingSettings)
         {
@@ -3897,6 +4018,15 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         AddText("报表输出目录", saved.ReportOutputDirectory, draft.ReportOutputDirectory);
         AddText("报表模板", saved.ReportTemplateFileName, draft.ReportTemplateFileName);
         AddText("导出后自动打开 Excel", saved.OpenReportAfterExport ? "开" : "关", draft.OpenReportAfterExport ? "开" : "关");
+        AddText("中文公司名称", saved.ReportCompanyNameChinese, draft.ReportCompanyNameChinese);
+        AddText("英文公司名称", saved.ReportCompanyNameEnglish, draft.ReportCompanyNameEnglish);
+        AddText("产品编号", saved.ReportProductNumber, draft.ReportProductNumber);
+        AddText("产品名称", saved.ReportProductName, draft.ReportProductName);
+        AddText("作业员（测试员）", saved.ReportOperator, draft.ReportOperator);
+        AddText("中文测试编号", saved.ReportTestNumberChinese, draft.ReportTestNumberChinese);
+        AddText("英文测试编号", saved.ReportTestNumberEnglish, draft.ReportTestNumberEnglish);
+        AddText("中文测试部门", saved.ReportDepartmentChinese, draft.ReportDepartmentChinese);
+        AddText("英文测试部门", saved.ReportDepartmentEnglish, draft.ReportDepartmentEnglish);
         AddText("内置模拟 PLC", saved.UseSimulator ? "启用" : "停用", draft.UseSimulator ? "启用" : "停用");
 
         SettingsChangeSummaryFull = string.Join("；", changes);
@@ -4014,15 +4144,78 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         {
             errors.Add(new SettingsValidationErrorInfo(
                 ReportOutputValidationMessage,
-                SettingsErrorSection.ScaleAndReport,
+                SettingsErrorSection.ReportInfo,
                 nameof(ReportOutputDirectory)));
         }
         if (HasReportTemplateValidationError)
         {
             errors.Add(new SettingsValidationErrorInfo(
                 ReportTemplateValidationMessage,
-                SettingsErrorSection.ScaleAndReport,
+                SettingsErrorSection.ReportInfo,
                 nameof(ReportTemplateFileName)));
+        }
+        if (HasReportCompanyNameChineseValidationError)
+        {
+            errors.Add(new SettingsValidationErrorInfo(
+                ReportCompanyNameChineseValidationMessage,
+                SettingsErrorSection.ReportInfo,
+                nameof(ReportCompanyNameChinese)));
+        }
+        if (HasReportCompanyNameEnglishValidationError)
+        {
+            errors.Add(new SettingsValidationErrorInfo(
+                ReportCompanyNameEnglishValidationMessage,
+                SettingsErrorSection.ReportInfo,
+                nameof(ReportCompanyNameEnglish)));
+        }
+        if (HasReportProductNumberValidationError)
+        {
+            errors.Add(new SettingsValidationErrorInfo(
+                ReportProductNumberValidationMessage,
+                SettingsErrorSection.ReportInfo,
+                nameof(ReportProductNumber)));
+        }
+        if (HasReportProductNameValidationError)
+        {
+            errors.Add(new SettingsValidationErrorInfo(
+                ReportProductNameValidationMessage,
+                SettingsErrorSection.ReportInfo,
+                nameof(ReportProductName)));
+        }
+        if (HasReportOperatorValidationError)
+        {
+            errors.Add(new SettingsValidationErrorInfo(
+                ReportOperatorValidationMessage,
+                SettingsErrorSection.ReportInfo,
+                nameof(ReportOperator)));
+        }
+        if (HasReportTestNumberChineseValidationError)
+        {
+            errors.Add(new SettingsValidationErrorInfo(
+                ReportTestNumberChineseValidationMessage,
+                SettingsErrorSection.ReportInfo,
+                nameof(ReportTestNumberChinese)));
+        }
+        if (HasReportTestNumberEnglishValidationError)
+        {
+            errors.Add(new SettingsValidationErrorInfo(
+                ReportTestNumberEnglishValidationMessage,
+                SettingsErrorSection.ReportInfo,
+                nameof(ReportTestNumberEnglish)));
+        }
+        if (HasReportDepartmentChineseValidationError)
+        {
+            errors.Add(new SettingsValidationErrorInfo(
+                ReportDepartmentChineseValidationMessage,
+                SettingsErrorSection.ReportInfo,
+                nameof(ReportDepartmentChinese)));
+        }
+        if (HasReportDepartmentEnglishValidationError)
+        {
+            errors.Add(new SettingsValidationErrorInfo(
+                ReportDepartmentEnglishValidationMessage,
+                SettingsErrorSection.ReportInfo,
+                nameof(ReportDepartmentEnglish)));
         }
 
         return errors;
@@ -4101,6 +4294,15 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         ReportOutputDirectory = ReportOutputDirectory.Trim(),
         ReportTemplateFileName = ReportTemplateFileName.Trim(),
         OpenReportAfterExport = OpenReportAfterExport,
+        ReportCompanyNameChinese = ReportCompanyNameChinese.Trim(),
+        ReportCompanyNameEnglish = ReportCompanyNameEnglish.Trim(),
+        ReportProductNumber = ReportProductNumber.Trim(),
+        ReportProductName = ReportProductName.Trim(),
+        ReportOperator = ReportOperator.Trim(),
+        ReportTestNumberChinese = ReportTestNumberChinese.Trim(),
+        ReportTestNumberEnglish = ReportTestNumberEnglish.Trim(),
+        ReportDepartmentChinese = ReportDepartmentChinese.Trim(),
+        ReportDepartmentEnglish = ReportDepartmentEnglish.Trim(),
         UseSimulator = UseSimulator
     };
 
@@ -4192,6 +4394,15 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         string.Equals(left.ReportOutputDirectory, right.ReportOutputDirectory, StringComparison.Ordinal) &&
         string.Equals(left.ReportTemplateFileName, right.ReportTemplateFileName, StringComparison.Ordinal) &&
         left.OpenReportAfterExport == right.OpenReportAfterExport &&
+        string.Equals(left.ReportCompanyNameChinese, right.ReportCompanyNameChinese, StringComparison.Ordinal) &&
+        string.Equals(left.ReportCompanyNameEnglish, right.ReportCompanyNameEnglish, StringComparison.Ordinal) &&
+        string.Equals(left.ReportProductNumber, right.ReportProductNumber, StringComparison.Ordinal) &&
+        string.Equals(left.ReportProductName, right.ReportProductName, StringComparison.Ordinal) &&
+        string.Equals(left.ReportOperator, right.ReportOperator, StringComparison.Ordinal) &&
+        string.Equals(left.ReportTestNumberChinese, right.ReportTestNumberChinese, StringComparison.Ordinal) &&
+        string.Equals(left.ReportTestNumberEnglish, right.ReportTestNumberEnglish, StringComparison.Ordinal) &&
+        string.Equals(left.ReportDepartmentChinese, right.ReportDepartmentChinese, StringComparison.Ordinal) &&
+        string.Equals(left.ReportDepartmentEnglish, right.ReportDepartmentEnglish, StringComparison.Ordinal) &&
         left.UseSimulator == right.UseSimulator;
 
     private void ApplySettingsToViewModel(AcquisitionSettings s)
@@ -4215,6 +4426,15 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             ReportOutputDirectory = s.ReportOutputDirectory;
             ReportTemplateFileName = s.ReportTemplateFileName;
             OpenReportAfterExport = s.OpenReportAfterExport;
+            ReportCompanyNameChinese = s.ReportCompanyNameChinese;
+            ReportCompanyNameEnglish = s.ReportCompanyNameEnglish;
+            ReportProductNumber = s.ReportProductNumber;
+            ReportProductName = s.ReportProductName;
+            ReportOperator = s.ReportOperator;
+            ReportTestNumberChinese = s.ReportTestNumberChinese;
+            ReportTestNumberEnglish = s.ReportTestNumberEnglish;
+            ReportDepartmentChinese = s.ReportDepartmentChinese;
+            ReportDepartmentEnglish = s.ReportDepartmentEnglish;
             UseSimulator = s.UseSimulator;
             PositionDecimalPlaces = PositionValueFormat.ClampDecimalPlaces(s.PositionDecimalPlaces);
             AshSpreadDecimalPlaces = PositionValueFormat.ClampDecimalPlaces(s.AshSpreadDecimalPlaces);

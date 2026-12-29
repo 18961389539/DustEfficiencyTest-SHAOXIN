@@ -37,10 +37,6 @@ public sealed class AcquisitionSettings
     public string PowerAddress { get; set; } = "D3012";
     public PlcDataType PowerDataType { get; set; } = PlcDataType.Float32;
 
-    // Retained for SQLite schema compatibility; electronic scale data now comes only from the serial port.
-    public string ScaleAddress { get; set; } = "D3014";
-    public PlcDataType ScaleDataType { get; set; } = PlcDataType.Float32;
-
     public string StartPositionAddress { get; set; } = "D3016";
     public PlcDataType StartPositionDataType { get; set; } = PlcDataType.Int32;
 
@@ -109,7 +105,45 @@ public sealed class AcquisitionSettings
     public string ReportTemplateFileName { get; set; } = "Report.xlsx";
     public bool OpenReportAfterExport { get; set; } = true;
 
+    /// <summary>报表表头：公司中文名称（中/英文报表 B2 首行）。</summary>
+    public string ReportCompanyNameChinese { get; set; } = "苏州布拉捷有限公司";
+
+    /// <summary>报表表头：公司英文名称（英文报表 B2 首行）。</summary>
+    public string ReportCompanyNameEnglish { get; set; } = "Suzhou BLG Co.,Ltd";
+
+    /// <summary>报表表头：产品编号（R3）。</summary>
+    public string ReportProductNumber { get; set; } = "—";
+
+    /// <summary>报表表头：产品名称（非空时在报表表头增加「产品名称」行）。</summary>
+    public string ReportProductName { get; set; } = string.Empty;
+
+    /// <summary>报表表头：作业员（报表「测试员 / Tester」栏，R6）。</summary>
+    public string ReportOperator { get; set; } = "OP001";
+
+    /// <summary>报表表头：中文表「测试编号」（留空沿用会话名称）。</summary>
+    public string ReportTestNumberChinese { get; set; } = string.Empty;
+
+    /// <summary>报表表头：英文表「测试编号」（留空沿用会话名称）。</summary>
+    public string ReportTestNumberEnglish { get; set; } = string.Empty;
+
+    /// <summary>报表表头：中文表「测试部门」。</summary>
+    public string ReportDepartmentChinese { get; set; } = "实验室";
+
+    /// <summary>报表表头：英文表「测试部门」。</summary>
+    public string ReportDepartmentEnglish { get; set; } = "Laboratory";
+
     public bool UseSimulator { get; set; }
+
+    public ReportHeaderInfo ToReportHeaderInfo() => new(
+        ReportCompanyNameChinese,
+        ReportCompanyNameEnglish,
+        ReportProductNumber,
+        ReportProductName,
+        ReportOperator,
+        ReportTestNumberChinese,
+        ReportTestNumberEnglish,
+        ReportDepartmentChinese,
+        ReportDepartmentEnglish);
 
     public AcquisitionSettings Clone() => (AcquisitionSettings)MemberwiseClone();
 }

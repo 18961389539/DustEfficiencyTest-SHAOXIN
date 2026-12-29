@@ -80,6 +80,7 @@ public partial class SettingsWindow : MetroWindow
         {
             SettingsErrorSection.Communication => CommunicationTab,
             SettingsErrorSection.PlcAddress => PlcAddressTab,
+            SettingsErrorSection.ReportInfo => ReportInfoTab,
             _ => ScaleReportTab
         };
 
@@ -118,6 +119,7 @@ public partial class SettingsWindow : MetroWindow
             SettingsErrorSection.Communication => CommunicationView.ResolveErrorTarget(error),
             SettingsErrorSection.PlcAddress => PlcAddressView.ResolveErrorTarget(error),
             SettingsErrorSection.ScaleAndReport => ScaleReportView.ResolveErrorTarget(error),
+            SettingsErrorSection.ReportInfo => ReportInfoView.ResolveErrorTarget(error),
             _ => null
         };
 

@@ -239,7 +239,7 @@ public sealed partial class HistoryViewModel : ObservableObject, IDisposable
 
             var total = _allSelectedSamples.Count > 0 ? _allSelectedSamples.Count : SelectedSession.SampleCount;
             var prefix = OnlyInRangeSamples
-                ? $"共 {total} 个采样点，有效区间内 {_filteredSamples.Count} 点"
+                ? $"共 {total} 个采样点，有效采样点 {_filteredSamples.Count} 点"
                 : $"共 {total} 个采样点";
             if (_filteredSamples.Count == 0)
             {

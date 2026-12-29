@@ -413,7 +413,7 @@ public sealed class MainViewModelTests : IDisposable
     }
 
     [Fact]
-    public async Task ViewModel_CurveDisplay_FiltersPointsStrictlyBetweenStartAndEndPosition()
+    public async Task ViewModel_CurveDisplay_TreatsPositiveDistanceAsValid()
     {
         var factory = new TestDbContextFactory(_dbPath);
         var repo = new TestDataRepository(factory);
@@ -429,16 +429,17 @@ public sealed class MainViewModelTests : IDisposable
         await vm.SaveAndApplyConfigCommand.ExecuteAsync(null);
 
         // Auto-connect + auto-monitor feeds distances: 20, 50, 100, 200, 300, 350 with Start=50, End=300
+        // 有效判定只看 距离 > 0，与 PLC 起止位置无关
         await WaitUntilAsync(() => vm.CollectedSampleCount >= 6, TimeSpan.FromSeconds(5));
         client.SetTrigger(0);
         await WaitUntilAsync(() => vm.HistorySessions.Count == 1, TimeSpan.FromSeconds(3));
 
-        // Live curves must contain ONLY distances strictly > 50 and < 300 (i.e. 100 and 200)
+        var expectedXs = new[] { 20, 50, 100, 200, 300, 350 };
         var liveXs = ((LineSeries)vm.PressurePlotModel.Series[0]).Points.Select(p => (int)p.X).ToArray();
-        Assert.Equal(new[] { 100, 200 }, liveXs);
-        Assert.Equal(new[] { 100, 200 }, ((LineSeries)vm.VoltagePlotModel.Series[0]).Points.Select(p => (int)p.X).ToArray());
-        Assert.Equal(new[] { 100, 200 }, ((LineSeries)vm.CurrentPlotModel.Series[0]).Points.Select(p => (int)p.X).ToArray());
-        Assert.Equal(new[] { 100, 200 }, ((LineSeries)vm.PowerPlotModel.Series[0]).Points.Select(p => (int)p.X).ToArray());
+        Assert.Equal(expectedXs, liveXs);
+        Assert.Equal(expectedXs, ((LineSeries)vm.VoltagePlotModel.Series[0]).Points.Select(p => (int)p.X).ToArray());
+        Assert.Equal(expectedXs, ((LineSeries)vm.CurrentPlotModel.Series[0]).Points.Select(p => (int)p.X).ToArray());
+        Assert.Equal(expectedXs, ((LineSeries)vm.PowerPlotModel.Series[0]).Points.Select(p => (int)p.X).ToArray());
 
         // Reload from EF Core history -> filtering must also apply cleanly
         vm.ClearChartsCommand.Execute(null);
@@ -453,7 +454,7 @@ public sealed class MainViewModelTests : IDisposable
         vm.SelectedHistorySession = vm.HistorySessions[0];
         await vm.LoadHistorySessionCommand.ExecuteAsync(null);
         var replayedXs = ((LineSeries)vm.PressurePlotModel.Series[0]).Points.Select(p => (int)p.X).ToArray();
-        Assert.Equal(new[] { 100, 200 }, replayedXs);
+        Assert.Equal(expectedXs, replayedXs);
     }
 
     [Fact]
@@ -508,7 +509,7 @@ public sealed class MainViewModelTests : IDisposable
         Assert.Empty(vm.PressurePlotModel.Annotations);
         Assert.All(
             vm.PressurePlotModel.Series.Cast<LineSeries>(),
-            s => Assert.All(s.Points, pt => Assert.InRange(pt.X, 21, 439)));
+            s => Assert.All(s.Points, pt => Assert.True(pt.X > 0)));
         Assert.Equal(3, vm.HistorySessions[0].CompletedCycleCount);
         Assert.NotEmpty(vm.RecentSamples);
         Assert.All(vm.RecentSamples, sample => Assert.Equal(55.5f, sample.ScaleWeight, precision: 2));
@@ -1111,11 +1112,11 @@ public sealed class MainViewModelTests : IDisposable
         var settings = await repo.GetOrCreateSettingsAsync();
         var session = await CreateHistorySessionAsync(repo, settings, new DateTime(2026, 12, 22, 9, 0, 0), TestMode.Carpet, 406);
 
-        // 1200 点中隔点位于 20~440 有效区间内，共 600 点
+        // 1200 点中隔点距离 > 0（有效），隔点距离 = 0（无效），共 600 个有效点
         var samples = Enumerable.Range(0, 1200)
             .Select(i => new MeasurementSample(
                 i, session.StartTime.AddMilliseconds(i), i, 1,
-                i % 2 == 0 ? 100 : 10, 10f, 20f, 1f, 20f,
+                i % 2 == 0 ? 100 : 0, 10f, 20f, 1f, 20f,
                 StartPosition: 20, EndPosition: 440))
             .ToList();
         await repo.AddMeasurementBatchAsync(session.Id, samples);
@@ -1139,7 +1140,7 @@ public sealed class MainViewModelTests : IDisposable
         Assert.Equal(2, historyVm.SamplePageNumber);
         Assert.Equal(100, historyVm.SelectedSamples.Count);
         Assert.All(historyVm.SelectedSamples, sample => Assert.True(sample.IsInPositionRange));
-        Assert.Contains("有效区间内 600 点", historyVm.SampleCountText);
+        Assert.Contains("有效采样点 600 点", historyVm.SampleCountText);
 
         historyVm.OnlyInRangeSamples = false;
         Assert.Equal(3, historyVm.SamplePageCount);
@@ -1820,6 +1821,16 @@ public sealed class MainViewModelTests : IDisposable
         Assert.Equal(1, vm.ScaleAndReportErrorCount);
         Assert.True(vm.ScaleAndReportTabHasErrors);
         Assert.Equal("1", vm.ScaleAndReportErrorBadgeText);
+
+        // 报表输出/模板校验已归入“报表设置”页（ReportInfo），不再计入“电子秤与测试参数”页
+        vm.ReportTemplateFileName = "bad.txt";
+        Assert.Equal(1, vm.ScaleAndReportErrorCount);
+        Assert.Equal(1, vm.ReportInfoErrorCount);
+        Assert.True(vm.ReportInfoTabHasErrors);
+        Assert.Equal("1", vm.ReportInfoErrorBadgeText);
+        var reportTemplateError = vm.GetSettingsErrors()
+            .Single(e => e.TargetKey == nameof(MainViewModel.ReportTemplateFileName));
+        Assert.Equal(SettingsErrorSection.ReportInfo, reportTemplateError.Section);
     }
 
     [Fact]

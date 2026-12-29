@@ -88,7 +88,7 @@ public sealed class LiveReadingsEventArgs : EventArgs
     public double StartPosition { get; init; }
     public double EndPosition { get; init; }
     public ForceDirection ForceDirection { get; init; }
-    public bool IsInPositionRange => Distance > StartPosition && Distance < EndPosition;
+    public bool IsInPositionRange => Distance > 0;
 }
 
 public sealed class DataAcquisitionService : IAsyncDisposable

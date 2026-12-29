@@ -18,7 +18,8 @@ public enum SettingsErrorSection
 {
     Communication,
     PlcAddress,
-    ScaleAndReport
+    ScaleAndReport,
+    ReportInfo
 }
 
 public sealed record SettingsValidationErrorInfo(

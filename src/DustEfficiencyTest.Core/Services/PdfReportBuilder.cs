@@ -58,8 +58,10 @@ internal static class PdfReportBuilder
         DataExportService.EnergySummary energy,
         string[] weighingTexts,
         DustCleaningResult calculation,
-        (string SectionTitle, string Step1Title, string Step2Title, string Step3Title, string AbilityTitle) titles)
+        (string SectionTitle, string Step1Title, string Step2Title, string Step3Title, string AbilityTitle) titles,
+        ReportHeaderInfo? reportHeader = null)
     {
+        var headerInfo = reportHeader ?? ReportHeaderInfo.Default;
         Configure();
         var font = ResolvedFont.Value;
 
@@ -72,8 +74,8 @@ internal static class PdfReportBuilder
                 page.DefaultTextStyle(t => t.FontFamily(font).FontSize(8.5f).FontColor(Colors.Black));
                 page.Content().Column(col =>
                 {
-                    ComposeTitle(col);
-                    ComposeSessionInfo(col, session);
+                    ComposeTitle(col, headerInfo);
+                    ComposeSessionInfo(col, session, headerInfo);
                     ComposeProgramInfo(col, header, session.PositionDecimalPlaces);
                     ComposeElectricalInfo(col, header);
                     ComposeCyclesSummary(col, energy);
@@ -96,14 +98,14 @@ internal static class PdfReportBuilder
         return document.GeneratePdf();
     }
 
-    private static void ComposeTitle(ColumnDescriptor col)
+    private static void ComposeTitle(ColumnDescriptor col, ReportHeaderInfo headerInfo)
     {
         col.Item().PaddingBottom(8).AlignCenter()
-            .Text("吸灰器吸灰能力测试记录")
+            .Text($"{headerInfo.EffectiveCompanyNameChinese}\n吸灰器吸灰能力测试记录")
             .FontSize(16).Bold();
     }
 
-    private static void ComposeSessionInfo(ColumnDescriptor col, TestSessionSummary session)
+    private static void ComposeSessionInfo(ColumnDescriptor col, TestSessionSummary session, ReportHeaderInfo headerInfo)
     {
         col.Item().PaddingBottom(6).Table(table =>
         {
@@ -113,11 +115,12 @@ internal static class PdfReportBuilder
                 c.RelativeColumn();
                 c.RelativeColumn();
             });
-            InfoCell(table, "测试编号", session.SessionName);
-            InfoCell(table, "产品编号", "—");
-            InfoCell(table, "测试部门", "实验室");
+            InfoCell(table, "测试编号", headerInfo.EffectiveTestNumberChinese(session.SessionName));
+            InfoCell(table, "产品编号", headerInfo.EffectiveProductNumber);
+            InfoCell(table, "产品名称", headerInfo.HasProductName ? headerInfo.EffectiveProductName : "—");
+            InfoCell(table, "测试部门", headerInfo.EffectiveDepartmentChinese);
             InfoCell(table, "测试标准", StandardMultiTrialEvaluator.StandardName);
-            InfoCell(table, "测试员", "OP001");
+            InfoCell(table, "测试员", headerInfo.EffectiveOperator);
             InfoCell(table, "采样间隔", $"{session.SampleIntervalMs} ms");
             InfoCell(table, "开始时间", session.StartTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture));
             InfoCell(table, "结束时间", session.EndTime.HasValue
@@ -570,17 +573,17 @@ internal static class PdfReportBuilder
         var totalText = totalSampleCount > validSamples.Count
             ? $"，总采样 {totalSampleCount} 条"
             : string.Empty;
-        SectionTitle(col, $"原始数据明细（有效区间内采样点，共 {validSamples.Count} 条{totalText}）：");
+        SectionTitle(col, $"原始数据明细（有效采样点，共 {validSamples.Count} 条{totalText}）：");
         if (validSamples.Count == 0)
         {
-            col.Item().Text("无有效区间内采样点。").FontColor(Colors.Grey.Darken1);
+            col.Item().Text("无有效采样点。").FontColor(Colors.Grey.Darken1);
             return;
         }
 
         if (totalSampleCount > validSamples.Count)
         {
             col.Item().PaddingBottom(3).Text(
-                    $"注：已过滤 {totalSampleCount - validSamples.Count} 条不在有效位置区间（起始位置 < 距离 < 结束位置）内的采样点；周期列为 PLC 采集次数寄存器读到的值。")
+                    $"注：已过滤 {totalSampleCount - validSamples.Count} 条距离不大于 0 的无效采样点；周期列为 PLC 采集次数寄存器读到的值。")
                 .FontSize(7.5f)
                 .FontColor(Colors.Grey.Darken1);
         }

@@ -59,7 +59,7 @@
                                FontSize="24"
                                FontWeight="Bold"
                                Foreground="{StaticResource BrushTextPrimary}" />
-                    <TextBlock Text="修改连接或计算参数后，可先测试；确认无误再保存并应用。"
+                    <TextBlock Text="修改连接、计算参数或报表设置后，可先测试；确认无误再保存并应用。"
                                Margin="0,5,0,0"
                                FontSize="12"
                                Foreground="{StaticResource BrushTextMuted}" />
@@ -178,11 +178,11 @@
             </TabItem>
 
             <TabItem x:Name="ScaleReportTab"
-                     AutomationProperties.Name="电子秤与报表"
+                     AutomationProperties.Name="电子秤与测试参数"
                      Style="{StaticResource SettingsTabItemStyle}">
                 <TabItem.Header>
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <TextBlock Text="电子秤与报表" Foreground="{StaticResource BrushTextHeader}" VerticalAlignment="Center" />
+                        <TextBlock Text="电子秤与测试参数" Foreground="{StaticResource BrushTextHeader}" VerticalAlignment="Center" />
                         <Border Background="{StaticResource BrushDanger}"
                                 CornerRadius="8"
                                 Padding="5,1"
@@ -198,6 +198,29 @@
                     </StackPanel>
                 </TabItem.Header>
                 <views:ScaleReportSettingsView x:Name="ScaleReportView" />
+            </TabItem>
+
+            <TabItem x:Name="ReportInfoTab"
+                     AutomationProperties.Name="报表设置"
+                     Style="{StaticResource SettingsTabItemStyle}">
+                <TabItem.Header>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Text="报表设置" Foreground="{StaticResource BrushTextHeader}" VerticalAlignment="Center" />
+                        <Border Background="{StaticResource BrushDanger}"
+                                CornerRadius="8"
+                                Padding="5,1"
+                                Margin="6,0,0,0"
+                                VerticalAlignment="Center"
+                                Visibility="{Binding ReportInfoTabHasErrors, Converter={StaticResource BoolToVisibilityConverter}}"
+                                ToolTip="本页有需要修正的配置错误">
+                            <TextBlock Text="{Binding ReportInfoErrorBadgeText, Mode=OneWay}"
+                                       Foreground="{StaticResource BrushBackground}"
+                                       FontSize="11"
+                                       FontWeight="Bold" />
+                        </Border>
+                    </StackPanel>
+                </TabItem.Header>
+                <views:ReportInfoSettingsView x:Name="ReportInfoView" />
             </TabItem>
         </TabControl>
 

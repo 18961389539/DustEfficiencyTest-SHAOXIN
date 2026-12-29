@@ -16,9 +16,7 @@ public partial class ScaleReportSettingsView : UserControl
             [nameof(MainViewModel.ScaleBaudRate)] = ScaleBaudRateComboBox,
             [nameof(MainViewModel.ScaleCaptureMilliseconds)] = ScaleCaptureMillisecondsNumericUpDown,
             [nameof(MainViewModel.BrushWidthMillimeters)] = BrushWidthNumericUpDown,
-            [nameof(MainViewModel.CreviceLengthMeters)] = CreviceLengthNumericUpDown,
-            [nameof(MainViewModel.ReportOutputDirectory)] = ReportOutputDirectoryTextBox,
-            [nameof(MainViewModel.ReportTemplateFileName)] = ReportTemplateFileNameTextBox
+            [nameof(MainViewModel.CreviceLengthMeters)] = CreviceLengthNumericUpDown
         };
     }
 

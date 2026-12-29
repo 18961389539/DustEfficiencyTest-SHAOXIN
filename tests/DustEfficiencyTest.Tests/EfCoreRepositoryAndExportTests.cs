@@ -42,7 +42,6 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         Assert.Equal("D3008", defaultSettings.VoltageAddress);
         Assert.Equal("D3010", defaultSettings.CurrentAddress);
         Assert.Equal("D3012", defaultSettings.PowerAddress);
-        Assert.Equal("D3014", defaultSettings.ScaleAddress);
         Assert.Equal("D3016", defaultSettings.StartPositionAddress);
         Assert.Equal("D3018", defaultSettings.EndPositionAddress);
         Assert.Equal("D3034", defaultSettings.ForceDirectionAddress);
@@ -490,7 +489,6 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         Assert.Equal("D3000", upgradedSettings.CycleCountAddress);
         Assert.Equal("D3002", upgradedSettings.TriggerAddress);
         Assert.Equal("D3004", upgradedSettings.DistanceAddress);
-        Assert.Equal("D3014", upgradedSettings.ScaleAddress);
         Assert.Equal("D3016", upgradedSettings.StartPositionAddress);
         Assert.Equal("D3018", upgradedSettings.EndPositionAddress);
         Assert.Equal("D3034", upgradedSettings.ForceDirectionAddress);
@@ -557,7 +555,7 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
     }
 
     [Fact]
-    public async Task ExportService_ExcludesOutOfPositionRangeSamplesFromExcel()
+    public async Task ExportService_ExcludesNonPositiveDistanceSamplesFromExcel()
     {
         var exportService = new DataExportService();
         var session = new TestSessionSummary(
@@ -584,10 +582,10 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
 
         var samples = new List<MeasurementSample>
         {
-            new(1, new DateTime(2026, 12, 24, 10, 0, 0, 50), 50.0, 1, 10, 999f, 220f, 8f, 9999f, 1, 50, 999f, 20, 400),
-            new(2, new DateTime(2026, 12, 24, 10, 0, 0, 75), 75.0, 1, 20, 999f, 220f, 8f, 9999f, 1, 75, 999f, 20, 400),
+            new(1, new DateTime(2026, 12, 24, 10, 0, 0, 50), 50.0, 1, 0, 999f, 220f, 8f, 9999f, 1, 50, 999f, 20, 400),
+            new(2, new DateTime(2026, 12, 24, 10, 0, 0, 75), 75.0, 1, -10, 999f, 220f, 8f, 9999f, 1, 75, 999f, 20, 400),
             new(3, new DateTime(2026, 12, 24, 10, 0, 0, 100), 100.0, 1, 100, 120.25f, 220f, 8.5f, 1500f, 1, 100, 11.2f, 20, 400),
-            new(4, new DateTime(2026, 12, 24, 10, 0, 0, 150), 150.0, 1, 400, 999f, 220f, 8f, 9999f, 2, 50, 999f, 20, 400),
+            new(4, new DateTime(2026, 12, 24, 10, 0, 0, 150), 150.0, 1, 0, 999f, 220f, 8f, 9999f, 2, 50, 999f, 20, 400),
             new(5, new DateTime(2026, 12, 24, 10, 0, 0, 200), 200.0, 1, 250, 130.75f, 222f, 9f, 2000f, 2, 200, 12.6f, 20, 400)
         };
 
@@ -595,7 +593,7 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         await exportService.ExportToExcelAsync(xlsxPath, session, samples);
         using var wb = new XLWorkbook(xlsxPath);
 
-        // 旧版报表只有两张记录表，没有单独的原始数据明细表；有效区间外的采样点不再写入
+        // 旧版报表只有两张记录表，没有单独的原始数据明细表；距离不大于 0 的无效采样点不再写入
         Assert.Equal(2, wb.Worksheets.Count);
         var reportSheet = wb.Worksheet("38048.2测试记录");
         Assert.Equal(100.0, reportSheet.Cell("B16").GetValue<double>(), precision: 1);
@@ -1377,6 +1375,154 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         {
             Assert.True(xs[i] >= xs[i - 1], $"折线点应按位置升序，实际：{string.Join(",", xs)}");
         }
+    }
+
+    [Fact]
+    public async Task Repository_PersistsConfigurableReportHeaderInfo()
+    {
+        var factory = new TestDbContextFactory(_dbPath);
+        var repo = new TestDataRepository(factory);
+        await repo.EnsureInitializedAsync();
+
+        var defaults = await repo.GetOrCreateSettingsAsync();
+        Assert.Equal("苏州布拉捷有限公司", defaults.ReportCompanyNameChinese);
+        Assert.Equal("Suzhou BLG Co.,Ltd", defaults.ReportCompanyNameEnglish);
+        Assert.Equal("—", defaults.ReportProductNumber);
+        Assert.Equal(string.Empty, defaults.ReportProductName);
+        Assert.Equal("OP001", defaults.ReportOperator);
+        Assert.Equal(string.Empty, defaults.ReportTestNumberChinese);
+        Assert.Equal(string.Empty, defaults.ReportTestNumberEnglish);
+        Assert.Equal("实验室", defaults.ReportDepartmentChinese);
+        Assert.Equal("Laboratory", defaults.ReportDepartmentEnglish);
+
+        defaults.ReportCompanyNameChinese = "测试公司中文";
+        defaults.ReportCompanyNameEnglish = "Test Company EN";
+        defaults.ReportProductNumber = "P-100";
+        defaults.ReportProductName = "旗舰吸尘器";
+        defaults.ReportOperator = "张工";
+        defaults.ReportTestNumberChinese = "编号-2026-001";
+        defaults.ReportTestNumberEnglish = "No.2026-001";
+        defaults.ReportDepartmentChinese = "研发部";
+        defaults.ReportDepartmentEnglish = "R&D Lab";
+        await repo.SaveSettingsAsync(defaults);
+
+        var reloaded = await repo.GetOrCreateSettingsAsync();
+        Assert.Equal("测试公司中文", reloaded.ReportCompanyNameChinese);
+        Assert.Equal("Test Company EN", reloaded.ReportCompanyNameEnglish);
+        Assert.Equal("P-100", reloaded.ReportProductNumber);
+        Assert.Equal("旗舰吸尘器", reloaded.ReportProductName);
+        Assert.Equal("张工", reloaded.ReportOperator);
+        Assert.Equal("编号-2026-001", reloaded.ReportTestNumberChinese);
+        Assert.Equal("No.2026-001", reloaded.ReportTestNumberEnglish);
+        Assert.Equal("研发部", reloaded.ReportDepartmentChinese);
+        Assert.Equal("R&D Lab", reloaded.ReportDepartmentEnglish);
+        Assert.Equal(
+            new ReportHeaderInfo("测试公司中文", "Test Company EN", "P-100", "旗舰吸尘器", "张工",
+                "编号-2026-001", "No.2026-001", "研发部", "R&D Lab"),
+            reloaded.ToReportHeaderInfo());
+
+        var json = DustEfficiencyTest.Core.Storage.SettingsProfileService.Serialize(reloaded);
+        var fromJson = DustEfficiencyTest.Core.Storage.SettingsProfileService.Deserialize(json);
+        Assert.Equal("测试公司中文", fromJson.ReportCompanyNameChinese);
+        Assert.Equal("Test Company EN", fromJson.ReportCompanyNameEnglish);
+        Assert.Equal("P-100", fromJson.ReportProductNumber);
+        Assert.Equal("旗舰吸尘器", fromJson.ReportProductName);
+        Assert.Equal("张工", fromJson.ReportOperator);
+        Assert.Equal("编号-2026-001", fromJson.ReportTestNumberChinese);
+        Assert.Equal("No.2026-001", fromJson.ReportTestNumberEnglish);
+        Assert.Equal("研发部", fromJson.ReportDepartmentChinese);
+        Assert.Equal("R&D Lab", fromJson.ReportDepartmentEnglish);
+    }
+
+    [Fact]
+    public async Task ExportService_ExcelAndPdf_ApplyConfigurableReportHeaderInfo()
+    {
+        var exportService = new DataExportService();
+        var startTime = new DateTime(2026, 12, 29, 14, 0, 0);
+        var session = new TestSessionSummary(
+            Id: 1,
+            SessionName: "报表表头测试",
+            StartTime: startTime,
+            EndTime: startTime.AddSeconds(2),
+            SampleIntervalMs: 100,
+            PlcIp: "192.168.6.6",
+            PlcPort: 502,
+            TriggerAddress: "D3002",
+            DistanceAddress: "D3004",
+            PressureAddress: "D3006",
+            VoltageAddress: "D3008",
+            CurrentAddress: "D3010",
+            PowerAddress: "D3012",
+            SampleCount: 4);
+        var samples = Enumerable.Range(1, 4).Select(i => new MeasurementSample(
+            SampleIndex: i,
+            Timestamp: startTime.AddMilliseconds(i * 100),
+            ElapsedMs: i * 100,
+            TriggerValue: 1,
+            Distance: 100 + i * 50,
+            Pressure: 3.5f,
+            Voltage: 220f,
+            Current: 0.5f,
+            Power: 110f,
+            CycleNumber: 1,
+            CycleElapsedMs: i * 100,
+            StartPosition: 100,
+            EndPosition: 400)).ToList();
+
+        var headerInfo = new ReportHeaderInfo(
+            "测试公司中文", "Test Company EN", "P-100", "旗舰吸尘器", "张工",
+            "编号-2026-001", "No.2026-001", "研发部", "R&D Lab");
+        var xlsxPath = Path.Combine(_tempDir, "custom_header.xlsx");
+        await exportService.ExportToExcelAsync(xlsxPath, session, samples, headerInfo: headerInfo);
+
+        using (var wb = new XLWorkbook(xlsxPath))
+        {
+            var report = wb.Worksheet("38048.2测试记录");
+            var english = wb.Worksheet("38048.2 Test Record");
+            Assert.Equal("测试公司中文\n吸尘器吸尘能力测试记录", report.Cell("B2").GetString());
+            Assert.Equal("Test Company EN\nVacuum cleaner dust collection performance test record", english.Cell("B2").GetString());
+            Assert.Equal("编号-2026-001", report.Cell("R2").GetString());
+            Assert.Equal("No.2026-001", english.Cell("R2").GetString());
+            Assert.Equal("研发部", report.Cell("R4").GetString());
+            Assert.Equal("R&D Lab", english.Cell("R4").GetString());
+            Assert.Equal("P-100", report.Cell("R3").GetString());
+            Assert.Equal("P-100", english.Cell("R3").GetString());
+            Assert.Equal("张工", report.Cell("R6").GetString());
+            Assert.Equal("张工", english.Cell("R6").GetString());
+            Assert.Equal("程序信息：", report.Cell("B7").GetString());
+            Assert.Equal("产品名称", report.Cell("O7").GetString());
+            Assert.Equal("旗舰吸尘器", report.Cell("R7").GetString());
+            Assert.Equal("Product name", english.Cell("O7").GetString());
+            Assert.Equal("旗舰吸尘器", english.Cell("R7").GetString());
+
+            var merges = report.MergedRanges.Select(r => r.RangeAddress.ToString()).ToList();
+            Assert.Contains("B7:N7", merges);
+            Assert.Contains("O7:Q7", merges);
+            Assert.Contains("R7:U7", merges);
+            Assert.DoesNotContain("B7:U7", merges);
+        }
+
+        var plainPath = Path.Combine(_tempDir, "plain_header.xlsx");
+        await exportService.ExportToExcelAsync(plainPath, session, samples);
+        using (var wb = new XLWorkbook(plainPath))
+        {
+            var plainReport = wb.Worksheet("38048.2测试记录");
+            var plainEnglish = wb.Worksheet("38048.2 Test Record");
+            var merges = plainReport.MergedRanges.Select(r => r.RangeAddress.ToString()).ToList();
+            Assert.Contains("B7:U7", merges);
+            Assert.DoesNotContain("O7:Q7", merges);
+            // 未配置时保持原有行为：测试编号沿用会话名称、测试部门为默认中英文
+            Assert.Equal("报表表头测试", plainReport.Cell("R2").GetString());
+            Assert.Equal("报表表头测试", plainEnglish.Cell("R2").GetString());
+            Assert.Equal("实验室", plainReport.Cell("R4").GetString());
+            Assert.Equal("Laboratory", plainEnglish.Cell("R4").GetString());
+        }
+
+        var pdfPath = Path.Combine(_tempDir, "custom_header.pdf");
+        await exportService.ExportToPdfAsync(pdfPath, session, samples, headerInfo: headerInfo);
+        var pdfBytes = await File.ReadAllBytesAsync(pdfPath);
+        Assert.Equal("%PDF-", System.Text.Encoding.ASCII.GetString(pdfBytes, 0, 5));
+        Assert.True(pdfBytes.Length > 1000);
     }
 
     private static string printAreaText(IXLWorksheet worksheet)

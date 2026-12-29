@@ -70,8 +70,10 @@ public sealed partial class DataExportService
         TestSessionSummary session,
         IReadOnlyList<MeasurementSample> samples,
         CancellationToken cancellationToken = default,
-        string? templateFilePath = null)
+        string? templateFilePath = null,
+        ReportHeaderInfo? headerInfo = null)
     {
+        var reportHeader = headerInfo ?? ReportHeaderInfo.Default;
         return Task.Run(() =>
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -90,7 +92,7 @@ public sealed partial class DataExportService
             }
 
             var cycleGroups = BuildCycleGroups(validSamples);
-            WriteLegacyFormatSheets(workbookPart, sheetsElement, sheets, session, validSamples, cycleGroups, cancellationToken);
+            WriteLegacyFormatSheets(workbookPart, sheetsElement, sheets, session, validSamples, cycleGroups, reportHeader, cancellationToken);
             FixExtendedFileProperties(document);
 
             workbookPart.Workbook.Save();
@@ -229,8 +231,10 @@ public sealed partial class DataExportService
         string filePath,
         TestSessionSummary session,
         IReadOnlyList<MeasurementSample> samples,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        ReportHeaderInfo? headerInfo = null)
     {
+        var reportHeader = headerInfo ?? ReportHeaderInfo.Default;
         return Task.Run(() =>
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -258,7 +262,8 @@ public sealed partial class DataExportService
                 calculation,
                 dustWeight,
                 binEmpty,
-                binAfter);
+                binAfter,
+                reportHeader);
 
             cancellationToken.ThrowIfCancellationRequested();
             var directory = Path.GetDirectoryName(filePath);

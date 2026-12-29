@@ -32,6 +32,7 @@ public sealed partial class DataExportService
         TestSessionSummary session,
         IReadOnlyList<MeasurementSample> validSamples,
         IReadOnlyList<(int CycleNumber, List<MeasurementSample> AllPoints, List<MeasurementSample> CurvePoints)> cycleGroups,
+        ReportHeaderInfo reportHeader,
         CancellationToken cancellationToken)
     {
         var maxCycles = Math.Max(TemplateCycleCount, cycleGroups.Count);
@@ -52,7 +53,7 @@ public sealed partial class DataExportService
                 PrepareLegacyExtraCycleColumns(writer, maxCycles, isEnglish);
             }
 
-            FillLegacyHeader(writer, session, validSamples, cycleGroups, isEnglish);
+            FillLegacyHeader(writer, session, validSamples, cycleGroups, isEnglish, reportHeader);
             FillLegacyCycles(writer, grids, cycleGroups, maxCycles);
             FillLegacyResult(writer, session, validSamples, cycleGroups, grids, maxCycles, isEnglish);
             UpdateLegacyFormulaCaches(writer, grids, maxCycles, isEnglish, cycleGroups);
@@ -238,16 +239,28 @@ public sealed partial class DataExportService
         TestSessionSummary session,
         IReadOnlyList<MeasurementSample> samples,
         IReadOnlyList<(int CycleNumber, List<MeasurementSample> AllPoints, List<MeasurementSample> CurvePoints)> cycleGroups,
-        bool isEnglish)
+        bool isEnglish,
+        ReportHeaderInfo reportHeader)
     {
         var header = ResolveHeaderSummary(session, samples, cycleGroups);
+        // B2 由公司名（可配置）+ 模板固定标题组成，保留模板原有合并单元格与样式。
+        var companyName = isEnglish
+            ? reportHeader.EffectiveCompanyNameEnglish
+            : reportHeader.EffectiveCompanyNameChinese;
+        var titleSuffix = isEnglish
+            ? "\nVacuum cleaner dust collection performance test record"
+            : "\n吸尘器吸尘能力测试记录";
+
         var values = new Dictionary<string, string>
         {
-            ["R2"] = session.SessionName,
-            ["R3"] = "—",
-            ["R4"] = isEnglish ? "Laboratory" : "实验室",
+            ["B2"] = companyName + titleSuffix,
+            ["R2"] = isEnglish
+                ? reportHeader.EffectiveTestNumberEnglish(session.SessionName)
+                : reportHeader.EffectiveTestNumberChinese(session.SessionName),
+            ["R3"] = reportHeader.EffectiveProductNumber,
+            ["R4"] = isEnglish ? reportHeader.EffectiveDepartmentEnglish : reportHeader.EffectiveDepartmentChinese,
             ["R5"] = StandardMultiTrialEvaluator.StandardName,
-            ["R6"] = "OP001",
+            ["R6"] = reportHeader.EffectiveOperator,
             ["D8"] = isEnglish ? "Dust collection performance test" : "吸灰器吸灰能力测试",
             ["H8"] = PositionValueFormat.Format(header.AshSpreadStart, header.AshSpreadDecimalPlaces),
             ["L8"] = PositionValueFormat.Format(header.AshSpreadLength, header.AshSpreadDecimalPlaces),
@@ -265,10 +278,51 @@ public sealed partial class DataExportService
             ["T11"] = header.LatestVoltage.ToString("F2", CultureInfo.InvariantCulture)
         };
 
+        if (reportHeader.HasProductName)
+        {
+            ApplyProductNameRow(writer, isEnglish, reportHeader.EffectiveProductName);
+        }
+
         foreach (var pair in values)
         {
             writer.SetCell(pair.Key, pair.Value);
         }
+    }
+
+    /// <summary>
+    /// 在不移动任何后续行号的前提下，把第 7 行右侧拆出「产品名称」标签与值：
+    /// B7:N7 保留「程序信息：」，O7:Q7 / R7:U7 复用第 6 行的标签与值样式。
+    /// 仅当用户填写了产品名称时启用，留空时报表版式与旧版完全一致。
+    /// </summary>
+    private static void ApplyProductNameRow(WorksheetWriter writer, bool isEnglish, string productName)
+    {
+        var mergeCells = writer.Worksheet.GetFirstChild<MergeCells>();
+        if (mergeCells is not null)
+        {
+            var row7Merge = mergeCells.Elements<MergeCell>()
+                .FirstOrDefault(m => string.Equals(m.Reference?.Value, "B7:U7", StringComparison.OrdinalIgnoreCase));
+            if (row7Merge is not null)
+            {
+                row7Merge.Reference = "B7:N7";
+                mergeCells.Append(new MergeCell { Reference = "O7:Q7" }, new MergeCell { Reference = "R7:U7" });
+                mergeCells.Count = (uint)mergeCells.Elements<MergeCell>().Count();
+            }
+        }
+
+        var labelStyle = writer.GetCellStyle("O6");
+        var valueStyle = writer.GetCellStyle("R6");
+        if (labelStyle.HasValue)
+        {
+            writer.SetCellStyle("O7", labelStyle.Value);
+        }
+
+        if (valueStyle.HasValue)
+        {
+            writer.SetCellStyle("R7", valueStyle.Value);
+        }
+
+        writer.SetCell("O7", isEnglish ? "Product name" : "产品名称");
+        writer.SetCell("R7", productName);
     }
 
     private static void FillLegacyCycles(

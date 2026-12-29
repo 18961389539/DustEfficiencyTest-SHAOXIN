@@ -32,8 +32,10 @@ internal static class LegacyPdfReportBuilder
         DustCleaningResult calculation,
         float dustWeight,
         float binEmpty,
-        float binAfter)
+        float binAfter,
+        ReportHeaderInfo? reportHeader = null)
     {
+        var headerInfo = reportHeader ?? ReportHeaderInfo.Default;
         PdfReportBuilder.Configure();
         var font = "SimSun";
         var cycleGroups = validSamples
@@ -46,8 +48,8 @@ internal static class LegacyPdfReportBuilder
 
         var document = Document.Create(container =>
         {
-            container.Page(page => ComposePage(page, true, session, header, energy, grids, calculation, dustWeight, binEmpty, binAfter, maxCycles, font));
-            container.Page(page => ComposePage(page, false, session, header, energy, grids, calculation, dustWeight, binEmpty, binAfter, maxCycles, font));
+            container.Page(page => ComposePage(page, true, session, header, energy, grids, calculation, dustWeight, binEmpty, binAfter, maxCycles, font, headerInfo));
+            container.Page(page => ComposePage(page, false, session, header, energy, grids, calculation, dustWeight, binEmpty, binAfter, maxCycles, font, headerInfo));
         });
 
         return document.GeneratePdf();
@@ -65,7 +67,8 @@ internal static class LegacyPdfReportBuilder
         float binEmpty,
         float binAfter,
         int maxCycles,
-        string font)
+        string font,
+        ReportHeaderInfo headerInfo)
     {
         page.Size(PageSizes.A4);
         page.MarginLeft(42);
@@ -76,7 +79,7 @@ internal static class LegacyPdfReportBuilder
 
         page.Content().Border(1f).BorderColor(Colors.Black).Column(col =>
         {
-            ComposeTitleBlock(col, isChinese, session);
+            ComposeTitleBlock(col, isChinese, session, headerInfo);
             ComposeProgramBlock(col, isChinese, header, session);
             ComposeElectricalBlock(col, isChinese, header);
             ComposeSectionTitle(col, isChinese ? "原始数据：" : "Original data：");
@@ -96,24 +99,44 @@ internal static class LegacyPdfReportBuilder
     private static IContainer CellBorder(this IContainer container) =>
         container.Border(0.4f).BorderColor(Colors.Black);
 
-    private static void ComposeTitleBlock(ColumnDescriptor col, bool isChinese, TestSessionSummary session)
+    private static void ComposeTitleBlock(ColumnDescriptor col, bool isChinese, TestSessionSummary session, ReportHeaderInfo headerInfo)
     {
-        var title = isChinese
-            ? "苏州布拉捷有限公司\n吸尘器吸尘能力测试记录"
-            : "Suzhou BLG Co.,Ltd\nVacuum cleaner dust collection performance test record";
-        var labels = isChinese
-            ? new[] { "测试编号", "产品编号", "测试部门", "测试标准", "测试员" }
-            : new[] { "Test number", "Product number", "Test department", "Test criteria", "Tester" };
-        var values = new[]
+        var companyName = isChinese
+            ? headerInfo.EffectiveCompanyNameChinese
+            : headerInfo.EffectiveCompanyNameEnglish;
+        var title = companyName + (isChinese
+            ? "\n吸尘器吸尘能力测试记录"
+            : "\nVacuum cleaner dust collection performance test record");
+        var labelList = new List<string>
         {
-            session.SessionName,
-            "—",
-            isChinese ? "实验室" : "Laboratory",
-            StandardMultiTrialEvaluator.StandardName,
-            "OP001"
+            isChinese ? "测试编号" : "Test number",
+            isChinese ? "产品编号" : "Product number"
+        };
+        var valueList = new List<string>
+        {
+            isChinese
+                ? headerInfo.EffectiveTestNumberChinese(session.SessionName)
+                : headerInfo.EffectiveTestNumberEnglish(session.SessionName),
+            headerInfo.EffectiveProductNumber
         };
 
-        col.Item().MinHeight(TitleRowHeight * 5).Row(row =>
+        if (headerInfo.HasProductName)
+        {
+            labelList.Add(isChinese ? "产品名称" : "Product name");
+            valueList.Add(headerInfo.EffectiveProductName);
+        }
+
+        labelList.AddRange(isChinese
+            ? new[] { "测试部门", "测试标准", "测试员" }
+            : new[] { "Test department", "Test criteria", "Tester" });
+        valueList.AddRange(new[]
+        {
+            isChinese ? headerInfo.EffectiveDepartmentChinese : headerInfo.EffectiveDepartmentEnglish,
+            StandardMultiTrialEvaluator.StandardName,
+            headerInfo.EffectiveOperator
+        });
+
+        col.Item().MinHeight(TitleRowHeight * labelList.Count).Row(row =>
         {
             row.RelativeItem(13).CellBorder().AlignMiddle().AlignCenter()
                 .Text(title).FontSize(isChinese ? 13.5f : 11.5f).Bold().LineHeight(1.15f);
@@ -125,12 +148,12 @@ internal static class LegacyPdfReportBuilder
                     c.RelativeColumn(3);
                     c.RelativeColumn(4);
                 });
-                for (var i = 0; i < 5; i++)
+                for (var i = 0; i < labelList.Count; i++)
                 {
                     table.Cell().Element(CellBorder).MinHeight(TitleRowHeight).AlignMiddle().AlignCenter()
-                        .Text(labels[i]).FontSize(5.6f);
+                        .Text(labelList[i]).FontSize(5.6f);
                     table.Cell().Element(CellBorder).MinHeight(TitleRowHeight).AlignMiddle().AlignCenter()
-                        .Text(values[i]).FontSize(5.6f);
+                        .Text(valueList[i]).FontSize(5.6f);
                 }
             });
         });

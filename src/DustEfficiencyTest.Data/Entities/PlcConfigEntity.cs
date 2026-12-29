@@ -82,6 +82,15 @@ public sealed class PlcConfigEntity
     public string ReportOutputDirectory { get; set; } = ReportOutputDefaults.DefaultDirectory;
     public string ReportTemplateFileName { get; set; } = "Report.xlsx";
     public bool OpenReportAfterExport { get; set; } = true;
+    public string ReportCompanyNameChinese { get; set; } = "苏州布拉捷有限公司";
+    public string ReportCompanyNameEnglish { get; set; } = "Suzhou BLG Co.,Ltd";
+    public string ReportProductNumber { get; set; } = "—";
+    public string ReportProductName { get; set; } = string.Empty;
+    public string ReportOperator { get; set; } = "OP001";
+    public string ReportTestNumberChinese { get; set; } = string.Empty;
+    public string ReportTestNumberEnglish { get; set; } = string.Empty;
+    public string ReportDepartmentChinese { get; set; } = "实验室";
+    public string ReportDepartmentEnglish { get; set; } = "Laboratory";
 
     public bool UseSimulator { get; set; }
     public DateTime UpdatedAt { get; set; } = DateTime.Now;
@@ -110,8 +119,6 @@ public sealed class PlcConfigEntity
         CurrentDataType = CurrentDataType,
         PowerAddress = PowerAddress,
         PowerDataType = PowerDataType,
-        ScaleAddress = ScaleAddress,
-        ScaleDataType = ScaleDataType,
         StartPositionAddress = StartPositionAddress,
         StartPositionDataType = StartPositionDataType,
         EndPositionAddress = EndPositionAddress,
@@ -148,6 +155,15 @@ public sealed class PlcConfigEntity
         ReportOutputDirectory = ReportOutputDirectory,
         ReportTemplateFileName = ReportTemplateFileName,
         OpenReportAfterExport = OpenReportAfterExport,
+        ReportCompanyNameChinese = ReportCompanyNameChinese,
+        ReportCompanyNameEnglish = ReportCompanyNameEnglish,
+        ReportProductNumber = ReportProductNumber,
+        ReportProductName = ReportProductName,
+        ReportOperator = ReportOperator,
+        ReportTestNumberChinese = ReportTestNumberChinese,
+        ReportTestNumberEnglish = ReportTestNumberEnglish,
+        ReportDepartmentChinese = ReportDepartmentChinese,
+        ReportDepartmentEnglish = ReportDepartmentEnglish,
         UseSimulator = UseSimulator
     };
 
@@ -175,8 +191,6 @@ public sealed class PlcConfigEntity
         CurrentDataType = settings.CurrentDataType;
         PowerAddress = settings.PowerAddress;
         PowerDataType = settings.PowerDataType;
-        ScaleAddress = settings.ScaleAddress;
-        ScaleDataType = settings.ScaleDataType;
         StartPositionAddress = settings.StartPositionAddress;
         StartPositionDataType = settings.StartPositionDataType;
         EndPositionAddress = settings.EndPositionAddress;
@@ -213,6 +227,15 @@ public sealed class PlcConfigEntity
         ReportOutputDirectory = settings.ReportOutputDirectory;
         ReportTemplateFileName = settings.ReportTemplateFileName;
         OpenReportAfterExport = settings.OpenReportAfterExport;
+        ReportCompanyNameChinese = settings.ReportCompanyNameChinese;
+        ReportCompanyNameEnglish = settings.ReportCompanyNameEnglish;
+        ReportProductNumber = settings.ReportProductNumber;
+        ReportProductName = settings.ReportProductName;
+        ReportOperator = settings.ReportOperator;
+        ReportTestNumberChinese = settings.ReportTestNumberChinese;
+        ReportTestNumberEnglish = settings.ReportTestNumberEnglish;
+        ReportDepartmentChinese = settings.ReportDepartmentChinese;
+        ReportDepartmentEnglish = settings.ReportDepartmentEnglish;
         UseSimulator = settings.UseSimulator;
         UpdatedAt = DateTime.Now;
     }

@@ -180,12 +180,12 @@
                         <Border Style="{StaticResource SettingsCardStyle}"
                                 Margin="0,14,0,0">
                             <StackPanel>
-                                <TextBlock Text="测试计算与报表"
+                                <TextBlock Text="测试计算参数"
                                            Style="{StaticResource SectionTitleStyle}" />
-                                <TextBlock Text="测试参数参与推荐撒灰量、除尘率和单位能耗计算；报表设置只影响导出文件的模板、位置和打开方式。"
+                                <TextBlock Text="测试参数参与推荐撒灰量、除尘率和单位能耗计算。"
                                            Style="{StaticResource SectionDescriptionStyle}" />
                                 <UniformGrid Columns="2" Margin="0,14,0,0">
-                                    <StackPanel Margin="0,0,8,12">
+                                    <StackPanel Margin="0,0,8,0">
                                         <TextBlock Text="地刷宽度 (mm)"
                                                    Style="{StaticResource FieldLabelStyle}" />
                                         <mah:NumericUpDown x:Name="BrushWidthNumericUpDown"
@@ -203,7 +203,7 @@
                                                    Style="{StaticResource FieldErrorStyle}"
                                                    Visibility="{Binding HasBrushWidthValidationError, Converter={StaticResource BoolToVisibilityConverter}}" />
                                     </StackPanel>
-                                    <StackPanel Margin="8,0,0,12">
+                                    <StackPanel Margin="8,0,0,0">
                                         <TextBlock Text="地板缝长度 (m)"
                                                    Style="{StaticResource FieldLabelStyle}" />
                                         <mah:NumericUpDown x:Name="CreviceLengthNumericUpDown"
@@ -221,114 +221,7 @@
                                                    Style="{StaticResource FieldErrorStyle}"
                                                    Visibility="{Binding HasCreviceLengthValidationError, Converter={StaticResource BoolToVisibilityConverter}}" />
                                     </StackPanel>
-                                    <StackPanel Margin="0,0,8,12">
-                                        <TextBlock Text="报表输出目录"
-                                                   Style="{StaticResource FieldLabelStyle}" />
-                                        <Grid>
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="*" />
-                                                <ColumnDefinition Width="Auto" />
-                                                <ColumnDefinition Width="Auto" />
-                                            </Grid.ColumnDefinitions>
-                                            <TextBox x:Name="ReportOutputDirectoryTextBox"
-                                                     Grid.Column="0"
-                                                     Text="{Binding ReportOutputDirectory, UpdateSourceTrigger=PropertyChanged}"
-                                                     mah:TextBoxHelper.Watermark="桌面（支持绝对路径）"
-                                                     Style="{StaticResource DarkTextBoxStyle}"
-                                                     BorderBrush="{Binding HasReportOutputValidationError, Converter={StaticResource ValidationErrorToBrushConverter}}"
-                                                     Height="32"
-                                                     Padding="9,5"
-                                                     AutomationProperties.Name="报表输出目录"
-                                                     ToolTip="可填写绝对路径，也可填写相对路径；相对路径以程序目录为基准。" />
-                                            <Button x:Name="BrowseReportOutputDirectoryButton"
-                                                    Grid.Column="1"
-                                                    Content="浏览…"
-                                                    Command="{Binding BrowseReportOutputDirectoryCommand}"
-                                                    Style="{StaticResource SecondaryButtonStyle}"
-                                                    MinWidth="0"
-                                                    MinHeight="0"
-                                                    Height="32"
-                                                    Padding="8,0"
-                                                    Margin="6,0,0,0"
-                                                    FontSize="11.5"
-                                                    AutomationProperties.Name="浏览选择报表输出目录"
-                                                    ToolTip="选择报表输出目录；选择后会写入为绝对路径" />
-                                            <Button x:Name="OpenReportOutputDirectoryButton"
-                                                    Grid.Column="2"
-                                                    Content="打开"
-                                                    Command="{Binding OpenReportOutputDirectoryCommand}"
-                                                    Style="{StaticResource SecondaryButtonStyle}"
-                                                    MinWidth="0"
-                                                    MinHeight="0"
-                                                    Height="32"
-                                                    Padding="8,0"
-                                                    Margin="4,0,0,0"
-                                                    FontSize="11.5"
-                                                    AutomationProperties.Name="打开报表输出目录"
-                                                    ToolTip="创建并打开当前报表输出目录" />
-                                        </Grid>
-                                        <TextBlock Text="{Binding ReportOutputValidationMessage, Mode=OneWay}"
-                                                   Style="{StaticResource FieldErrorStyle}"
-                                                   Visibility="{Binding HasReportOutputValidationError, Converter={StaticResource BoolToVisibilityConverter}}" />
-                                    </StackPanel>
-                                    <StackPanel Margin="8,0,0,12">
-                                        <TextBlock Text="模板文件名"
-                                                   Style="{StaticResource FieldLabelStyle}" />
-                                        <Grid>
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="*" />
-                                                <ColumnDefinition Width="Auto" />
-                                            </Grid.ColumnDefinitions>
-                                            <TextBox x:Name="ReportTemplateFileNameTextBox"
-                                                     Grid.Column="0"
-                                                     Text="{Binding ReportTemplateFileName, UpdateSourceTrigger=PropertyChanged}"
-                                                     mah:TextBoxHelper.Watermark="Report.xlsx"
-                                                     Style="{StaticResource DarkTextBoxStyle}"
-                                                     BorderBrush="{Binding HasReportTemplateValidationError, Converter={StaticResource ValidationErrorToBrushConverter}}"
-                                                     Height="32"
-                                                     Padding="9,5"
-                                                     AutomationProperties.Name="报表模板文件名"
-                                                     ToolTip="可填写文件名或绝对路径（必须为 .xlsx）。文件名会依次从输出目录、程序目录和 Templates 目录查找。" />
-                                            <Button x:Name="BrowseReportTemplateButton"
-                                                    Grid.Column="1"
-                                                    Content="浏览…"
-                                                    Command="{Binding BrowseReportTemplateFileCommand}"
-                                                    Style="{StaticResource SecondaryButtonStyle}"
-                                                    MinWidth="0"
-                                                    MinHeight="0"
-                                                    Height="32"
-                                                    Padding="8,0"
-                                                    Margin="6,0,0,0"
-                                                    FontSize="11.5"
-                                                    AutomationProperties.Name="浏览选择报表模板文件"
-                                                    ToolTip="从磁盘选择 .xlsx 报表模板文件；选择后会写入为绝对路径" />
-                                        </Grid>
-                                        <TextBlock Text="{Binding ReportTemplateValidationMessage, Mode=OneWay}"
-                                                   Style="{StaticResource FieldErrorStyle}"
-                                                   Visibility="{Binding HasReportTemplateValidationError, Converter={StaticResource BoolToVisibilityConverter}}" />
-                                    </StackPanel>
                                 </UniformGrid>
-                                <Border Background="{StaticResource BrushSurfaceDark}"
-                                        BorderBrush="{StaticResource BrushBorder}"
-                                        BorderThickness="1"
-                                        CornerRadius="6"
-                                        Padding="11,10"
-                                        Margin="0,2,0,0">
-                                    <DockPanel LastChildFill="False">
-                                        <mah:ToggleSwitch DockPanel.Dock="Left"
-                                                          Header="生成报表后自动打开 Excel"
-                                                          IsOn="{Binding OpenReportAfterExport}"
-                                                          OnContent="生成后打开"
-                                                          OffContent="仅保存文件"
-                                                          AutomationProperties.Name="生成报表后自动打开 Excel"
-                                                          VerticalAlignment="Center" />
-                                        <TextBlock DockPanel.Dock="Right"
-                                                   Text="每次导出会生成新文件：Report_年月日_时分秒.xlsx"
-                                                   Foreground="{StaticResource BrushTextMuted}"
-                                                   FontSize="11"
-                                                   VerticalAlignment="Center" />
-                                    </DockPanel>
-                                </Border>
                             </StackPanel>
                         </Border>
                     </StackPanel>
