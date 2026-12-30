@@ -23,7 +23,8 @@ public sealed partial class DataExportService
         string[] PositionTexts,
         string[] PowerTexts,
         string[] ForceTexts,
-        bool[] HasValue)
+        bool[] HasValue,
+        bool FirstBlockIsPush = false)
     {
         public bool AnyData => HasValue.Any(v => v);
 
@@ -61,26 +62,48 @@ public sealed partial class DataExportService
 
     /// <summary>
     /// 把单个周期的有效采样点整理成报表两段（各 13 行）：
-    /// 同时存在拉力与推力点时按方向分段（前 13 行拉力、后 13 行推力），否则按顺序分为两段。
+    /// 同时存在拉力与推力点时按方向分段，并把「从吸灰起点出发」的单程排在第一段，
+    /// 使报表前 13 行的 100 ms 对应起点附近位置（200 → 900 mm 时 100 ms ≈ 250 mm）；
+    /// 否则按顺序分为两段，保持旧数据兼容。
     /// 每段取连续的 13 个表格采样点；采集端已把 20 ms 原始流线性插值到精确的 100 ms 网格
     /// （100 → 1300 ms），因此位置差与 100 ms 时间步长严格对应。
     /// </summary>
-    private static (List<MeasurementSample> FirstBlock, List<MeasurementSample> SecondBlock) FitCycleBlocks(
+    private static (List<MeasurementSample> FirstBlock, List<MeasurementSample> SecondBlock, bool FirstBlockIsPush) FitCycleBlocks(
         IReadOnlyList<MeasurementSample> points)
     {
         var pullPoints = points.Where(p => p.ForceDirection == ForceDirection.Pull).ToList();
         var pushPoints = points.Where(p => p.ForceDirection == ForceDirection.Push).ToList();
         if (pullPoints.Count > 0 && pushPoints.Count > 0)
         {
-            return (
-                pullPoints.Take(LegacyBlockRowCount).ToList(),
-                pushPoints.Take(LegacyBlockRowCount).ToList());
+            // 两组首个点分别是各单程刚进入有效区间的位置：更接近吸灰起点的那段先走。
+            // 200→900 为 Push、900→200 为 Pull 时，Push 首点约 250 mm、Pull 首点约 850 mm，故 Push 在前。
+            var startPos = points[0].StartPosition;
+            var endPos = points[0].EndPosition;
+            var low = Math.Min(startPos, endPos);
+            var high = Math.Max(startPos, endPos);
+            var origin = startPos <= endPos ? low : high; // 两端未配置时默认起点为较低位置端
+            var firstIsPush = Math.Abs(pushPoints[0].Distance - origin)
+                < Math.Abs(pullPoints[0].Distance - origin);
+            return firstIsPush
+                ? (pushPoints.Take(LegacyBlockRowCount).ToList(),
+                   pullPoints.Take(LegacyBlockRowCount).ToList(),
+                   FirstBlockIsPush: true)
+                : (pullPoints.Take(LegacyBlockRowCount).ToList(),
+                   pushPoints.Take(LegacyBlockRowCount).ToList(),
+                   FirstBlockIsPush: false);
         }
 
         return (
             points.Take(LegacyBlockRowCount).ToList(),
-            points.Skip(LegacyBlockRowCount).Take(LegacyBlockRowCount).ToList());
+            points.Skip(LegacyBlockRowCount).Take(LegacyBlockRowCount).ToList(),
+            FirstBlockIsPush: false);
     }
+
+    /// <summary>按报表第一段实际方向返回两段的均值标签（第一段、第二段）。</summary>
+    internal static (string First, string Second) GetForceAverageLabels(bool firstBlockIsPush, bool isEnglish) =>
+        firstBlockIsPush
+            ? (isEnglish ? "Average push force" : "推力均值", isEnglish ? "Average pull force" : "拉力均值")
+            : (isEnglish ? "Average pull force" : "拉力均值", isEnglish ? "Average push force" : "推力均值");
 
     private static void WriteLegacyFormatSheets(
         WorkbookPart workbookPart,
@@ -135,12 +158,12 @@ public sealed partial class DataExportService
         var grids = new List<CycleGrid>(maxCycles);
         for (var j = 0; j < maxCycles; j++)
         {
-            // 有施力方向数据时：前 13 行取拉力（Pull）段、后 13 行取推力（Push）段；
+            // 有施力方向数据时：前 13 行取从吸灰起点出发的单程、后 13 行取回程；
             // 没有方向信息（旧数据/测试）时按顺序取 26 个连续采样点。
             var points = j < cycleGroups.Count
                 ? cycleGroups[j].AllPoints
                 : new List<MeasurementSample>();
-            var (firstBlock, secondBlock) = FitCycleBlocks(points);
+            var (firstBlock, secondBlock, firstBlockIsPush) = FitCycleBlocks(points);
             var times = new double[LegacyCycleRowCount];
             var positions = new double[LegacyCycleRowCount];
             var powers = new double[LegacyCycleRowCount];
@@ -192,7 +215,8 @@ public sealed partial class DataExportService
                 positionTexts,
                 powerTexts,
                 forceTexts,
-                hasValue));
+                hasValue,
+                firstBlockIsPush));
         }
 
         return grids;
@@ -467,23 +491,45 @@ public sealed partial class DataExportService
         writer.SetCell("H47", energy.OverallAveragePower.ToString("F2", CultureInfo.InvariantCulture));
         writer.SetCell("L47", energy.UnitEnergyConsumption.ToString("F2", CultureInfo.InvariantCulture));
 
+        // 模板前 5 个周期的标签固定为「拉力均值/推力均值」；当第一段实际为推力段时交换标签，保证与数据一致。
+        for (var j = 0; j < Math.Min(TemplateCycleCount, maxCycles); j++)
+        {
+            if (!grids[j].FirstBlockIsPush || !grids[j].AnyData)
+            {
+                continue;
+            }
+
+            var powerCol = ColumnFromNumber(TemplateFirstCycleColumnIndex + j * CycleColumnSpan + PowerColumnOffset);
+            var (firstLabel, secondLabel) = GetForceAverageLabels(firstBlockIsPush: true, isEnglish);
+            writer.SetCell($"{powerCol}42", firstLabel);
+            writer.SetCell($"{powerCol}43", secondLabel);
+        }
+
+        // 总拉力/总推力均值标签与第一段实际方向保持一致。
+        if (grids.Any(g => g.FirstBlockIsPush && g.AnyData))
+        {
+            writer.SetCell("M47", isEnglish ? "Average push force" : "总推力均值");
+            writer.SetCell("Q47", isEnglish ? "Average pull force" : "总拉力均值");
+        }
+
         // 周期 6 及以后：在第 42/43 行补齐拉力/推力均值标签与公式。
         for (var j = TemplateCycleCount; j < maxCycles; j++)
         {
             var powerCol = ColumnFromNumber(TemplateFirstCycleColumnIndex + j * CycleColumnSpan + PowerColumnOffset);
             var forceCol = ColumnFromNumber(TemplateFirstCycleColumnIndex + j * CycleColumnSpan + PressureColumnOffset);
-            var pullAverage = grids[j].AverageForce(0, LegacyBlockRowCount);
-            var pushAverage = grids[j].AverageForce(LegacyBlockRowCount, LegacyBlockRowCount);
-            writer.SetCell($"{powerCol}42", isEnglish ? "Average pull force" : "拉力均值");
+            var firstAverage = grids[j].AverageForce(0, LegacyBlockRowCount);
+            var secondAverage = grids[j].AverageForce(LegacyBlockRowCount, LegacyBlockRowCount);
+            var (firstLabel, secondLabel) = GetForceAverageLabels(grids[j].FirstBlockIsPush, isEnglish);
+            writer.SetCell($"{powerCol}42", firstLabel);
             writer.SetFormulaCell(
                 $"{forceCol}42",
                 $"IFERROR(AVERAGE({forceCol}16:{forceCol}28),\"\")",
-                pullAverage);
-            writer.SetCell($"{powerCol}43", isEnglish ? "Average push force" : "推力均值");
+                firstAverage);
+            writer.SetCell($"{powerCol}43", secondLabel);
             writer.SetFormulaCell(
                 $"{forceCol}43",
                 $"IFERROR(AVERAGE({forceCol}29:{forceCol}41),\"\")",
-                pushAverage);
+                secondAverage);
         }
 
         var weighing = ResolveWeighing(session);

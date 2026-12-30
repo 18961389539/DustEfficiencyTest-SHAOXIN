@@ -655,6 +655,10 @@ public sealed class DataAcquisitionService : IAsyncDisposable
         var hasLastPoll = false;
         long sessionStartTimestamp = 0;
         long cycleStartTimestamp = 0;
+        var positionGate = new PositionTimingGate();
+        var positionTimingActive = false;
+        var positionTimingConfigured = false;
+        double segmentStartElapsedMs = 0d;
         DateTime sessionStartLocal = default;
         long lastSlowPollLogTimestamp = 0;
 
@@ -738,6 +742,9 @@ public sealed class DataAcquisitionService : IAsyncDisposable
 
                     case CycleStartedAction cycleStarted:
                         cycleStartTimestamp = timeProvider.GetTimestamp();
+                        positionGate.Reset();
+                        positionTimingActive = false;
+                        positionTimingConfigured = false;
                         grid.Reset();
                         if (State != AcquisitionState.Acquiring)
                         {
@@ -920,8 +927,46 @@ public sealed class DataAcquisitionService : IAsyncDisposable
                         continue;
                     }
 
-                    var cycleElapsedMs = timeProvider.GetElapsedTime(cycleStartTimestamp, tickStartedTimestamp).TotalMilliseconds;
-                    var sessionElapsedMs = timeProvider.GetElapsedTime(sessionStartTimestamp, tickStartedTimestamp).TotalMilliseconds;
+                    var sessionElapsedMs = Math.Round(
+                        timeProvider.GetElapsedTime(sessionStartTimestamp, tickStartedTimestamp).TotalMilliseconds, 1);
+                    var timingTransition = positionGate.Process(
+                        reading.Distance, reading.StartPosition, reading.EndPosition, sessionElapsedMs);
+                    switch (timingTransition)
+                    {
+                        case PositionTimingTransition.Started:
+                            segmentStartElapsedMs = positionGate.SegmentStartElapsedMs;
+                            positionTimingActive = true;
+                            positionTimingConfigured = true;
+                            EmitPendingSamples(allowPartial: true, nextBracket: null);
+                            grid.Reset();
+                            AppFileLog.Info("ACQ",
+                                $"单程计时开始: cycle={state.CurrentCycleNumber}, segment={positionGate.SegmentNumber}, " +
+                                $"distance={reading.Distance:F2}, range={reading.StartPosition:F2}~{reading.EndPosition:F2}, " +
+                                $"startMs={segmentStartElapsedMs:F1}");
+                            break;
+                        case PositionTimingTransition.Stopped:
+                            positionTimingActive = false;
+                            EmitPendingSamples(allowPartial: true, nextBracket: null);
+                            grid.Reset();
+                            AppFileLog.Info("ACQ",
+                                $"单程计时结束: cycle={state.CurrentCycleNumber}, segment={positionGate.SegmentNumber}, " +
+                                $"distance={reading.Distance:F2}, range={reading.StartPosition:F2}~{reading.EndPosition:F2}");
+                            break;
+                        case PositionTimingTransition.Disabled:
+                            if (positionTimingConfigured)
+                            {
+                                positionTimingActive = false;
+                                positionTimingConfigured = false;
+                                EmitPendingSamples(allowPartial: true, nextBracket: null);
+                                grid.Reset();
+                            }
+                            break;
+                    }
+
+                    // 有效区间内按单程起点计时；区间未配置时退回按触发信号起始的周期计时。
+                    var cycleElapsedMs = positionTimingActive
+                        ? Math.Max(0d, sessionElapsedMs - segmentStartElapsedMs)
+                        : timeProvider.GetElapsedTime(cycleStartTimestamp, tickStartedTimestamp).TotalMilliseconds;
                     var roundIndex = (int)Math.Floor(cycleElapsedMs / FixedRoundDurationMs);
                     var roundElapsedMs = cycleElapsedMs - roundIndex * FixedRoundDurationMs;
                     var sampleElapsedMs = Math.Round(sessionElapsedMs, 1);
@@ -943,23 +988,28 @@ public sealed class DataAcquisitionService : IAsyncDisposable
                         EndPosition: reading.EndPosition,
                         ForceDirection: reading.ForceDirection);
 
-                    if (roundIndex > grid.CurrentRoundIndex)
+                    // 位置计时生效时仅缓存区间内采样；区间未配置则退回触发计时，全部采样照常缓存。
+                    if (positionTimingActive || timingTransition == PositionTimingTransition.Disabled)
                     {
-                        var roundDelta = roundIndex - grid.CurrentRoundIndex;
-                        var bracketElapsedMs = roundElapsedMs + roundDelta * FixedRoundDurationMs;
-                        if (roundDelta > 1)
+                        if (roundIndex > grid.CurrentRoundIndex)
                         {
-                            AppFileLog.Warning("ACQ",
-                                $"轮次跳变: cycle={state.CurrentCycleNumber}, round {grid.CurrentRoundIndex}->{roundIndex}, delta={roundDelta}, roundElapsedMs={roundElapsedMs:F0}");
+                            var roundDelta = roundIndex - grid.CurrentRoundIndex;
+                            var bracketElapsedMs = roundElapsedMs + roundDelta * FixedRoundDurationMs;
+                            if (roundDelta > 1)
+                            {
+                                AppFileLog.Warning("ACQ",
+                                    $"轮次跳变: cycle={state.CurrentCycleNumber}, round {grid.CurrentRoundIndex}->{roundIndex}, delta={roundDelta}, roundElapsedMs={roundElapsedMs:F0}");
+                            }
+
+                            // 以本拍（下一轮首个 20 ms 点，时间折算到上一轮）作为 1300 ms 网格点的右邻点提交上一轮。
+                            EmitPendingSamples(allowPartial: false, new RoundSample(sample, bracketElapsedMs));
+                            grid.SetRoundIndex(roundIndex);
                         }
 
-                        // 以本拍（下一轮首个 20 ms 点，时间折算到上一轮）作为 1300 ms 网格点的右邻点提交上一轮。
-                        EmitPendingSamples(allowPartial: false, new RoundSample(sample, bracketElapsedMs));
-                        grid.SetRoundIndex(roundIndex);
+                        // 只有位置落在有效区间内时才进入本轮缓冲（供 100 ms 网格插值写入表格/落库）。
+                        grid.Add(new RoundSample(sample, roundElapsedMs));
                     }
 
-                    // 20 ms 采样进入本轮缓冲（供 100 ms 网格插值写入表格/落库），同时发布到实时显示流。
-                    grid.Add(new RoundSample(sample, roundElapsedMs));
                     InvokeSubscribersSafely(DisplaySampleReceived, this, sample, nameof(DisplaySampleReceived));
                 }
                 catch (OperationCanceledException)

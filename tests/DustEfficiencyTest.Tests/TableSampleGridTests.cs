@@ -241,8 +241,9 @@ public sealed class TableSampleGridTests
             WriteFloat(3008, 220f);
             WriteFloat(3010, 8.5f);
             WriteFloat(3012, 1.87f);
-            WriteInt32(3016, 20);
-            WriteInt32(3018, 400);
+            // 本用例验证 100 ms 网格插值；不配置有效区间，计时仍由触发信号控制
+            WriteInt32(3016, 0);
+            WriteInt32(3018, 0);
             WriteInt32(3034, ForceDirectionExtensions.PushPlcValue);
 
             return Task.FromResult(result);

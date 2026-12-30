@@ -1568,7 +1568,8 @@ public sealed class MainViewModelTests : IDisposable
 
     private sealed class PositionRangePlcClient : IPlcClient
     {
-        private readonly int[] _distances = { 0, 20, 50, 100, 200, -5, 300, 350 };
+        // 前几拍含 0 / -5 等无效值，随后在 50~300 mm 有效区间内持续前进，足以形成完整单程计时
+        private readonly int[] _distances = { 0, -5, 20, 50 };
         private int _index;
         private int _trigger = 1;
         public bool IsConnected { get; private set; }
@@ -1620,7 +1621,9 @@ public sealed class MainViewModelTests : IDisposable
 
             if (startAddress <= 3004 && startAddress + numberOfPoints > 3005)
             {
-                var dist = _distances[_index % _distances.Length];
+                var dist = _index < _distances.Length
+                    ? _distances[_index]
+                    : 60 + (_index % 40) * 5;
                 _index++;
                 WriteInt32(3004, dist);
                 WriteFloat(3006, 120f + dist * 0.1f);

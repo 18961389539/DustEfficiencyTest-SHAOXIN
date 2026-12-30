@@ -381,8 +381,6 @@ internal static class LegacyPdfReportBuilder
         int batch,
         bool isChinese)
     {
-        var pullLabel = isChinese ? "拉力均值" : "Average pull force";
-        var pushLabel = isChinese ? "推力均值" : "Average push force";
         col.Item().Table(table =>
         {
             table.ColumnsDefinition(c =>
@@ -397,8 +395,9 @@ internal static class LegacyPdfReportBuilder
             {
                 var grid = grids[startCycle + j];
                 var average = grid.AverageForce(0, 13);
+                var (firstLabel, _) = DataExportService.GetForceAverageLabels(grid.FirstBlockIsPush, !isChinese);
                 table.Cell().ColumnSpan(2).Element(CellBorder).MinHeight(RowHeight);
-                table.Cell().Element(CellBorder).MinHeight(RowHeight).AlignMiddle().AlignCenter().Text(pullLabel).FontSize(5.2f);
+                table.Cell().Element(CellBorder).MinHeight(RowHeight).AlignMiddle().AlignCenter().Text(firstLabel).FontSize(5.2f);
                 table.Cell().Element(CellBorder).MinHeight(RowHeight).AlignMiddle().AlignCenter()
                     .Text(FormatAverage(average)).FontSize(5f);
             }
@@ -407,8 +406,9 @@ internal static class LegacyPdfReportBuilder
             {
                 var grid = grids[startCycle + j];
                 var average = grid.AverageForce(13, 13);
+                var (_, secondLabel) = DataExportService.GetForceAverageLabels(grid.FirstBlockIsPush, !isChinese);
                 table.Cell().ColumnSpan(2).Element(CellBorder).MinHeight(RowHeight);
-                table.Cell().Element(CellBorder).MinHeight(RowHeight).AlignMiddle().AlignCenter().Text(pushLabel).FontSize(5.2f);
+                table.Cell().Element(CellBorder).MinHeight(RowHeight).AlignMiddle().AlignCenter().Text(secondLabel).FontSize(5.2f);
                 table.Cell().Element(CellBorder).MinHeight(RowHeight).AlignMiddle().AlignCenter()
                     .Text(FormatAverage(average)).FontSize(5f);
             }
@@ -466,9 +466,13 @@ internal static class LegacyPdfReportBuilder
         double? allPull = pullAverages.Count > 0 ? pullAverages.Average() : null;
         double? allPush = pushAverages.Count > 0 ? pushAverages.Average() : null;
 
+        var swapTotalLabels = grids.Any(g => g.FirstBlockIsPush && g.AnyData);
+        var (totalFirstLabel, totalSecondLabel) = swapTotalLabels
+            ? (isChinese ? "总推力均值" : "Average push force", isChinese ? "总拉力均值" : "Average pull force")
+            : (isChinese ? "总拉力均值" : "Average pull force", isChinese ? "总推力均值" : "Average push force");
         var labels3 = isChinese
-            ? new[] { "吸灰总时间（s）", "平均功率（W）", "平均单位能耗（Wh/m²）", "总拉力均值", "总推力均值" }
-            : new[] { "Total inhalation time（s）", "Average power（W）", "Average unit energy consumption（Wh/m²）", "Average pull force", "Average push force" };
+            ? new[] { "吸灰总时间（s）", "平均功率（W）", "平均单位能耗（Wh/m²）", totalFirstLabel, totalSecondLabel }
+            : new[] { "Total inhalation time（s）", "Average power（W）", "Average unit energy consumption（Wh/m²）", totalFirstLabel, totalSecondLabel };
         var values3 = new[]
         {
             energy.TotalDurationSeconds.ToString("F2", CultureInfo.InvariantCulture),
