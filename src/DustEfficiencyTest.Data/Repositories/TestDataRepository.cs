@@ -95,7 +95,8 @@ public sealed class TestDataRepository : ITestDataRepository, IDataDirectoryProv
         {
             SessionName = $"能效测试_{startTime:yyyyMMdd_HHmmss}",
             StartTime = startTime,
-            SampleIntervalMs = settings.SampleIntervalMs,
+            // 采样节奏固定为 20 ms（100 ms 表格网格由 20 ms 原始流插值而来），如实记录有效采样间隔。
+            SampleIntervalMs = DustEfficiencyTest.Core.Services.DataAcquisitionService.FixedSampleIntervalMs,
             PlcIp = settings.IpAddress,
             PlcPort = settings.Port,
             TriggerAddress = settings.TriggerAddress,
@@ -342,6 +343,7 @@ public sealed class TestDataRepository : ITestDataRepository, IDataDirectoryProv
             await EnsureColumnAsync(connection, "PlcConfigs", "AshSpreadDecimalPlaces", "INTEGER NOT NULL DEFAULT 0", cancellationToken);
             await EnsureColumnAsync(connection, "PlcConfigs", "AshPressDecimalPlaces", "INTEGER NOT NULL DEFAULT 0", cancellationToken);
             await EnsureColumnAsync(connection, "PlcConfigs", "PositionDecimalPlaces", "INTEGER NOT NULL DEFAULT 0", cancellationToken);
+            await EnsureColumnAsync(connection, "PlcConfigs", "PositionSpikeThresholdMm", "REAL NOT NULL DEFAULT 150", cancellationToken);
             await EnsureColumnAsync(connection, "PlcConfigs", "DustWeightAddress", "TEXT NOT NULL DEFAULT ''", cancellationToken);
             await EnsureColumnAsync(connection, "PlcConfigs", "DustWeightDataType", "INTEGER NOT NULL DEFAULT 4", cancellationToken);
             await EnsureColumnAsync(connection, "PlcConfigs", "BinEmptyWeightAddress", "TEXT NOT NULL DEFAULT ''", cancellationToken);

@@ -601,7 +601,7 @@
                                               Foreground="{StaticResource BrushTextSecondary}"
                                               FontSize="10"
                                               VerticalAlignment="Center"
-                                              ToolTip="仅显示距离大于 0 的有效采样点" />
+                                              ToolTip="仅显示有效区间内（距离大于 0 且在起止位置之间）的采样点" />
                                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
                                         <Button Content="首页"
                                                 Command="{Binding FirstSamplePageCommand}"

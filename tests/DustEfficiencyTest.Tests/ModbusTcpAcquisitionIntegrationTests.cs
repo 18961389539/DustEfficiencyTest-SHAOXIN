@@ -1,4 +1,4 @@
-using System.Net;
+﻿using System.Net;
 using System.Net.Sockets;
 using DustEfficiencyTest.Core.Modbus;
 using DustEfficiencyTest.Core.Models;
@@ -16,7 +16,6 @@ public sealed class ModbusTcpAcquisitionIntegrationTests
         var settings = new AcquisitionSettings
         {
             IpAddress = "127.0.0.1",
-            SampleIntervalMs = 25,
             UseSimulator = true,
             PositionDecimalPlaces = 2,
             AshSpreadDecimalPlaces = 1,
@@ -121,7 +120,6 @@ public sealed class ModbusTcpAcquisitionIntegrationTests
         var settings = new AcquisitionSettings
         {
             IpAddress = "127.0.0.1",
-            SampleIntervalMs = 25,
             UseSimulator = true,
             PositionDecimalPlaces = 0,
             AshSpreadDecimalPlaces = 2,
@@ -183,7 +181,6 @@ public sealed class ModbusTcpAcquisitionIntegrationTests
         var settings = new AcquisitionSettings
         {
             IpAddress = "127.0.0.1",
-            SampleIntervalMs = 25
         };
 
         await service.ConnectAsync(settings);
@@ -204,14 +201,30 @@ public sealed class ModbusTcpAcquisitionIntegrationTests
             Assert.All(samples, s => Assert.Equal(1, s.CycleNumber));
         }
 
-        // Now set D312 to negative (-1 as Int16 0xFFFF): should report error cleanly
-        var errorTcs = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-        service.ErrorOccurred += (_, msg) => errorTcs.TrySetResult(msg);
+        // 周期号寄存器读到非法值（-1 按 UInt32 解码为 4294967295）：只跳过该拍并计入解码错误，
+        // 不视为断线、不终止整轮采集（瞬时寄存器异常不应把整个会话打成 Error）。
+        var countBeforeInvalid = samples.Count;
         client.SetRawCycleWord(0xFFFF);
+        await WaitUntilAsync(
+            () => service.Diagnostics.Snapshot().DecodeErrorCount >= 1,
+            TimeSpan.FromSeconds(5));
+        Assert.Equal(AcquisitionState.Acquiring, service.State);
 
-        var error = await errorTcs.Task.WaitAsync(TimeSpan.FromSeconds(5));
-        Assert.Contains("D3000", error);
-        Assert.Equal(AcquisitionState.Error, service.State);
+        // 恢复合法周期号后采集自动继续，且仍归属周期 1，没有产生非法周期号的样本。
+        client.SetCycleCount(1);
+        await WaitUntilAsync(
+            () =>
+            {
+                lock (samples)
+                {
+                    return samples.Count >= countBeforeInvalid + 2;
+                }
+            },
+            TimeSpan.FromSeconds(10));
+        lock (samples)
+        {
+            Assert.All(samples, s => Assert.Equal(1, s.CycleNumber));
+        }
     }
 
     [Fact]
@@ -237,7 +250,6 @@ public sealed class ModbusTcpAcquisitionIntegrationTests
                 IpAddress = "127.0.0.1",
                 Port = port,
                 SlaveId = 1,
-                SampleIntervalMs = 30,
                 ByteOrder = ByteOrder32.CDAB
             };
 
@@ -353,7 +365,6 @@ public sealed class ModbusTcpAcquisitionIntegrationTests
                 IpAddress = "127.0.0.1",
                 Port = port,
                 SlaveId = 1,
-                SampleIntervalMs = 35,
                 ByteOrder = ByteOrder32.CDAB
             };
 
@@ -447,7 +458,6 @@ public sealed class ModbusTcpAcquisitionIntegrationTests
         var settings = new AcquisitionSettings
         {
             IpAddress = "127.0.0.1",
-            SampleIntervalMs = 25
         };
 
         await service.ConnectAsync(settings);
@@ -520,7 +530,6 @@ public sealed class ModbusTcpAcquisitionIntegrationTests
         var settings = new AcquisitionSettings
         {
             IpAddress = "127.0.0.1",
-            SampleIntervalMs = 25
         };
 
         await service.ConnectAsync(settings);
@@ -835,10 +844,23 @@ public sealed class ModbusTcpAcquisitionIntegrationTests
 
     private sealed class ZeroCycleCountPlcClient : IPlcClient
     {
-        private ushort _rawCycleWord;
+        private ushort _cycleWord0;
+        private ushort _cycleWord1;
         public bool IsConnected { get; private set; }
 
-        public void SetRawCycleWord(ushort word) => _rawCycleWord = word;
+        /// <summary>把周期号寄存器 3000/3001 都写成指定原始字（用于构造非法/负值）。</summary>
+        public void SetRawCycleWord(ushort word)
+        {
+            _cycleWord0 = word;
+            _cycleWord1 = word;
+        }
+
+        public void SetCycleCount(uint count)
+        {
+            var (r0, r1) = RegisterValueDecoder.EncodeInt32((int)count, ByteOrder32.CDAB);
+            _cycleWord0 = r0;
+            _cycleWord1 = r1;
+        }
 
         public Task ConnectAsync(string ipAddress, int port, CancellationToken cancellationToken = default)
         {
@@ -866,9 +888,13 @@ public sealed class ModbusTcpAcquisitionIntegrationTests
                 {
                     values[i] = 1;
                 }
-                else if (addr == 3000 || addr == 3001)
+                else if (addr == 3000)
                 {
-                    values[i] = _rawCycleWord;
+                    values[i] = _cycleWord0;
+                }
+                else if (addr == 3001)
+                {
+                    values[i] = _cycleWord1;
                 }
             }
 

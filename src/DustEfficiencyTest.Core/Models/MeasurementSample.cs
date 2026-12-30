@@ -19,7 +19,7 @@ public sealed record MeasurementSample(
     double EndPosition = 0,
     ForceDirection ForceDirection = ForceDirection.Unknown)
 {
-    public bool IsInPositionRange => Distance > 0;
+    public bool IsInPositionRange => PositionRangeFilter.IsValid(Distance, StartPosition, EndPosition);
 
     public string ForceDirectionText => ForceDirection.ToDisplayText();
 }

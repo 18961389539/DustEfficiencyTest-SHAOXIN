@@ -2045,6 +2045,14 @@
                                FontSize="10"
                                HorizontalAlignment="Right"
                                Margin="0,2,0,0" />
+                    <TextBlock Text="{Binding AcquisitionDiagnosticsText, Mode=OneWay}"
+                               ToolTip="{Binding AcquisitionDiagnosticsText, Mode=OneWay}"
+                               Foreground="#8B949E"
+                               FontSize="10"
+                               HorizontalAlignment="Right"
+                               MaxWidth="560"
+                               TextTrimming="CharacterEllipsis"
+                               Margin="0,1,0,0" />
                 </StackPanel>
             </Grid>
         </Border>

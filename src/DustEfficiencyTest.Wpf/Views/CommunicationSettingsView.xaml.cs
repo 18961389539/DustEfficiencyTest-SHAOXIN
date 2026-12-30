@@ -15,8 +15,7 @@ public partial class CommunicationSettingsView : UserControl
         {
             [nameof(MainViewModel.IpAddress)] = IpAddressTextBox,
             [nameof(MainViewModel.Port)] = PortNumericUpDown,
-            [nameof(MainViewModel.SlaveId)] = SlaveIdNumericUpDown,
-            [nameof(MainViewModel.SampleIntervalMs)] = SampleIntervalNumericUpDown
+            [nameof(MainViewModel.SlaveId)] = SlaveIdNumericUpDown
         };
     }
 

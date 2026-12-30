@@ -113,7 +113,7 @@
                                FontSize="11.5"
                                TextWrapping="Wrap"
                                VerticalAlignment="Center"
-                               Text="允许采集触发 = 1 开始 / 0 停止  →  吸灰次数递增叠加曲线，归零后再次触发开启新测试并清空图表  →  距离 &gt; 0 的采样点为有效点" />
+                               Text="允许采集触发 = 1 开始 / 0 停止  →  吸灰次数递增叠加曲线，归零后再次触发开启新测试并清空图表  →  距离 &gt; 0 且位于过滤起止位置之间的采样点为有效点" />
                 </DockPanel>
             </Border>
 
@@ -220,7 +220,7 @@
                                        Foreground="{StaticResource BrushTextPrimary}"
                                        FontSize="12"
                                        FontWeight="SemiBold" />
-                            <TextBlock Text="起止位置仅作采集记录与显示；有效判定为 距离 &gt; 0"
+                            <TextBlock Text="有效判定：距离 &gt; 0 且处于起止位置之间（起止均为 0 时仅按 距离 &gt; 0）"
                                        Foreground="{StaticResource BrushTextMuted}"
                                        FontSize="11"
                                        Margin="12,0,0,0"

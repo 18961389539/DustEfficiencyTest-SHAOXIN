@@ -80,6 +80,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     private int? _pendingTriggerValue;
     private bool _uiRefreshScheduled;
     private long _lastPlotInvalidateTick;
+    private long _lastDiagnosticsRefreshTick;
     // 实时曲线重绘上限（10 fps）：20 ms 采样点仍全部进入曲线，但合并批量重绘并限频，
     // 避免多张图的 OxyPlot 渲染把 UI 线程压死。
     private const int LivePlotRefreshIntervalMs = 100;
@@ -160,6 +161,9 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     [NotifyPropertyChangedFor(nameof(ChartHoverSummaryText))]
     private int _positionDecimalPlaces = AcquisitionLimits.PositionDecimalPlacesMin;
 
+    // 位置尖峰阈值不在设置界面暴露，但需随配置导入/导出与保存原样保留（默认 150 mm）。
+    private double _positionSpikeThresholdMm = AcquisitionLimits.PositionSpikeThresholdMmDefault;
+
     public string LatestDistanceText => PositionValueFormat.Format(LatestDistance, PositionDecimalPlaces);
     public string LatestStartPositionText => PositionValueFormat.Format(LatestStartPosition, PositionDecimalPlaces);
     public string LatestEndPositionText => PositionValueFormat.Format(LatestEndPosition, PositionDecimalPlaces);
@@ -226,8 +230,11 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     [ObservableProperty]
     private ByteOrder32 _selectedByteOrder = ByteOrder32.CDAB;
 
-    [ObservableProperty]
-    private int _sampleIntervalMs = 100;
+    /// <summary>
+    /// 实际采样间隔固定为 20 ms（100 ms 表格网格由 20 ms 原始流插值，单轮 1300 ms），不再作为可配置项；
+    /// 仅保留只读属性供界面状态栏/历史记录展示，避免误导用户以为可以调整读取节奏。
+    /// </summary>
+    public int SampleIntervalMs => DataAcquisitionService.FixedSampleIntervalMs;
 
     [ObservableProperty]
     private TestMode _testMode = TestMode.Carpet;
@@ -659,10 +666,6 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         SlaveId >= AcquisitionLimits.SlaveIdMin && SlaveId <= AcquisitionLimits.SlaveIdMax
             ? string.Empty
             : $"从站号必须在 {AcquisitionLimits.SlaveIdMin:0}～{AcquisitionLimits.SlaveIdMax:0} 之间；通常使用 1。";
-    public string SampleIntervalValidationMessage =>
-        SampleIntervalMs >= AcquisitionLimits.SampleIntervalMsMin && SampleIntervalMs <= AcquisitionLimits.SampleIntervalMsMax
-            ? string.Empty
-            : $"读取间隔必须在 {AcquisitionLimits.SampleIntervalMsMin:0}～{AcquisitionLimits.SampleIntervalMsMax:0} ms 之间；数值越小，读取越密集。";
     public string BrushWidthValidationMessage =>
         BrushWidthMillimeters > (float)AcquisitionLimits.BrushWidthMillimetersMin &&
         BrushWidthMillimeters <= (float)AcquisitionLimits.BrushWidthMillimetersMax
@@ -764,7 +767,6 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     public bool HasIpAddressValidationError => IpAddressValidationMessage.Length > 0;
     public bool HasPortValidationError => PortValidationMessage.Length > 0;
     public bool HasSlaveIdValidationError => SlaveIdValidationMessage.Length > 0;
-    public bool HasSampleIntervalValidationError => SampleIntervalValidationMessage.Length > 0;
     public bool HasBrushWidthValidationError => BrushWidthValidationMessage.Length > 0;
     public bool HasCreviceLengthValidationError => CreviceLengthValidationMessage.Length > 0;
     public bool HasScaleBaudRateValidationError => ScaleBaudRateValidationMessage.Length > 0;
@@ -806,7 +808,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     {
         AcquisitionState.Error => "等待 PLC 恢复连接",
         AcquisitionState.Disconnected or AcquisitionState.Connecting => "等待 PLC 连接",
-        AcquisitionState.Acquiring => "等待有效采样点（距离 > 0）",
+        AcquisitionState.Acquiring => "等待有效采样点（距离 > 0 且在起止位置内）",
         _ when CollectedSampleCount > 0 && CurrentSessionTitle.Contains("历史", StringComparison.Ordinal) =>
             "该记录没有有效区间数据",
         _ => "等待 PLC 触发"
@@ -815,7 +817,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     {
         AcquisitionState.Error => "通讯恢复后将自动重连并继续监听",
         AcquisitionState.Disconnected or AcquisitionState.Connecting => "连接成功后自动开始监听触发信号",
-        AcquisitionState.Acquiring => "当前仅绘制距离大于 0 的采样点",
+        AcquisitionState.Acquiring => "当前仅绘制有效区间内的采样点",
         _ => "触发后将同时绘制压力和功率曲线"
     };
     public bool IsChartHoverVisible => ChartHoverSample is not null && !IsChartEmpty;
@@ -971,6 +973,10 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     [ObservableProperty]
     private int? _loadedHistorySessionId;
+
+    /// <summary>采集健康诊断摘要（轮询耗时 p50/p95、迟到、重试/失败、丢轮、尖峰处理），状态栏展示。</summary>
+    [ObservableProperty]
+    private string _acquisitionDiagnosticsText = "采集诊断: 尚无数据";
 
     [ObservableProperty]
     private string _historySearchText = string.Empty;
@@ -1132,6 +1138,8 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         _acquisitionService.SampleReceived += OnSampleReceived;
         _acquisitionService.SessionCompleted += OnSessionCompleted;
         _acquisitionService.ErrorOccurred += OnErrorOccurred;
+        // 秤重随 20 ms 原始样本在其采样时刻取值并随样本携带（避免轮次发布时取到最多晚 1.3 s 的秤值）。
+        _acquisitionService.ScaleWeightProvider = () => _scaleReader?.LatestWeight ?? 0f;
         if (_scaleReader is not null)
         {
             _scaleReader.WeightReceived += OnScaleWeightReceived;
@@ -1154,7 +1162,6 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     partial void OnPortChanged(int value) => RefreshSettingsEditorState();
     partial void OnSlaveIdChanged(byte value) => RefreshSettingsEditorState();
     partial void OnSelectedByteOrderChanged(ByteOrder32 value) => RefreshSettingsEditorState();
-    partial void OnSampleIntervalMsChanged(int value) => RefreshSettingsEditorState();
     partial void OnTestModeChanged(TestMode value)
     {
         OnPropertyChanged(nameof(IsCarpetMode));
@@ -1354,7 +1361,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         await RefreshHistoryCoreAsync();
         _isInitialized = true;
         await ReconnectScaleReaderAsync(settings, logFailure: true);
-        AppendLog($"系统已初始化，目标PLC {settings.IpAddress}:{settings.Port}，采集间隔 {settings.SampleIntervalMs}ms，开始自动连接并监听。");
+        AppendLog($"系统已初始化，目标PLC {settings.IpAddress}:{settings.Port}，采集间隔 {DataAcquisitionService.FixedSampleIntervalMs}ms，开始自动连接并监听。");
         StartAutoConnectionSupervisor();
     }
 
@@ -1541,7 +1548,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             ApplySettingsToViewModel(settings);
             _acquisitionService.UpdateSettings(settings);
             UpdatePlotAxisTitles(settings);
-            AppendLog($"已保存配置：PLC={settings.IpAddress}:{settings.Port}, 间隔={settings.SampleIntervalMs}ms, 串口电子秤={settings.ScalePortName} @{settings.ScaleBaudRate}, 次数={settings.CycleCountAddress}, 触发={settings.TriggerAddress}, 起始位置={settings.StartPositionAddress}, 结束位置={settings.EndPositionAddress}。");
+            AppendLog($"已保存配置：PLC={settings.IpAddress}:{settings.Port}, 间隔={DataAcquisitionService.FixedSampleIntervalMs}ms, 串口电子秤={settings.ScalePortName} @{settings.ScaleBaudRate}, 次数={settings.CycleCountAddress}, 触发={settings.TriggerAddress}, 起始位置={settings.StartPositionAddress}, 结束位置={settings.EndPositionAddress}。");
             await ReconnectScaleReaderAsync(settings, logFailure: true);
             await SwitchModeAndReconnectAsync(persistUseSimulator: false);
 
@@ -2296,6 +2303,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
                     catch (Exception ex)
                     {
                         reconnectPending = true;
+                        _acquisitionService.Diagnostics.RecordReconnect();
                         _dispatcher.Invoke(() =>
                         {
                             AcquisitionState = AcquisitionState.Error;
@@ -3279,6 +3287,14 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             return;
         }
 
+        // 采集诊断摘要按 500 ms 限频刷新，避免在高频刷新里重复计算百分位。
+        var diagTick = Environment.TickCount64;
+        if (diagTick - _lastDiagnosticsRefreshTick >= 500)
+        {
+            _lastDiagnosticsRefreshTick = diagTick;
+            AcquisitionDiagnosticsText = "采集诊断: " + _acquisitionService.Diagnostics.Snapshot().ToShortText();
+        }
+
         if (triggerValue is int value)
         {
             CurrentTriggerValue = value;
@@ -3339,10 +3355,9 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     private void OnSampleReceived(object? sender, MeasurementSample sample)
     {
-        var serialScaleWeight = _scaleReader?.LatestWeight ?? 0f;
-        var sampleWithSerialScale = serialScaleWeight > 0f
-            ? sample with { ScaleWeight = serialScaleWeight }
-            : sample with { ScaleWeight = 0f };
+        // 秤值已由采集服务在每个 20 ms 原始采样时刻随样本携带（ScaleWeightProvider），
+        // 这里不再用轮次发布时刻的“最新秤值”覆盖，避免时间错配。
+        var sampleWithSerialScale = sample;
         QueuePersistence(() => PersistSampleBufferedAsync(sampleWithSerialScale));
 
         _dispatcher.Invoke(() =>
@@ -3381,7 +3396,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             SetStatusMessage(
                 sampleWithSerialScale.IsInPositionRange
                     ? $"正在采集第 {sampleWithSerialScale.CycleNumber} 次曲线{directionText} (同图共 {ActiveCurveCount} 条)"
-                    : $"第 {sampleWithSerialScale.CycleNumber} 次等待距离大于 0 的有效采样点（当前距离 {PositionValueFormat.Format(sampleWithSerialScale.Distance, PositionDecimalPlaces)} mm）",
+                    : $"第 {sampleWithSerialScale.CycleNumber} 次等待有效采样点（当前距离 {PositionValueFormat.Format(sampleWithSerialScale.Distance, PositionDecimalPlaces)} mm，有效区间 {PositionValueFormat.Format(sampleWithSerialScale.StartPosition, PositionDecimalPlaces)}~{PositionValueFormat.Format(sampleWithSerialScale.EndPosition, PositionDecimalPlaces)} mm）",
                 UiMessageSeverity.Info);
         });
     }
@@ -3475,6 +3490,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
                     UiMessageSeverity.Info);
                 AppendLog(
                     $"采集暂停/结束并已保存：当前共 {e.CompletedCycleCount} 次（{e.SampleCount} 点）。若次数递增将继续同图叠加；若次数重置将开启新测试。");
+                AppendLog($"采集诊断: {_acquisitionService.Diagnostics.Snapshot().ToShortText()}");
             });
         }
         catch (Exception ex)
@@ -4011,7 +4027,6 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         OnPropertyChanged(nameof(IpAddressValidationMessage));
         OnPropertyChanged(nameof(PortValidationMessage));
         OnPropertyChanged(nameof(SlaveIdValidationMessage));
-        OnPropertyChanged(nameof(SampleIntervalValidationMessage));
         OnPropertyChanged(nameof(BrushWidthValidationMessage));
         OnPropertyChanged(nameof(CreviceLengthValidationMessage));
         OnPropertyChanged(nameof(ScaleBaudRateValidationMessage));
@@ -4030,7 +4045,6 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         OnPropertyChanged(nameof(HasIpAddressValidationError));
         OnPropertyChanged(nameof(HasPortValidationError));
         OnPropertyChanged(nameof(HasSlaveIdValidationError));
-        OnPropertyChanged(nameof(HasSampleIntervalValidationError));
         OnPropertyChanged(nameof(HasBrushWidthValidationError));
         OnPropertyChanged(nameof(HasCreviceLengthValidationError));
         OnPropertyChanged(nameof(HasScaleBaudRateValidationError));
@@ -4085,7 +4099,6 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         AddText("从站号", saved.SlaveId.ToString(), draft.SlaveId.ToString());
         AddText("PLC 系列", saved.PlcSeries.ToString(), draft.PlcSeries.ToString());
         AddText("字节序", saved.ByteOrder.ToString(), draft.ByteOrder.ToString());
-        AddText("读取间隔 (ms)", saved.SampleIntervalMs.ToString(), draft.SampleIntervalMs.ToString());
         AddChannel("允许采集触发", saved.TriggerAddress, saved.TriggerDataType, draft.TriggerAddress, draft.TriggerDataType);
         AddChannel("吸灰次数", saved.CycleCountAddress, saved.CycleCountDataType, draft.CycleCountAddress, draft.CycleCountDataType);
         AddChannel("吸灰器距离", saved.DistanceAddress, saved.DistanceDataType, draft.DistanceAddress, draft.DistanceDataType);
@@ -4186,13 +4199,6 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
                 SlaveIdValidationMessage,
                 SettingsErrorSection.Communication,
                 nameof(SlaveId)));
-        }
-        if (HasSampleIntervalValidationError)
-        {
-            errors.Add(new SettingsValidationErrorInfo(
-                SampleIntervalValidationMessage,
-                SettingsErrorSection.Communication,
-                nameof(SampleIntervalMs)));
         }
 
         foreach (var channel in GetSettingsAddressChannels())
@@ -4345,7 +4351,6 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         SlaveId = SlaveId,
         PlcSeries = SelectedPlcSeries,
         ByteOrder = SelectedByteOrder,
-        SampleIntervalMs = SampleIntervalMs,
         TriggerAddress = TriggerChannel.AddressText.Trim(),
         TriggerDataType = TriggerChannel.DataType,
         CycleCountAddress = CycleCountChannel.AddressText.Trim(),
@@ -4381,6 +4386,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         AshSpreadDecimalPlaces = PositionValueFormat.ClampDecimalPlaces(AshSpreadDecimalPlaces),
         AshPressDecimalPlaces = PositionValueFormat.ClampDecimalPlaces(AshPressDecimalPlaces),
         PositionDecimalPlaces = PositionValueFormat.ClampDecimalPlaces(PositionDecimalPlaces),
+        PositionSpikeThresholdMm = _positionSpikeThresholdMm,
         TestMode = TestMode,
         BrushWidthMillimeters = BrushWidthMillimeters,
         CreviceLengthMeters = CreviceLengthMeters,
@@ -4445,7 +4451,6 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         left.SlaveId == right.SlaveId &&
         left.PlcSeries == right.PlcSeries &&
         left.ByteOrder == right.ByteOrder &&
-        left.SampleIntervalMs == right.SampleIntervalMs &&
         string.Equals(left.TriggerAddress, right.TriggerAddress, StringComparison.Ordinal) &&
         left.TriggerDataType == right.TriggerDataType &&
         string.Equals(left.CycleCountAddress, right.CycleCountAddress, StringComparison.Ordinal) &&
@@ -4481,6 +4486,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         left.AshSpreadDecimalPlaces == right.AshSpreadDecimalPlaces &&
         left.AshPressDecimalPlaces == right.AshPressDecimalPlaces &&
         left.PositionDecimalPlaces == right.PositionDecimalPlaces &&
+        Math.Abs(left.PositionSpikeThresholdMm - right.PositionSpikeThresholdMm) < 0.0001 &&
         left.TestMode == right.TestMode &&
         Math.Abs(left.BrushWidthMillimeters - right.BrushWidthMillimeters) < 0.001f &&
         Math.Abs(left.CreviceLengthMeters - right.CreviceLengthMeters) < 0.0001f &&
@@ -4511,7 +4517,6 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             SlaveId = s.SlaveId;
             SelectedPlcSeries = s.PlcSeries;
             SelectedByteOrder = s.ByteOrder;
-            SampleIntervalMs = s.SampleIntervalMs;
             TestMode = s.TestMode;
             BrushWidthMillimeters = s.BrushWidthMillimeters;
             CreviceLengthMeters = s.CreviceLengthMeters;
@@ -4533,6 +4538,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             ReportDepartmentEnglish = s.ReportDepartmentEnglish;
             UseSimulator = s.UseSimulator;
             PositionDecimalPlaces = PositionValueFormat.ClampDecimalPlaces(s.PositionDecimalPlaces);
+            _positionSpikeThresholdMm = s.PositionSpikeThresholdMm;
             AshSpreadDecimalPlaces = PositionValueFormat.ClampDecimalPlaces(s.AshSpreadDecimalPlaces);
             AshPressDecimalPlaces = PositionValueFormat.ClampDecimalPlaces(s.AshPressDecimalPlaces);
         }
@@ -4705,7 +4711,9 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         lock (_persistenceSync)
         {
             var previous = _persistenceTail;
-            _persistenceTail = RunPersistenceOperationAsync(previous, operation);
+            // 始终切到线程池串行执行持久化：避免首个 await 之前的同步段（如 SQLite 建会话/批量写库）
+            // 在 20 ms 采集轮询线程上内联执行，把轮询/本轮采样时间窗拖慢几百毫秒。
+            _persistenceTail = Task.Run(() => RunPersistenceOperationAsync(previous, operation));
         }
     }
 

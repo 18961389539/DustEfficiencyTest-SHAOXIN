@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using System.IO;
 using DustEfficiencyTest.Core.Modbus;
 using DustEfficiencyTest.Core.Models;
@@ -101,7 +101,7 @@ public sealed class MainViewModelTests : IDisposable
         // Verify initial Excel configuration & live address conversion
         Assert.Equal("192.168.6.6", vm.IpAddress);
         Assert.Equal(502, vm.Port);
-        Assert.Equal(100, vm.SampleIntervalMs);
+        Assert.Equal(20, vm.SampleIntervalMs);
         Assert.Equal("真实 PLC", vm.ConnectionModeText);
         Assert.Equal("192.168.6.6:502", vm.ConnectionTargetText);
         Assert.True(vm.IsSettingsConfigurationValid);
@@ -214,11 +214,10 @@ public sealed class MainViewModelTests : IDisposable
         vm.IpAddress = "not-an-ip";
         vm.Port = 70000;
         vm.SlaveId = 0;
-        vm.SampleIntervalMs = 10;
         Assert.True(vm.IsSettingsDirty);
         Assert.False(vm.IsSettingsConfigurationValid);
-        Assert.Equal(4, vm.SettingsValidationErrorCount);
-        Assert.Contains("4 项配置错误", vm.SettingsValidationSummary);
+        Assert.Equal(3, vm.SettingsValidationErrorCount);
+        Assert.Contains("3 项配置错误", vm.SettingsValidationSummary);
         Assert.True(vm.HasSettingsValidationErrors);
         Assert.False(vm.SaveAndApplyConfigCommand.CanExecute(null));
         Assert.False(vm.TestSettingsConnectionCommand.CanExecute(null));
@@ -253,7 +252,6 @@ public sealed class MainViewModelTests : IDisposable
 
         // Restore D3004 and enable simulator mode -> should auto-connect and auto-monitor without manual buttons!
         vm.DistanceChannel.AddressText = "D3004";
-        vm.SampleIntervalMs = 30;
         vm.UseSimulator = true;
         Assert.Equal("仿真 PLC", vm.ConnectionModeText);
         Assert.Equal("内置模拟器", vm.ConnectionTargetText);
@@ -424,7 +422,7 @@ public sealed class MainViewModelTests : IDisposable
         await vm.SaveAndApplyConfigCommand.ExecuteAsync(null);
 
         // 固定 100 ms 采样：先采满一轮（100→1300 ms，共 13 点）才会发布采样点；
-        // 距离序列循环包含 0 / -5 等无效值，有效判定只看 距离 > 0，与 PLC 起止位置无关。
+        // 距离序列循环包含 0 / -5 等无效值，且 PLC 起止位置为 50~300；有效判定为 距离 > 0 且落在起止位置区间内。
         await WaitUntilAsync(
             () => vm.CollectedSampleCount >= DataAcquisitionService.SamplesPerRound,
             TimeSpan.FromSeconds(6));
@@ -453,7 +451,7 @@ public sealed class MainViewModelTests : IDisposable
         Assert.Contains("已清空曲线视图", vm.ActivityLogs[0].Message);
         vm.SelectedHistorySession = vm.HistorySessions[0];
         await vm.LoadHistorySessionCommand.ExecuteAsync(null);
-        // 实时曲线使用 20 ms 显示流，历史回放使用 100 ms 表格样本，两者都只包含 距离 > 0 的点
+        // 实时曲线使用 20 ms 显示流，历史回放使用 100 ms 表格样本，两者都只包含有效区间内的点
         var replayedXs = ((LineSeries)vm.PressurePlotModel.Series[0]).Points.Select(p => (int)p.X).ToArray();
         Assert.NotEmpty(replayedXs);
         Assert.All(replayedXs, x => Assert.True(x > 0));
@@ -474,7 +472,6 @@ public sealed class MainViewModelTests : IDisposable
         await using var vm = new MainViewModel(acq, repo, export, dialog, dispatcher, scale);
         await vm.InitializeAsync();
 
-        vm.SampleIntervalMs = 20;
         Assert.False(vm.IsSimulationToolsOpen);
         vm.OpenSimulationToolsCommand.Execute(null);
         Assert.True(vm.IsSimulationToolsOpen);
@@ -537,7 +534,6 @@ public sealed class MainViewModelTests : IDisposable
 
         await using var vm = new MainViewModel(acq, repo, export, dialog, dispatcher);
         await vm.InitializeAsync();
-        vm.SampleIntervalMs = 25;
         vm.UseSimulator = true;
         await vm.SaveAndApplyConfigCommand.ExecuteAsync(null);
         await WaitUntilAsync(() => vm.AcquisitionState == AcquisitionState.MonitoringTrigger, TimeSpan.FromSeconds(5));
@@ -587,7 +583,6 @@ public sealed class MainViewModelTests : IDisposable
 
         await using var vm = new MainViewModel(acq, repo, export, dialog, dispatcher);
         await vm.InitializeAsync();
-        vm.SampleIntervalMs = 20;
         vm.UseSimulator = true;
         await vm.SaveAndApplyConfigCommand.ExecuteAsync(null);
 

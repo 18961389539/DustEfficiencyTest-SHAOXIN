@@ -8,48 +8,71 @@ using QuestPDF.Infrastructure;
 namespace DustEfficiencyTest.Core.Services;
 
 /// <summary>
-/// 按 GB/T 38048.2-2021 测试记录版式生成 PDF：第一页中文、第二页英文，
-/// 包含程序信息、电参数、5 个周期原始数据、拉力/推力均值、能耗、地毯吸尘能力与功率曲线。
+/// 按 GB/T 38048.2-2021 测试记录版式生成 PDF：每种语言按每 5 个周期一页分页（第一页中文、第二页英文起），
+/// 包含程序信息、电参数、周期原始数据、拉力/推力均值、能耗、称重结果与移动阻力曲线。
 /// </summary>
 internal static class LegacyPdfReportBuilder
 {
     private static readonly string[] SeriesColors =
     {
-        "#000000", "#0000FF", "#FFFF00", "#00FFFF", "#800080",
-        "#E53935", "#2E7D32", "#FF6F00", "#6A1B9A", "#8D6E63"
+        "#000000", "#0000FF", "#E6A700", "#00A0A0", "#800080",
+        "#E53935", "#2E7D32", "#FF6F00", "#6A1B9A", "#8D6E63",
+        "#1565C0", "#AD1457", "#00838F"
     };
 
     private const float TitleRowHeight = 9f;
     private const float RowHeight = 9f;
     private const float DataRowHeight = 8f;
     private const float ChartBoxHeight = 235f;
+    private const int CyclesPerBatch = 5;
 
     public static byte[] Build(
         TestSessionSummary session,
         IReadOnlyList<MeasurementSample> validSamples,
         DataExportService.HeaderSummary header,
         DataExportService.EnergySummary energy,
-        DustCleaningResult calculation,
-        float dustWeight,
-        float binEmpty,
-        float binAfter,
+        DataExportService.WeighingSummary weighing,
         ReportHeaderInfo? reportHeader = null)
     {
         var headerInfo = reportHeader ?? ReportHeaderInfo.Default;
-        PdfReportBuilder.Configure();
+        QuestPDF.Settings.License = LicenseType.Community;
         var font = "SimSun";
         var cycleGroups = validSamples
             .GroupBy(s => Math.Max(1, s.CycleNumber))
             .OrderBy(g => g.Key)
             .Select(g => (CycleNumber: g.Key, AllPoints: g.ToList(), CurvePoints: g.ToList()))
             .ToList();
-        var maxCycles = Math.Max(5, cycleGroups.Count);
+        var maxCycles = Math.Max(CyclesPerBatch, cycleGroups.Count);
         var grids = DataExportService.BuildCycleGrids(cycleGroups, session.PositionDecimalPlaces, maxCycles);
+        var batchCount = Math.Max(1, (maxCycles + CyclesPerBatch - 1) / CyclesPerBatch);
 
         var document = Document.Create(container =>
         {
-            container.Page(page => ComposePage(page, true, session, header, energy, grids, calculation, dustWeight, binEmpty, binAfter, maxCycles, font, headerInfo));
-            container.Page(page => ComposePage(page, false, session, header, energy, grids, calculation, dustWeight, binEmpty, binAfter, maxCycles, font, headerInfo));
+            foreach (var isChinese in new[] { true, false })
+            {
+                for (var batchIndex = 0; batchIndex < batchCount; batchIndex++)
+                {
+                    var startCycle = batchIndex * CyclesPerBatch;
+                    var batch = Math.Min(CyclesPerBatch, maxCycles - startCycle);
+                    var isFirst = batchIndex == 0;
+                    var isLast = batchIndex == batchCount - 1;
+                    var language = isChinese;
+                    container.Page(page => ComposePage(
+                        page,
+                        language,
+                        session,
+                        header,
+                        energy,
+                        weighing,
+                        grids,
+                        font,
+                        headerInfo,
+                        startCycle,
+                        batch,
+                        isFirst,
+                        isLast));
+                }
+            }
         });
 
         return document.GeneratePdf();
@@ -61,14 +84,14 @@ internal static class LegacyPdfReportBuilder
         TestSessionSummary session,
         DataExportService.HeaderSummary header,
         DataExportService.EnergySummary energy,
+        DataExportService.WeighingSummary weighing,
         IReadOnlyList<DataExportService.CycleGrid> grids,
-        DustCleaningResult calculation,
-        float dustWeight,
-        float binEmpty,
-        float binAfter,
-        int maxCycles,
         string font,
-        ReportHeaderInfo headerInfo)
+        ReportHeaderInfo headerInfo,
+        int startCycle,
+        int batch,
+        bool isFirst,
+        bool isLast)
     {
         page.Size(PageSizes.A4);
         page.MarginLeft(42);
@@ -79,20 +102,27 @@ internal static class LegacyPdfReportBuilder
 
         page.Content().Border(1f).BorderColor(Colors.Black).Column(col =>
         {
-            ComposeTitleBlock(col, isChinese, session, headerInfo);
-            ComposeProgramBlock(col, isChinese, header, session);
-            ComposeElectricalBlock(col, isChinese, header);
-            ComposeSectionTitle(col, isChinese ? "原始数据：" : "Original data：");
-            for (var startCycle = 0; startCycle < maxCycles; startCycle += 5)
+            if (isFirst)
             {
-                var batch = Math.Min(5, maxCycles - startCycle);
-                ComposeRawHeader(col, isChinese, startCycle, batch);
-                ComposeRawData(col, grids, startCycle, batch);
-                ComposeAverageRows(col, grids, startCycle, batch, isChinese);
+                ComposeTitleBlock(col, isChinese, session, headerInfo);
+                ComposeProgramBlock(col, isChinese, header, session);
+                ComposeElectricalBlock(col, isChinese, header);
             }
-            ComposeEnergyBlock(col, isChinese, energy, grids, maxCycles);
-            ComposeWeighingBlock(col, isChinese, session, calculation, dustWeight, binEmpty, binAfter, maxCycles);
-            ComposeChartBlock(col, isChinese, grids, maxCycles, font);
+
+            var sectionTitle = isFirst
+                ? (isChinese ? "原始数据：" : "Original data：")
+                : (isChinese ? "原始数据（续）：" : "Original data (continued)：");
+            ComposeSectionTitle(col, sectionTitle);
+            ComposeRawHeader(col, isChinese, startCycle, batch);
+            ComposeRawData(col, grids, startCycle, batch);
+            ComposeAverageRows(col, grids, startCycle, batch, isChinese);
+
+            if (isLast)
+            {
+                ComposeEnergyBlock(col, isChinese, energy, grids);
+                ComposeWeighingBlock(col, isChinese, session, weighing);
+                ComposeChartBlock(col, isChinese, grids, font);
+            }
         });
     }
 
@@ -216,13 +246,13 @@ internal static class LegacyPdfReportBuilder
         {
             isChinese ? "额定电压（V）" : "Nominal voltage（V）",
             (header.AverageVoltage > 0 ? header.AverageVoltage : 220f).ToString("F2", CultureInfo.InvariantCulture),
-            isChinese ? "工作频率（HZ）" : "Frequency（HZ）",
+            isChinese ? "工作频率（Hz）" : "Frequency（Hz）",
             "50",
             isChinese ? "最大输入功率（W）" : "MAX Input power（W）",
             header.MaxPower.ToString("F2", CultureInfo.InvariantCulture),
-            isChinese ? "额定功率 （W）" : "Nominal power （W）",
+            isChinese ? "平均输入功率（W）" : "Average input power（W）",
             header.AveragePower.ToString("F2", CultureInfo.InvariantCulture),
-            isChinese ? "测试电压（V） " : "Test voltage（V） ",
+            isChinese ? "测试电压（V）" : "Test voltage（V）",
             header.LatestVoltage.ToString("F2", CultureInfo.InvariantCulture)
         };
         col.Item().Table(table =>
@@ -365,32 +395,34 @@ internal static class LegacyPdfReportBuilder
 
             for (var j = 0; j < batch; j++)
             {
-                var grid = grids[Math.Min(startCycle + j, grids.Count - 1)];
-                var average = grid.Forces.Take(13).Average();
+                var grid = grids[startCycle + j];
+                var average = grid.AverageForce(0, 13);
                 table.Cell().ColumnSpan(2).Element(CellBorder).MinHeight(RowHeight);
                 table.Cell().Element(CellBorder).MinHeight(RowHeight).AlignMiddle().AlignCenter().Text(pullLabel).FontSize(5.2f);
                 table.Cell().Element(CellBorder).MinHeight(RowHeight).AlignMiddle().AlignCenter()
-                    .Text(average.ToString("F2", CultureInfo.InvariantCulture)).FontSize(5f);
+                    .Text(FormatAverage(average)).FontSize(5f);
             }
 
             for (var j = 0; j < batch; j++)
             {
-                var grid = grids[Math.Min(startCycle + j, grids.Count - 1)];
-                var average = grid.Forces.Skip(13).Take(13).Average();
+                var grid = grids[startCycle + j];
+                var average = grid.AverageForce(13, 13);
                 table.Cell().ColumnSpan(2).Element(CellBorder).MinHeight(RowHeight);
                 table.Cell().Element(CellBorder).MinHeight(RowHeight).AlignMiddle().AlignCenter().Text(pushLabel).FontSize(5.2f);
                 table.Cell().Element(CellBorder).MinHeight(RowHeight).AlignMiddle().AlignCenter()
-                    .Text(average.ToString("F2", CultureInfo.InvariantCulture)).FontSize(5f);
+                    .Text(FormatAverage(average)).FontSize(5f);
             }
         });
     }
+
+    private static string FormatAverage(double? value) =>
+        value.HasValue ? value.Value.ToString("F2", CultureInfo.InvariantCulture) : "—";
 
     private static void ComposeEnergyBlock(
         ColumnDescriptor col,
         bool isChinese,
         DataExportService.EnergySummary energy,
-        IReadOnlyList<DataExportService.CycleGrid> grids,
-        int maxCycles)
+        IReadOnlyList<DataExportService.CycleGrid> grids)
     {
         ComposeSectionTitle(col, isChinese ? "能耗：" : "Energy consumption：");
 
@@ -405,8 +437,8 @@ internal static class LegacyPdfReportBuilder
             }
             else
             {
-                durationCells[i] = "0.00";
-                powerCells[i] = "0.00";
+                durationCells[i] = string.Empty;
+                powerCells[i] = string.Empty;
             }
         }
 
@@ -420,18 +452,19 @@ internal static class LegacyPdfReportBuilder
         ComposePairRow(col, labels1, durationCells, isChinese ? 5.2f : 4.2f);
         ComposePairRow(col, labels2, powerCells, isChinese ? 5.2f : 4.2f);
 
-        var allPull = 0d;
-        var allPush = 0d;
-        var cycleCount = Math.Max(5, maxCycles);
-        for (var j = 0; j < cycleCount; j++)
-        {
-            var grid = j < grids.Count ? grids[j] : grids[^1];
-            allPull += grid.Forces.Take(13).Average();
-            allPush += grid.Forces.Skip(13).Take(13).Average();
-        }
-
-        allPull /= cycleCount;
-        allPush /= cycleCount;
+        // 总均值只统计实际存在有效点的周期，缺数据周期不按 0 计入分母。
+        var pullAverages = grids
+            .Select(g => g.AverageForce(0, 13))
+            .Where(v => v.HasValue)
+            .Select(v => v!.Value)
+            .ToList();
+        var pushAverages = grids
+            .Select(g => g.AverageForce(13, 13))
+            .Where(v => v.HasValue)
+            .Select(v => v!.Value)
+            .ToList();
+        double? allPull = pullAverages.Count > 0 ? pullAverages.Average() : null;
+        double? allPush = pushAverages.Count > 0 ? pushAverages.Average() : null;
 
         var labels3 = isChinese
             ? new[] { "吸灰总时间（s）", "平均功率（W）", "平均单位能耗（Wh/m²）", "总拉力均值", "总推力均值" }
@@ -441,8 +474,8 @@ internal static class LegacyPdfReportBuilder
             energy.TotalDurationSeconds.ToString("F2", CultureInfo.InvariantCulture),
             energy.OverallAveragePower.ToString("F2", CultureInfo.InvariantCulture),
             energy.UnitEnergyConsumption.ToString("F2", CultureInfo.InvariantCulture),
-            allPull.ToString("F2", CultureInfo.InvariantCulture),
-            allPush.ToString("F2", CultureInfo.InvariantCulture)
+            FormatAverage(allPull),
+            FormatAverage(allPush)
         };
         ComposePairRow(col, labels3, values3, isChinese ? 5.2f : 4.2f);
     }
@@ -451,11 +484,7 @@ internal static class LegacyPdfReportBuilder
         ColumnDescriptor col,
         bool isChinese,
         TestSessionSummary session,
-        DustCleaningResult calculation,
-        float dustWeight,
-        float binEmpty,
-        float binAfter,
-        int maxCycles)
+        DataExportService.WeighingSummary weighing)
     {
         var labels = DataExportService.GetLegacyWeighingLabels(session.TestMode, !isChinese);
         ComposeSectionTitle(col, labels.SectionTitle);
@@ -465,10 +494,10 @@ internal static class LegacyPdfReportBuilder
             new[]
             {
                 session.BrushWidthMillimeters.ToString("F2", CultureInfo.InvariantCulture),
-                dustWeight.ToString("F2", CultureInfo.InvariantCulture),
-                binEmpty.ToString("F2", CultureInfo.InvariantCulture),
-                binAfter.ToString("F2", CultureInfo.InvariantCulture),
-                calculation.DustAbilityPercent.ToString("F2", CultureInfo.InvariantCulture)
+                weighing.DustWeightText,
+                weighing.BinEmptyText,
+                weighing.BinAfterText,
+                weighing.AbilityText
             },
             isChinese ? 5.2f : 4.2f);
     }
@@ -506,28 +535,24 @@ internal static class LegacyPdfReportBuilder
         ColumnDescriptor col,
         bool isChinese,
         IReadOnlyList<DataExportService.CycleGrid> grids,
-        int maxCycles,
         string font)
     {
-        var svg = BuildPowerChartSvg(grids, maxCycles, font, isChinese);
+        var svg = BuildResistanceChartSvg(grids, font, isChinese);
         col.Item().Height(ChartBoxHeight).AlignCenter().AlignMiddle().PaddingHorizontal(6)
             .Svg(svg).FitWidth();
     }
 
     /// <summary>
-    /// 旧版功率曲线图：横轴位置（0~700 mm），纵轴功率（600~2400 W），5 个周期各一条曲线，
-    /// 粉色网格线，右侧图例；中文页轴标题为「功率（W）」「位置（mm）」、图例「周期N功率」，
-    /// 英文页为「Power (W)」「Location (mm)」、图例「Period N Power」。
+    /// 移动阻力曲线图：横轴位置（mm）、纵轴移动阻力（N）。坐标轴按实际数据动态取整；
+    /// 每个周期的拉力段/推力段各自按位置升序连成折线，不把两段首尾直接相连；
+    /// 只绘制真实有效点（空行不补 0），图例只列实际存在的周期。
     /// </summary>
-    internal static string BuildPowerChartSvg(
+    internal static string BuildResistanceChartSvg(
         IReadOnlyList<DataExportService.CycleGrid> grids,
-        int maxCycles,
         string fontFamily,
         bool isChinese = true)
     {
         const float width = 1000f;
-        var seriesCount = Math.Max(5, maxCycles);
-        var height = Math.Max(470f, 42f + 55f + (seriesCount - 1) * 27f + 24f);
         const float left = 150f;
         const float top = 42f;
         const float plotWidth = 560f;
@@ -535,8 +560,25 @@ internal static class LegacyPdfReportBuilder
         const float bottom = top + plotHeight;
         const float right = left + plotWidth;
 
-        const double xMin = 0, xMax = 700, xStep = 100;
-        const double yMin = 600, yMax = 2400, yStep = 200;
+        var series = new List<(int GridIndex, List<(double X, double Y)> First, List<(double X, double Y)> Second)>();
+        for (var i = 0; i < grids.Count; i++)
+        {
+            var grid = grids[i];
+            var first = CollectBlock(grid, 0, 13);
+            var second = CollectBlock(grid, 13, 13);
+            if (first.Count > 0 || second.Count > 0)
+            {
+                series.Add((i, first, second));
+            }
+        }
+
+        var allX = series.SelectMany(s => s.First.Concat(s.Second)).Select(p => p.X).ToList();
+        var allY = series.SelectMany(s => s.First.Concat(s.Second)).Select(p => p.Y).ToList();
+        var (xMin, xMax, xStep) = ComputeAxisRange(0d, allX.Count > 0 ? Math.Max(allX.Max(), 1e-6) : 1d, targetTicks: 6);
+        var (yMin, yMax, yStep) = ComputeAxisRange(0d, allY.Count > 0 ? Math.Max(allY.Max(), 1e-6) : 1d, targetTicks: 5);
+
+        var legendCount = Math.Max(1, series.Count);
+        var height = Math.Max(470f, 42f + 55f + (legendCount - 1) * 27f + 24f);
 
         double MapX(double x) => left + (x - xMin) / (xMax - xMin) * plotWidth;
         double MapY(double y) => bottom - (y - yMin) / (yMax - yMin) * plotHeight;
@@ -549,7 +591,7 @@ internal static class LegacyPdfReportBuilder
           .Append("\" width=\"").Append(F(plotWidth)).Append("\" height=\"").Append(F(plotHeight)).Append("\"/></clipPath></defs>");
 
         // 网格线（粉色）
-        for (var v = xMin; v <= xMax + 0.01; v += xStep)
+        for (var v = xMin; v <= xMax + xStep * 1e-6; v += xStep)
         {
             var x = MapX(v);
             sb.Append("<line x1=\"").Append(F(x)).Append("\" y1=\"").Append(F(top))
@@ -557,7 +599,7 @@ internal static class LegacyPdfReportBuilder
               .Append("\" stroke=\"#FF99CC\" stroke-width=\"1\"/>");
         }
 
-        for (var v = yMin; v <= yMax + 0.01; v += yStep)
+        for (var v = yMin; v <= yMax + yStep * 1e-6; v += yStep)
         {
             var y = MapY(v);
             sb.Append("<line x1=\"").Append(F(left)).Append("\" y1=\"").Append(F(y))
@@ -574,7 +616,7 @@ internal static class LegacyPdfReportBuilder
           .Append("\" stroke=\"#000000\" stroke-width=\"1.4\"/>");
 
         // 刻度标签
-        for (var v = xMin; v <= xMax + 0.01; v += xStep)
+        for (var v = xMin; v <= xMax + xStep * 1e-6; v += xStep)
         {
             var x = MapX(v);
             sb.Append("<line x1=\"").Append(F(x)).Append("\" y1=\"").Append(F(bottom))
@@ -585,7 +627,7 @@ internal static class LegacyPdfReportBuilder
               .Append(F(v)).Append("</text>");
         }
 
-        for (var v = yMin; v <= yMax + 0.01; v += yStep)
+        for (var v = yMin; v <= yMax + yStep * 1e-6; v += yStep)
         {
             var y = MapY(v);
             sb.Append("<text x=\"").Append(F(left - 10)).Append("\" y=\"").Append(F(y + 4))
@@ -597,24 +639,76 @@ internal static class LegacyPdfReportBuilder
         sb.Append("<text x=\"").Append(F(left)).Append("\" y=\"").Append(F(top - 12))
           .Append("\" text-anchor=\"start\" font-family=\"").Append(EscapeSvg(fontFamily))
           .Append("\" font-size=\"16\" fill=\"#000000\">")
-          .Append(isChinese ? "功率（W）" : "Power (W)").Append("</text>");
+          .Append(isChinese ? "移动阻力（N）" : "Resistance (N)").Append("</text>");
         sb.Append("<text x=\"").Append(F(right + 12)).Append("\" y=\"").Append(F(bottom + 18))
           .Append("\" text-anchor=\"start\" font-family=\"").Append(EscapeSvg(fontFamily))
           .Append("\" font-size=\"16\" fill=\"#000000\">")
           .Append(isChinese ? "位置（mm）" : "Location (mm)").Append("</text>");
 
-        // 数据系列（与旧版图表一致：取原始数据第 16~38 行，位置为 X、功率为 Y）
+        // 数据系列：每个周期的拉力段、推力段各自一条折线
         sb.Append("<g clip-path=\"url(#plot)\">");
-        for (var i = 0; i < seriesCount; i++)
+        for (var s = 0; s < series.Count; s++)
         {
-            var grid = i < grids.Count ? grids[i] : grids[^1];
-            var color = SeriesColors[i % SeriesColors.Length];
-            var points = new List<(double X, double Y)>();
-            for (var k = 0; k < 23; k++)
-            {
-                points.Add((grid.Positions[k], grid.Powers[k]));
-            }
+            var item = series[s];
+            var color = SeriesColors[s % SeriesColors.Length];
+            AppendBlockSeries(sb, item.First, color, s, MapX, MapY);
+            AppendBlockSeries(sb, item.Second, color, s, MapX, MapY);
+        }
 
+        sb.Append("</g>");
+
+        // 图例（右侧竖排，只列实际周期）
+        var legendX = right + 24f;
+        var legendY = top + 55f;
+        for (var s = 0; s < series.Count; s++)
+        {
+            var color = SeriesColors[s % SeriesColors.Length];
+            var y = legendY + s * 27f;
+            sb.Append("<line x1=\"").Append(F(legendX)).Append("\" y1=\"").Append(F(y))
+              .Append("\" x2=\"").Append(F(legendX + 34)).Append("\" y2=\"").Append(F(y))
+              .Append("\" stroke=\"").Append(color).Append("\" stroke-width=\"2.2\"/>");
+            AppendMarker(sb, s, legendX + 17, y, color);
+            var period = series[s].GridIndex + 1;
+            sb.Append("<text x=\"").Append(F(legendX + 42)).Append("\" y=\"").Append(F(y + 5))
+              .Append("\" font-family=\"").Append(EscapeSvg(fontFamily))
+              .Append("\" font-size=\"13\" fill=\"#000000\">")
+              .Append(isChinese ? $"周期{period}移动阻力" : $"Period {period} Resistance").Append("</text>");
+        }
+
+        sb.Append("</svg>");
+        return sb.ToString();
+    }
+
+    private static List<(double X, double Y)> CollectBlock(DataExportService.CycleGrid grid, int start, int count)
+    {
+        var points = new List<(double X, double Y)>();
+        for (var i = start; i < start + count && i < grid.HasValue.Length; i++)
+        {
+            if (grid.HasValue[i])
+            {
+                points.Add((grid.Positions[i], grid.Forces[i]));
+            }
+        }
+
+        points.Sort((a, b) => a.X.CompareTo(b.X));
+        return points;
+    }
+
+    private static void AppendBlockSeries(
+        StringBuilder sb,
+        List<(double X, double Y)> points,
+        string color,
+        int seriesIndex,
+        Func<double, double> mapX,
+        Func<double, double> mapY)
+    {
+        if (points.Count == 0)
+        {
+            return;
+        }
+
+        if (points.Count > 1)
+        {
             sb.Append("<polyline fill=\"none\" stroke=\"").Append(color)
               .Append("\" stroke-width=\"2.2\" points=\"");
             for (var k = 0; k < points.Count; k++)
@@ -624,38 +718,59 @@ internal static class LegacyPdfReportBuilder
                     sb.Append(' ');
                 }
 
-                sb.Append(F(MapX(points[k].X))).Append(',').Append(F(MapY(points[k].Y)));
+                sb.Append(F(mapX(points[k].X))).Append(',').Append(F(mapY(points[k].Y)));
             }
 
             sb.Append("\"/>");
-            for (var k = 0; k < points.Count; k++)
-            {
-                AppendMarker(sb, i, MapX(points[k].X), MapY(points[k].Y), color);
-            }
         }
 
-        sb.Append("</g>");
-
-        // 图例（右侧竖排）
-        var legendX = right + 24f;
-        var legendY = top + 55f;
-        for (var i = 0; i < seriesCount; i++)
+        for (var k = 0; k < points.Count; k++)
         {
-            var color = SeriesColors[i % SeriesColors.Length];
-            var y = legendY + i * 27f;
-            sb.Append("<line x1=\"").Append(F(legendX)).Append("\" y1=\"").Append(F(y))
-              .Append("\" x2=\"").Append(F(legendX + 34)).Append("\" y2=\"").Append(F(y))
-              .Append("\" stroke=\"").Append(color).Append("\" stroke-width=\"2.2\"/>");
-            AppendMarker(sb, i, legendX + 17, y, color);
-            sb.Append("<text x=\"").Append(F(legendX + 42)).Append("\" y=\"").Append(F(y + 5))
-              .Append("\" font-family=\"").Append(EscapeSvg(fontFamily))
-              .Append("\" font-size=\"13\" fill=\"#000000\">")
-              .Append(isChinese ? "周期" : "Period ").Append(i + 1)
-              .Append(isChinese ? "功率" : " Power").Append("</text>");
+            AppendMarker(sb, seriesIndex, mapX(points[k].X), mapY(points[k].Y), color);
+        }
+    }
+
+    internal static (double Min, double Max, double Step) ComputeAxisRange(double dataMin, double dataMax, int targetTicks)
+    {
+        if (dataMax - dataMin < 1e-9)
+        {
+            dataMax = dataMin + 1;
         }
 
-        sb.Append("</svg>");
-        return sb.ToString();
+        var roughStep = (dataMax - dataMin) / Math.Max(1, targetTicks);
+        var magnitude = Math.Pow(10, Math.Floor(Math.Log10(roughStep)));
+        var normalized = roughStep / magnitude;
+        double niceNormalized;
+        if (normalized <= 1)
+        {
+            niceNormalized = 1;
+        }
+        else if (normalized <= 2)
+        {
+            niceNormalized = 2;
+        }
+        else if (normalized <= 2.5)
+        {
+            niceNormalized = 2.5;
+        }
+        else if (normalized <= 5)
+        {
+            niceNormalized = 5;
+        }
+        else
+        {
+            niceNormalized = 10;
+        }
+
+        var step = niceNormalized * magnitude;
+        var min = Math.Floor(dataMin / step) * step;
+        var max = Math.Ceiling(dataMax / step) * step;
+        if (max <= min)
+        {
+            max = min + step;
+        }
+
+        return (min, max, step);
     }
 
     private static void AppendMarker(StringBuilder sb, int seriesIndex, double x, double y, string color)

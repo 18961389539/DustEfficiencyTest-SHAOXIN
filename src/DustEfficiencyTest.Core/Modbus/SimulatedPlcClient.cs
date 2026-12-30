@@ -4,47 +4,71 @@ using DustEfficiencyTest.Core.Models;
 namespace DustEfficiencyTest.Core.Modbus;
 
 /// <summary>
-/// Built-in Xinje PLC register simulator for offline debugging and UI demonstration.
-/// Dynamically updates configured registers when trigger is 1.
+/// Built-in Xinje PLC simulator for offline debugging, UI demonstration and tests.
+/// 运动过程按注入的 <see cref="TimeProvider"/> 的真实时间推进（触发后每 20 ms 前进 20 mm），
+/// 不再按“读了多少次距离寄存器”推进——这样轮询抖动/丢拍会真实反映在数据上，
+/// 也能用虚拟时间基准瞬间跑完整个自动仿真。
 /// </summary>
 public sealed class SimulatedPlcClient : IPlcClient
 {
+    private const int MotionStepMillimeters = 20;
+    private const int MotionStepMilliseconds = 20;
+    private const int MotionMaxDistanceMillimeters = 460;
+
     private readonly ConcurrentDictionary<ushort, ushort> _holdingRegisters = new();
     private readonly ConcurrentDictionary<ushort, bool> _coils = new();
     private readonly Random _random = new();
-    private int _step;
+    private readonly object _gate = new();
+    private readonly TimeProvider _timeProvider;
+    private long _motionStartTimestamp;
     private int _cycleCount = 1;
     private bool _autoSweepActive;
     private int _autoSweepTargetCycles = 3;
     private AcquisitionSettings _settings = new();
 
+    public SimulatedPlcClient(TimeProvider? timeProvider = null)
+    {
+        _timeProvider = timeProvider ?? TimeProvider.System;
+    }
+
     public bool IsConnected { get; private set; }
 
     public void UpdateSettings(AcquisitionSettings settings)
     {
-        _settings = settings.Clone();
-        if (IsConnected)
+        lock (_gate)
         {
-            SetCycleCount(_cycleCount);
+            _settings = settings.Clone();
+            if (IsConnected)
+            {
+                SetCycleCountLocked(_cycleCount);
+            }
         }
     }
 
     public Task ConnectAsync(string ipAddress, int port, CancellationToken cancellationToken = default)
     {
-        IsConnected = true;
-        _step = 0;
-        _cycleCount = 1;
-        _autoSweepActive = false;
-        SetTrigger(0);
-        SetCycleCount(_cycleCount);
-        WriteCurrentSimulatedValues(0);
+        lock (_gate)
+        {
+            IsConnected = true;
+            _cycleCount = 1;
+            _autoSweepActive = false;
+            _motionStartTimestamp = _timeProvider.GetTimestamp();
+            WriteTriggerLocked(0);
+            WriteTypedValue(_settings.CycleCountAddress, _settings.CycleCountDataType, _cycleCount);
+            WriteCurrentSimulatedValues(0);
+        }
+
         return Task.CompletedTask;
     }
 
     public Task DisconnectAsync()
     {
-        _autoSweepActive = false;
-        IsConnected = false;
+        lock (_gate)
+        {
+            _autoSweepActive = false;
+            IsConnected = false;
+        }
+
         return Task.CompletedTask;
     }
 
@@ -55,25 +79,169 @@ public sealed class SimulatedPlcClient : IPlcClient
             throw new ArgumentOutOfRangeException(nameof(totalCycles), "自动仿真次数必须大于 0。");
         }
 
-        _autoSweepTargetCycles = totalCycles;
-        _autoSweepActive = true;
-        SetCycleCount(1);
-        SetTrigger(1);
-        WriteCurrentSimulatedValues(0);
+        lock (_gate)
+        {
+            _autoSweepTargetCycles = totalCycles;
+            _autoSweepActive = true;
+            _cycleCount = 1;
+            WriteTypedValue(_settings.CycleCountAddress, _settings.CycleCountDataType, _cycleCount);
+            _motionStartTimestamp = _timeProvider.GetTimestamp();
+            WriteTriggerLocked(1);
+            WriteCurrentSimulatedValues(0);
+        }
     }
 
     public void StopAutoSweep()
     {
-        _autoSweepActive = false;
+        lock (_gate)
+        {
+            _autoSweepActive = false;
+        }
     }
 
     public void SetTrigger(ushort value)
     {
-        if (value == 0)
+        lock (_gate)
         {
-            _autoSweepActive = false;
+            if (value == 0)
+            {
+                _autoSweepActive = false;
+            }
+
+            WriteTriggerLocked(value);
+
+            if (value == 1)
+            {
+                // 触发启动：以当前时刻为运动起点（等价旧实现的 _step = 0）。
+                _motionStartTimestamp = _timeProvider.GetTimestamp();
+            }
+        }
+    }
+
+    public void SetCycleCount(int cycleCount)
+    {
+        lock (_gate)
+        {
+            SetCycleCountLocked(cycleCount);
+        }
+    }
+
+    private void SetCycleCountLocked(int cycleCount)
+    {
+        if (cycleCount < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(cycleCount), "模拟PLC的采集次数不能为负数。");
         }
 
+        _cycleCount = cycleCount;
+        // 周期/次数被人为改写时运动重新从起点计时（等价旧实现的 _step = 0）。
+        _motionStartTimestamp = _timeProvider.GetTimestamp();
+        WriteTypedValue(_settings.CycleCountAddress, _settings.CycleCountDataType, cycleCount);
+    }
+
+    public Task<ushort[]> ReadHoldingRegistersAsync(
+        byte slaveId,
+        ushort startAddress,
+        ushort numberOfPoints,
+        CancellationToken cancellationToken = default)
+    {
+        lock (_gate)
+        {
+            if (!IsConnected)
+            {
+                throw new InvalidOperationException("模拟PLC未连接。");
+            }
+
+            AdvanceToNowIfTriggered(startAddress, numberOfPoints);
+
+            var result = new ushort[numberOfPoints];
+            for (var i = 0; i < numberOfPoints; i++)
+            {
+                result[i] = _holdingRegisters.GetValueOrDefault((ushort)(startAddress + i), (ushort)0);
+            }
+
+            return Task.FromResult(result);
+        }
+    }
+
+    public Task<bool[]> ReadCoilsAsync(
+        byte slaveId,
+        ushort startAddress,
+        ushort numberOfPoints,
+        CancellationToken cancellationToken = default)
+    {
+        lock (_gate)
+        {
+            if (!IsConnected)
+            {
+                throw new InvalidOperationException("模拟PLC未连接。");
+            }
+
+            var result = new bool[numberOfPoints];
+            for (var i = 0; i < numberOfPoints; i++)
+            {
+                result[i] = _coils.GetValueOrDefault((ushort)(startAddress + i), false);
+            }
+
+            return Task.FromResult(result);
+        }
+    }
+
+    public Task WriteSingleRegisterAsync(
+        byte slaveId,
+        ushort registerAddress,
+        ushort value,
+        CancellationToken cancellationToken = default)
+    {
+        lock (_gate)
+        {
+            _holdingRegisters[registerAddress] = value;
+        }
+
+        return Task.CompletedTask;
+    }
+
+    private void AdvanceToNowIfTriggered(ushort startAddress, ushort numberOfPoints)
+    {
+        // 与旧实现一致：只要在连接状态，仿真量随真实时间持续推进（待机时也刷新主页读数卡片）；
+        // 触发=1 或改写周期号会把运动起点重置到当前时刻。
+        if (!XinjeAddressConverter.TryConvert(_settings.DistanceAddress, _settings.PlcSeries, out var distMap, out _) || distMap is null)
+        {
+            return;
+        }
+
+        // 仅在读取包含距离寄存器的批次时按时间刷新一次模拟值；
+        // 其他只读触发/次数的批次不推进数据。
+        if (distMap.ModbusAddress < startAddress || distMap.ModbusAddress >= startAddress + numberOfPoints)
+        {
+            return;
+        }
+
+        var elapsedMs = _timeProvider.GetElapsedTime(_motionStartTimestamp).TotalMilliseconds;
+        // 触发后的第 1 个 20 ms 窗口为第 1 步（20 mm），随后每 20 ms 前进一步。
+        var step = (int)(elapsedMs / MotionStepMilliseconds) + 1;
+        var positionScale = PositionValueFormat.ScaleFactor(_settings.PositionDecimalPlaces);
+        var distance = step * MotionStepMillimeters * positionScale;
+        if (_autoSweepActive && distance > MotionMaxDistanceMillimeters * positionScale)
+        {
+            if (_cycleCount < _autoSweepTargetCycles)
+            {
+                _cycleCount++;
+                _motionStartTimestamp = _timeProvider.GetTimestamp();
+                WriteTypedValue(_settings.CycleCountAddress, _settings.CycleCountDataType, _cycleCount);
+                WriteCurrentSimulatedValues(0);
+                return;
+            }
+
+            SetTrigger(0);
+            return;
+        }
+
+        WriteCurrentSimulatedValues(step);
+    }
+
+    private void WriteTriggerLocked(ushort value)
+    {
         if (XinjeAddressConverter.TryConvert(_settings.TriggerAddress, _settings.PlcSeries, out var map, out _) && map is not null)
         {
             if (map.Area == ModbusRegisterArea.Coil)
@@ -85,115 +253,12 @@ public sealed class SimulatedPlcClient : IPlcClient
                 WriteTypedValue(_settings.TriggerAddress, _settings.TriggerDataType, value);
             }
         }
-
-        if (value == 1)
-        {
-            _step = 0;
-        }
-    }
-
-    public void SetCycleCount(int cycleCount)
-    {
-        if (cycleCount < 0)
-        {
-            throw new ArgumentOutOfRangeException(nameof(cycleCount), "模拟PLC的采集次数不能为负数。");
-        }
-
-        _cycleCount = cycleCount;
-        _step = 0;
-        WriteTypedValue(_settings.CycleCountAddress, _settings.CycleCountDataType, cycleCount);
-    }
-
-    public Task<ushort[]> ReadHoldingRegistersAsync(
-        byte slaveId,
-        ushort startAddress,
-        ushort numberOfPoints,
-        CancellationToken cancellationToken = default)
-    {
-        if (!IsConnected)
-        {
-            throw new InvalidOperationException("模拟PLC未连接。");
-        }
-
-        AdvanceIfTriggered(startAddress, numberOfPoints);
-
-        var result = new ushort[numberOfPoints];
-        for (var i = 0; i < numberOfPoints; i++)
-        {
-            result[i] = _holdingRegisters.GetValueOrDefault((ushort)(startAddress + i), (ushort)0);
-        }
-
-        return Task.FromResult(result);
-    }
-
-    public Task<bool[]> ReadCoilsAsync(
-        byte slaveId,
-        ushort startAddress,
-        ushort numberOfPoints,
-        CancellationToken cancellationToken = default)
-    {
-        if (!IsConnected)
-        {
-            throw new InvalidOperationException("模拟PLC未连接。");
-        }
-
-        var result = new bool[numberOfPoints];
-        for (var i = 0; i < numberOfPoints; i++)
-        {
-            result[i] = _coils.GetValueOrDefault((ushort)(startAddress + i), false);
-        }
-
-        return Task.FromResult(result);
-    }
-
-    public Task WriteSingleRegisterAsync(
-        byte slaveId,
-        ushort registerAddress,
-        ushort value,
-        CancellationToken cancellationToken = default)
-    {
-        _holdingRegisters[registerAddress] = value;
-        return Task.CompletedTask;
-    }
-
-    private void AdvanceIfTriggered(ushort startAddress, ushort numberOfPoints)
-    {
-        if (!XinjeAddressConverter.TryConvert(_settings.DistanceAddress, _settings.PlcSeries, out var distMap, out _) || distMap is null)
-        {
-            return;
-        }
-
-        // Only advance simulation once per cycle when the distance register is read.
-        if (distMap.ModbusAddress < startAddress || distMap.ModbusAddress >= startAddress + numberOfPoints)
-        {
-            return;
-        }
-
-        _step++;
-        var positionScale = PositionValueFormat.ScaleFactor(_settings.PositionDecimalPlaces);
-        var distance = _step * 20 * positionScale;
-        if (_autoSweepActive && distance > 460 * positionScale)
-        {
-            if (_cycleCount < _autoSweepTargetCycles)
-            {
-                _cycleCount++;
-                _step = 0;
-                WriteTypedValue(_settings.CycleCountAddress, _settings.CycleCountDataType, _cycleCount);
-                WriteCurrentSimulatedValues(0);
-                return;
-            }
-
-            SetTrigger(0);
-            return;
-        }
-
-        WriteCurrentSimulatedValues(_step);
     }
 
     private void WriteCurrentSimulatedValues(int step)
     {
         var positionScale = PositionValueFormat.ScaleFactor(_settings.PositionDecimalPlaces);
-        var distance = step * 20 * positionScale; // 0, 20, 40, ... mm（按定点小数写入原始寄存器）
+        var distance = step * MotionStepMillimeters * positionScale; // 0, 20, 40, ... mm（按定点小数写入原始寄存器）
         const int startPosition = 20;
         const int endPosition = 440;
         var phase = step * 0.22;
@@ -264,7 +329,11 @@ public sealed class SimulatedPlcClient : IPlcClient
 
     public ValueTask DisposeAsync()
     {
-        IsConnected = false;
+        lock (_gate)
+        {
+            IsConnected = false;
+        }
+
         return ValueTask.CompletedTask;
     }
 }

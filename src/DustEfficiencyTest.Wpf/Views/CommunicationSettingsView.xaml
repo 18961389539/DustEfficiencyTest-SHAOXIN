@@ -125,25 +125,6 @@
                                                   ToolTip="影响 Int32、UInt32 和 Float32 数据的解析顺序，必须与 PLC 实际字节顺序一致。" />
                                     </StackPanel>
 
-                                    <StackPanel Margin="8,0,0,0">
-                                        <TextBlock Text="读取间隔（ms）"
-                                                   Style="{StaticResource FieldLabelStyle}" />
-                                        <mah:NumericUpDown x:Name="SampleIntervalNumericUpDown"
-                                                           Value="{Binding SampleIntervalMs, UpdateSourceTrigger=PropertyChanged}"
-                                                           Minimum="{x:Static models:AcquisitionLimits.SampleIntervalMsMin}"
-                                                           Maximum="{x:Static models:AcquisitionLimits.SampleIntervalMsMax}"
-                                                           Interval="10"
-                                                           StringFormat="F0"
-                                                           BorderBrush="{Binding HasSampleIntervalValidationError, Converter={StaticResource ValidationErrorToBrushConverter}}"
-                                                           Height="32"
-                                                           VerticalContentAlignment="Center"
-                                                           InterceptMouseWheel="False"
-                                                           AutomationProperties.Name="读取间隔（毫秒）"
-                                                           ToolTip="每隔多久读取一次 PLC。数值越小曲线越密集，也会增加 PLC 与网络负载；一般使用 100 ms。" />
-                                        <TextBlock Text="{Binding SampleIntervalValidationMessage, Mode=OneWay}"
-                                                   Style="{StaticResource FieldErrorStyle}"
-                                                   Visibility="{Binding HasSampleIntervalValidationError, Converter={StaticResource BoolToVisibilityConverter}}" />
-                                    </StackPanel>
                                 </UniformGrid>
 
                                 <Border Background="{StaticResource BrushSurfaceDark}"

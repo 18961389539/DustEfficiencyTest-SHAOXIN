@@ -12,7 +12,6 @@ public sealed class AcquisitionSettings
     public byte SlaveId { get; set; } = 1;
     public XinjePlcSeries PlcSeries { get; set; } = XinjePlcSeries.XD_XL;
     public ByteOrder32 ByteOrder { get; set; } = ByteOrder32.CDAB;
-    public int SampleIntervalMs { get; set; } = 100;
 
     public string CycleCountAddress { get; set; } = "D3000";
     public PlcDataType CycleCountDataType { get; set; } = PlcDataType.UInt32;
@@ -82,6 +81,12 @@ public sealed class AcquisitionSettings
     /// PLC 整数寄存器按 10^n 缩放解释为 mm，例如 2 位时 44000 表示 440.00 mm。
     /// </summary>
     public int PositionDecimalPlaces { get; set; } = AcquisitionLimits.PositionDecimalPlacesMin;
+
+    /// <summary>
+    /// 相邻 100 ms 网格点允许的最大位置跳变（mm）：某格点与左右邻点都超过该阈值判定为孤立尖峰，
+    /// 中间尖峰用左右邻点重插值，轮首/轮尾尖峰剔除。默认 150 mm（正常行程约 50 mm/格）。
+    /// </summary>
+    public double PositionSpikeThresholdMm { get; set; } = AcquisitionLimits.PositionSpikeThresholdMmDefault;
 
     // Retained for SQLite schema compatibility; these PLC addresses are no longer used for weighing.
     public string DustWeightAddress { get; set; } = string.Empty;

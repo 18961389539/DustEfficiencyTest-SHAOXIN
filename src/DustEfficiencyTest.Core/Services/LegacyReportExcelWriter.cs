@@ -11,7 +11,6 @@ public sealed partial class DataExportService
 {
     private const int LegacyCycleRowCount = 26;
     private const int LegacyBlockRowCount = 13;
-    private const int LegacyChartRowEnd = 38;
     private const int LegacyPrintAreaLastRow = 73;
     private const int LegacyExtraCycleStartColumn = 22; // V 列（周期 6 起点）
 
@@ -23,7 +22,42 @@ public sealed partial class DataExportService
         string[] TimeTexts,
         string[] PositionTexts,
         string[] PowerTexts,
-        string[] ForceTexts);
+        string[] ForceTexts,
+        bool[] HasValue)
+    {
+        public bool AnyData => HasValue.Any(v => v);
+
+        /// <summary>某一段（拉力/推力）是否存在有效点。</summary>
+        public bool HasAnyValue(int start, int count)
+        {
+            for (var i = start; i < start + count && i < HasValue.Length; i++)
+            {
+                if (HasValue[i])
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>只对真实采样点求平均；该段没有任何有效点时返回 null（缺行不再补 0 参与平均）。</summary>
+        public double? AverageForce(int start, int count)
+        {
+            var sum = 0d;
+            var n = 0;
+            for (var i = start; i < start + count && i < Forces.Length; i++)
+            {
+                if (i < HasValue.Length && HasValue[i])
+                {
+                    sum += Forces[i];
+                    n++;
+                }
+            }
+
+            return n > 0 ? sum / n : null;
+        }
+    }
 
     /// <summary>
     /// 把单个周期的有效采样点整理成报表两段（各 13 行）：
@@ -71,6 +105,8 @@ public sealed partial class DataExportService
             var worksheetPart = (WorksheetPart)workbookPart.GetPartById(sheet.Id!);
             var writer = new WorksheetWriter(worksheetPart);
 
+            var worksheet = worksheetPart.Worksheet;
+            NormalizeTemplateLabels(workbookPart, worksheet);
             if (maxCycles > TemplateCycleCount)
             {
                 PrepareLegacyExtraCycleColumns(writer, maxCycles, isEnglish);
@@ -79,11 +115,11 @@ public sealed partial class DataExportService
             FillLegacyHeader(writer, session, validSamples, cycleGroups, isEnglish, reportHeader);
             FillLegacyCycles(writer, grids, cycleGroups, maxCycles);
             FillLegacyResult(writer, session, validSamples, cycleGroups, grids, maxCycles, isEnglish);
-            UpdateLegacyFormulaCaches(writer, grids, maxCycles, isEnglish, cycleGroups);
+            UpdateLegacyFormulaCaches(writer, grids, maxCycles);
             worksheetPart.Worksheet.Save();
         }
 
-        UpdateLegacyCharts(workbookPart, contentSheets, grids, maxCycles);
+        UpdateLegacyCharts(workbookPart, contentSheets, grids, cycleGroups.Count);
         UpdateLegacyPrintArea(workbookPart, maxCycles);
         EnableFullRecalculation(workbookPart);
 
@@ -113,6 +149,7 @@ public sealed partial class DataExportService
             var positionTexts = new string[LegacyCycleRowCount];
             var powerTexts = new string[LegacyCycleRowCount];
             var forceTexts = new string[LegacyCycleRowCount];
+            var hasValue = new bool[LegacyCycleRowCount];
 
             for (var k = 0; k < LegacyCycleRowCount; k++)
             {
@@ -130,13 +167,15 @@ public sealed partial class DataExportService
                     positionTexts[k] = PositionValueFormat.Format(pt.Distance, positionDecimalPlaces);
                     powerTexts[k] = pt.Power.ToString("F2", CultureInfo.InvariantCulture);
                     forceTexts[k] = pt.Pressure.ToString("F2", CultureInfo.InvariantCulture);
+                    hasValue[k] = true;
                 }
                 else
                 {
-                    // 空行保留时间序列与 0 值。
-                    positionTexts[k] = "0";
-                    powerTexts[k] = "0";
-                    forceTexts[k] = "0";
+                    // 缺失行保持空白单元格（不写 0），避免假的 0 参与均值或出现在图表里。
+                    positionTexts[k] = string.Empty;
+                    powerTexts[k] = string.Empty;
+                    forceTexts[k] = string.Empty;
+                    hasValue[k] = false;
                 }
 
                 positions[k] = ParseNumber(positionTexts[k], 0d);
@@ -152,7 +191,8 @@ public sealed partial class DataExportService
                 timeTexts,
                 positionTexts,
                 powerTexts,
-                forceTexts));
+                forceTexts,
+                hasValue));
         }
 
         return grids;
@@ -282,7 +322,8 @@ public sealed partial class DataExportService
             ? "\nVacuum cleaner dust collection performance test record"
             : "\n吸尘器吸尘能力测试记录";
 
-        var values = new Dictionary<string, string>
+        // 标题、编号、部门、测试员等文本字段显式按字符串写入，避免 "00123" 之类的编号被当成数字丢弃前导零。
+        var textValues = new Dictionary<string, string>
         {
             ["B2"] = companyName + titleSuffix,
             ["R2"] = isEnglish
@@ -292,7 +333,11 @@ public sealed partial class DataExportService
             ["R4"] = isEnglish ? reportHeader.EffectiveDepartmentEnglish : reportHeader.EffectiveDepartmentChinese,
             ["R5"] = StandardMultiTrialEvaluator.StandardName,
             ["R6"] = reportHeader.EffectiveOperator,
-            ["D8"] = isEnglish ? "Dust collection performance test" : "吸灰器吸灰能力测试",
+            ["D8"] = isEnglish ? "Dust collection performance test" : "吸灰器吸灰能力测试"
+        };
+
+        var values = new Dictionary<string, string>
+        {
             ["H8"] = PositionValueFormat.Format(header.AshSpreadStart, header.AshSpreadDecimalPlaces),
             ["L8"] = PositionValueFormat.Format(header.AshSpreadLength, header.AshSpreadDecimalPlaces),
             ["P8"] = header.AshSpreadCount.ToString(CultureInfo.InvariantCulture),
@@ -312,6 +357,11 @@ public sealed partial class DataExportService
         if (reportHeader.HasProductName)
         {
             ApplyProductNameRow(writer, isEnglish, reportHeader.EffectiveProductName);
+        }
+
+        foreach (var pair in textValues)
+        {
+            writer.SetTextCell(pair.Key, pair.Value);
         }
 
         foreach (var pair in values)
@@ -352,8 +402,8 @@ public sealed partial class DataExportService
             writer.SetCellStyle("R7", valueStyle.Value);
         }
 
-        writer.SetCell("O7", isEnglish ? "Product name" : "产品名称");
-        writer.SetCell("R7", productName);
+        writer.SetTextCell("O7", isEnglish ? "Product name" : "产品名称");
+        writer.SetTextCell("R7", productName);
     }
 
     private static void FillLegacyCycles(
@@ -407,8 +457,9 @@ public sealed partial class DataExportService
             }
             else
             {
-                writer.SetCell(durationCells[i], "0.00");
-                writer.SetCell(avgPowerCells[i], "0.00");
+                // 没有数据的周期留空，不写假的 0.00。
+                writer.SetCell(durationCells[i], null);
+                writer.SetCell(avgPowerCells[i], null);
             }
         }
 
@@ -421,35 +472,34 @@ public sealed partial class DataExportService
         {
             var powerCol = ColumnFromNumber(TemplateFirstCycleColumnIndex + j * CycleColumnSpan + PowerColumnOffset);
             var forceCol = ColumnFromNumber(TemplateFirstCycleColumnIndex + j * CycleColumnSpan + PressureColumnOffset);
-            var pullAverage = grids[j].Forces.Take(LegacyBlockRowCount).Average();
-            var pushAverage = grids[j].Forces.Skip(LegacyBlockRowCount).Take(LegacyBlockRowCount).Average();
+            var pullAverage = grids[j].AverageForce(0, LegacyBlockRowCount);
+            var pushAverage = grids[j].AverageForce(LegacyBlockRowCount, LegacyBlockRowCount);
             writer.SetCell($"{powerCol}42", isEnglish ? "Average pull force" : "拉力均值");
-            writer.SetFormulaCell($"{forceCol}42", $"AVERAGE({forceCol}16:{forceCol}28)", pullAverage);
+            writer.SetFormulaCell(
+                $"{forceCol}42",
+                $"IFERROR(AVERAGE({forceCol}16:{forceCol}28),\"\")",
+                pullAverage);
             writer.SetCell($"{powerCol}43", isEnglish ? "Average push force" : "推力均值");
-            writer.SetFormulaCell($"{forceCol}43", $"AVERAGE({forceCol}29:{forceCol}41)", pushAverage);
+            writer.SetFormulaCell(
+                $"{forceCol}43",
+                $"IFERROR(AVERAGE({forceCol}29:{forceCol}41),\"\")",
+                pushAverage);
         }
 
-        var (dustWeight, binEmpty, binAfter) = ResolveWeighingResults(session, samples);
-        var calculation = DustCleaningCalculator.Calculate(
-            session.TestMode,
-            dustWeight,
-            binEmpty,
-            binAfter,
-            session.BrushWidthMillimeters,
-            session.CreviceLengthMeters);
+        var weighing = ResolveWeighing(session);
         var labels = GetLegacyWeighingLabels(session.TestMode, isEnglish);
 
         writer.SetCell("B48", labels.SectionTitle);
         writer.SetCell("B49", labels.BrushWidth);
         writer.SetCell("D49", session.BrushWidthMillimeters.ToString("F2", CultureInfo.InvariantCulture));
         writer.SetCell("F49", labels.DustWeight);
-        writer.SetCell("H49", dustWeight.ToString("F2", CultureInfo.InvariantCulture));
+        writer.SetCell("H49", weighing.DustWeightText);
         writer.SetCell("J49", labels.BinEmpty);
-        writer.SetCell("L49", binEmpty.ToString("F2", CultureInfo.InvariantCulture));
+        writer.SetCell("L49", weighing.BinEmptyText);
         writer.SetCell("N49", labels.BinAfter);
-        writer.SetCell("P49", binAfter.ToString("F2", CultureInfo.InvariantCulture));
+        writer.SetCell("P49", weighing.BinAfterText);
         writer.SetCell("R49", labels.Ability);
-        writer.SetCell("T49", calculation.DustAbilityPercent.ToString("F2", CultureInfo.InvariantCulture));
+        writer.SetCell("T49", weighing.AbilityText);
     }
 
     internal sealed record LegacyWeighingLabels(
@@ -519,49 +569,50 @@ public sealed partial class DataExportService
     private static void UpdateLegacyFormulaCaches(
         WorksheetWriter writer,
         IReadOnlyList<CycleGrid> grids,
-        int maxCycles,
-        bool isEnglish,
-        IReadOnlyList<(int CycleNumber, List<MeasurementSample> AllPoints, List<MeasurementSample> CurvePoints)> cycleGroups)
+        int maxCycles)
     {
-        var pullAverages = new double[maxCycles];
-        var pushAverages = new double[maxCycles];
+        var pullAverages = new double?[maxCycles];
+        var pushAverages = new double?[maxCycles];
+        var pullCells = new List<string>(maxCycles);
+        var pushCells = new List<string>(maxCycles);
         for (var j = 0; j < maxCycles; j++)
         {
             var grid = grids[j];
-            pullAverages[j] = grid.Forces.Take(LegacyBlockRowCount).Average();
-            pushAverages[j] = grid.Forces.Skip(LegacyBlockRowCount).Take(LegacyBlockRowCount).Average();
+            pullAverages[j] = grid.AverageForce(0, LegacyBlockRowCount);
+            pushAverages[j] = grid.AverageForce(LegacyBlockRowCount, LegacyBlockRowCount);
             var forceCol = ColumnFromNumber(TemplateFirstCycleColumnIndex + j * CycleColumnSpan + PressureColumnOffset);
-            writer.UpdateCachedValue($"{forceCol}42", pullAverages[j]);
-            writer.UpdateCachedValue($"{forceCol}43", pushAverages[j]);
+            // 空行留空 + AVERAGE 自动忽略空白，公式用 IFERROR 保证没有有效点的段显示空而不是 #DIV/0!。
+            writer.SetFormulaCell(
+                $"{forceCol}42",
+                $"IFERROR(AVERAGE({forceCol}16:{forceCol}28),\"\")",
+                pullAverages[j]);
+            writer.SetFormulaCell(
+                $"{forceCol}43",
+                $"IFERROR(AVERAGE({forceCol}29:{forceCol}41),\"\")",
+                pushAverages[j]);
+            pullCells.Add($"{forceCol}42");
+            pushCells.Add($"{forceCol}43");
         }
 
-        var totalPull = pullAverages.Average();
-        var totalPush = pushAverages.Average();
-        writer.UpdateCachedValue("P47", totalPull);
-        writer.UpdateCachedValue("T47", totalPush);
+        // 总拉力/总推力均值只对实际有数据的周期求平均（缺数据周期的均值单元格为空文本，会被 AVERAGE 忽略）。
+        var validPull = pullAverages.Where(v => v.HasValue).Select(v => v!.Value).ToList();
+        var validPush = pushAverages.Where(v => v.HasValue).Select(v => v!.Value).ToList();
+        double? totalPull = validPull.Count > 0 ? validPull.Average() : null;
+        double? totalPush = validPush.Count > 0 ? validPush.Average() : null;
 
-        if (maxCycles > TemplateCycleCount)
-        {
-            var avgCells42 = new List<string>();
-            var avgCells43 = new List<string>();
-            for (var j = 0; j < maxCycles; j++)
-            {
-                var forceCol = ColumnFromNumber(TemplateFirstCycleColumnIndex + j * CycleColumnSpan + PressureColumnOffset);
-                avgCells42.Add($"{forceCol}42");
-                avgCells43.Add($"{forceCol}43");
-            }
-
-            writer.SetFormulaCell("P47", $"AVERAGE({string.Join(',', avgCells42)})", totalPull);
-            writer.SetFormulaCell("T47", $"AVERAGE({string.Join(',', avgCells43)})", totalPush);
-        }
+        // 无论是否超过 5 个周期，都写入正确的总均值公式（模板原来的 T47 错误引用了 L43/P43/T43）。
+        writer.SetFormulaCell("P47", $"IFERROR(AVERAGE({string.Join(',', pullCells)}),\"\")", totalPull);
+        writer.SetFormulaCell("T47", $"IFERROR(AVERAGE({string.Join(',', pushCells)}),\"\")", totalPush);
     }
 
     private static void UpdateLegacyCharts(
         WorkbookPart workbookPart,
         IReadOnlyList<Sheet> contentSheets,
         IReadOnlyList<CycleGrid> grids,
-        int maxCycles)
+        int actualCycleCount)
     {
+        // 只保留实际有数据的周期系列（至少 1 条，避免空图表），不再固定画 5 条系列。
+        var seriesCount = Math.Max(1, actualCycleCount);
         for (var index = 0; index < contentSheets.Count; index++)
         {
             var sheet = contentSheets[index];
@@ -573,11 +624,8 @@ public sealed partial class DataExportService
 
             var isEnglish = index == 1;
             var worksheetPart = (WorksheetPart)workbookPart.GetPartById(sheet.Id!);
-            if (isEnglish)
-            {
-                // 英文表模板的轴标题文本框沿用了全角括号「Power（W）」/「Location（mm）」，统一改成英文半角写法。
-                NormalizeEnglishChartDrawing(worksheetPart);
-            }
+            // 与 PDF 图表口径一致：横轴位置（mm）、纵轴移动阻力（N），英文页统一用半角括号。
+            NormalizeChartAxisTitles(worksheetPart, isEnglish);
 
             var chartPart = worksheetPart.DrawingsPart?.ChartParts.FirstOrDefault();
             if (chartPart?.ChartSpace is null)
@@ -606,7 +654,7 @@ public sealed partial class DataExportService
                 .Elements()
                 .FirstOrDefault(e => e is C.DataLabels or C.AxisId);
 
-            for (var i = 0; i < maxCycles; i++)
+            for (var i = 0; i < seriesCount; i++)
             {
                 C.ScatterChartSeries series;
                 if (i < seriesElements.Count)
@@ -638,41 +686,105 @@ public sealed partial class DataExportService
                     }
                 }
 
-                // 系列名按中英文页面本地化（模板里原有的前 5 条系列名是中文，克隆出的新系列也必须跟随页面语言）。
-                SetSeriesName(series, isEnglish ? $"Period {i + 1} Power" : $"周期{i + 1}功率");
+                // 与 PDF 图表口径一致：位置-移动阻力；系列名按中英文页面本地化。
+                SetSeriesName(series, isEnglish ? $"Period {i + 1} Force" : $"周期{i + 1}移动阻力");
 
                 var posCol = ColumnFromNumber(TemplateFirstCycleColumnIndex + i * CycleColumnSpan + PositionColumnOffset);
-                var powerCol = ColumnFromNumber(TemplateFirstCycleColumnIndex + i * CycleColumnSpan + PowerColumnOffset);
+                var forceCol = ColumnFromNumber(TemplateFirstCycleColumnIndex + i * CycleColumnSpan + PressureColumnOffset);
                 var quotedSheet = $"'{sheetName.Replace("'", "''", StringComparison.Ordinal)}'";
-                var xFormula = $"{quotedSheet}!${posCol}${TemplateCycleRowStart}:${posCol}${LegacyChartRowEnd}";
-                var yFormula = $"{quotedSheet}!${powerCol}${TemplateCycleRowStart}:${powerCol}${LegacyChartRowEnd}";
+                var xFormula = $"{quotedSheet}!${posCol}${TemplateCycleRowStart}:${posCol}${TemplateCycleRowEnd}";
+                var yFormula = $"{quotedSheet}!${forceCol}${TemplateCycleRowStart}:${forceCol}${TemplateCycleRowEnd}";
+
+                var grid = grids[i];
+                var xValues = new List<double>();
+                var yValues = new List<double>();
+                for (var k = 0; k < LegacyCycleRowCount; k++)
+                {
+                    if (!grid.HasValue[k])
+                    {
+                        continue;
+                    }
+
+                    xValues.Add(grid.Positions[k]);
+                    yValues.Add(grid.Forces[k]);
+                }
 
                 var xRef = series.GetFirstChild<C.XValues>()?.NumberReference;
                 var yRef = series.GetFirstChild<C.YValues>()?.NumberReference;
-                var chartPointCount = LegacyChartRowEnd - TemplateCycleRowStart + 1;
                 if (xRef is not null)
                 {
-                    UpdateNumberReference(
-                        xRef,
-                        xFormula,
-                        grids[i].Positions.Take(chartPointCount).ToList());
+                    UpdateNumberReference(xRef, xFormula, xValues);
                 }
 
                 if (yRef is not null)
                 {
-                    UpdateNumberReference(
-                        yRef,
-                        yFormula,
-                        grids[i].Powers.Take(chartPointCount).ToList());
+                    UpdateNumberReference(yRef, yFormula, yValues);
                 }
             }
 
-            for (var i = maxCycles; i < seriesElements.Count; i++)
+            for (var i = seriesCount; i < seriesElements.Count; i++)
             {
                 seriesElements[i].Remove();
             }
 
+            UpdateChartAxes(chartPart, grids, seriesCount);
             chartPart.ChartSpace.Save();
+        }
+    }
+
+    /// <summary>按实际有效点范围动态调整坐标轴，与 PDF 移动阻力曲线保持同一口径。</summary>
+    private static void UpdateChartAxes(ChartPart chartPart, IReadOnlyList<CycleGrid> grids, int seriesCount)
+    {
+        var maxX = 0d;
+        var maxY = 0d;
+        for (var i = 0; i < seriesCount && i < grids.Count; i++)
+        {
+            for (var k = 0; k < LegacyCycleRowCount; k++)
+            {
+                if (!grids[i].HasValue[k])
+                {
+                    continue;
+                }
+
+                maxX = Math.Max(maxX, grids[i].Positions[k]);
+                maxY = Math.Max(maxY, grids[i].Forces[k]);
+            }
+        }
+
+        var (xMin, xMax, xStep) = LegacyPdfReportBuilder.ComputeAxisRange(0d, Math.Max(maxX, 1e-6), 6);
+        var (yMin, yMax, yStep) = LegacyPdfReportBuilder.ComputeAxisRange(0d, Math.Max(maxY, 1e-6), 5);
+        // 坐标轴定义在 plotArea 下，与 scatterChart 平级，需从图表的根元素查找。
+        foreach (var axis in chartPart.ChartSpace.Descendants<C.ValueAxis>())
+        {
+            var isX = axis.GetFirstChild<C.AxisPosition>()?.Val?.Value == C.AxisPositionValues.Bottom;
+            var min = isX ? xMin : yMin;
+            var max = isX ? xMax : yMax;
+            var step = isX ? xStep : yStep;
+            var scaling = axis.GetFirstChild<C.Scaling>();
+            if (scaling is null)
+            {
+                continue;
+            }
+
+            if (scaling.GetFirstChild<C.MaxAxisValue>() is { } scalingMax)
+            {
+                scalingMax.Val = max;
+            }
+
+            if (scaling.GetFirstChild<C.MinAxisValue>() is { } scalingMin)
+            {
+                scalingMin.Val = min;
+            }
+
+            if (axis.GetFirstChild<C.MajorUnit>() is { } majorUnit)
+            {
+                majorUnit.Val = step;
+            }
+
+            if (axis.GetFirstChild<C.MinorUnit>() is { } minorUnit)
+            {
+                minorUnit.Val = step / 5d;
+            }
         }
     }
 
@@ -701,7 +813,7 @@ public sealed partial class DataExportService
                 new C.StringPoint(new C.NumericValue(name)) { Index = 0u })));
     }
 
-    private static void NormalizeEnglishChartDrawing(WorksheetPart worksheetPart)
+    private static void NormalizeChartAxisTitles(WorksheetPart worksheetPart, bool isEnglish)
     {
         var drawingPart = worksheetPart.DrawingsPart;
         var worksheetDrawing = drawingPart?.WorksheetDrawing;
@@ -719,7 +831,15 @@ public sealed partial class DataExportService
                 continue;
             }
 
-            var normalized = value.Replace('（', '(').Replace('）', ')');
+            var normalized = value
+                .Replace("功率", "移动阻力")
+                .Replace("Power", "Force")
+                .Replace("W", "N");
+            if (isEnglish)
+            {
+                normalized = normalized.Replace('（', '(').Replace('）', ')');
+            }
+
             if (!string.Equals(normalized, value, StringComparison.Ordinal))
             {
                 text.Text = normalized;

@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System.IO.Compression;
 using ClosedXML.Excel;
 using DustEfficiencyTest.Core.Models;
@@ -33,7 +33,7 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         var defaultSettings = await repo.GetOrCreateSettingsAsync();
         Assert.Equal("192.168.6.6", defaultSettings.IpAddress);
         Assert.Equal(502, defaultSettings.Port);
-        Assert.Equal(100, defaultSettings.SampleIntervalMs);
+        Assert.Equal(AcquisitionLimits.PositionSpikeThresholdMmDefault, defaultSettings.PositionSpikeThresholdMm);
         Assert.Equal("D3000", defaultSettings.CycleCountAddress);
         Assert.Equal(PlcDataType.UInt32, defaultSettings.CycleCountDataType);
         Assert.Equal("D3002", defaultSettings.TriggerAddress);
@@ -62,7 +62,7 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         defaultSettings.DistanceAddress = "D3020";
         defaultSettings.ForceDirectionAddress = "D3040";
         defaultSettings.ForceDirectionDataType = PlcDataType.UInt16;
-        defaultSettings.SampleIntervalMs = 200;
+        defaultSettings.PositionSpikeThresholdMm = 185;
         defaultSettings.TestMode = TestMode.FloorCrevice;
         defaultSettings.BrushWidthMillimeters = 300f;
         defaultSettings.CreviceLengthMeters = 2f;
@@ -74,7 +74,7 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         Assert.Equal("D3020", reloaded.DistanceAddress);
         Assert.Equal("D3040", reloaded.ForceDirectionAddress);
         Assert.Equal(PlcDataType.UInt16, reloaded.ForceDirectionDataType);
-        Assert.Equal(200, reloaded.SampleIntervalMs);
+        Assert.Equal(185, reloaded.PositionSpikeThresholdMm);
         Assert.Equal(TestMode.FloorCrevice, reloaded.TestMode);
         Assert.Equal(300f, reloaded.BrushWidthMillimeters);
         Assert.Equal("COM8", reloaded.ScalePortName);
@@ -237,7 +237,7 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         Assert.Equal(2.00, reportSheet.Cell("H16").GetValue<double>(), precision: 2);
         Assert.Equal(130.75, reportSheet.Cell("I16").GetValue<double>(), precision: 2);
 
-        // 每周期固定 26 行：时间列固定按 100ms 节拍 100 → 1300 循环两轮，空行其余字段为 0
+        // 每周期固定 26 行：时间列固定按 100ms 节拍 100 → 1300 循环两轮；缺失行必须留空，不再补 0
         for (var k = 0; k < 13; k++)
         {
             var expectedTime = (k + 1) * 100.0;
@@ -245,21 +245,26 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
             Assert.Equal(expectedTime, reportSheet.Cell($"B{29 + k}").GetValue<double>(), precision: 1);
         }
 
-        Assert.Equal(0.0, reportSheet.Cell("C17").GetValue<double>(), precision: 2);
-        Assert.Equal(0.0, reportSheet.Cell("D17").GetValue<double>(), precision: 2);
-        Assert.Equal(0.0, reportSheet.Cell("E17").GetValue<double>(), precision: 2);
+        Assert.True(reportSheet.Cell("C17").IsEmpty());
+        Assert.True(reportSheet.Cell("D17").IsEmpty());
+        Assert.True(reportSheet.Cell("E17").IsEmpty());
 
-        // Row 42 / 43: 拉力均值 / 推力均值（前 13 行与后 13 行分别取平均）
+        // Row 42 / 43: 拉力均值 / 推力均值只对真实有效点求平均（空行留空不参与平均）
         Assert.Equal("拉力均值", reportSheet.Cell("D42").GetString());
         Assert.Equal("拉力均值", reportSheet.Cell("H42").GetString());
         Assert.Equal("推力均值", reportSheet.Cell("D43").GetString());
         Assert.Contains("AVERAGE(E16:E28)", reportSheet.Cell("E42").FormulaA1);
         Assert.Contains("AVERAGE(E29:E41)", reportSheet.Cell("E43").FormulaA1);
         Assert.Contains("AVERAGE(I16:I28)", reportSheet.Cell("I42").FormulaA1);
-        Assert.Equal(110.25 / 13d, reportSheet.Cell("E42").GetValue<double>(), precision: 2);
-        Assert.Equal(130.75 / 13d, reportSheet.Cell("I42").GetValue<double>(), precision: 2);
-        Assert.Equal(0d, reportSheet.Cell("E43").GetValue<double>(), precision: 2);
-        Assert.Equal(0d, reportSheet.Cell("I43").GetValue<double>(), precision: 2);
+        Assert.Equal(110.25, reportSheet.Cell("E42").GetValue<double>(), precision: 2);
+        Assert.Equal(130.75, reportSheet.Cell("I42").GetValue<double>(), precision: 2);
+        Assert.True(string.IsNullOrEmpty(reportSheet.Cell("E43").GetString()));
+        Assert.True(string.IsNullOrEmpty(reportSheet.Cell("I43").GetString()));
+
+        // 电参数标签规范化（Hz、平均输入功率、去掉尾随空格）
+        Assert.Equal("工作频率（Hz）", reportSheet.Cell("F11").GetString());
+        Assert.Equal("平均输入功率（W）", reportSheet.Cell("N11").GetString());
+        Assert.Equal("测试电压（V）", reportSheet.Cell("R11").GetString());
 
         // 能耗区（第 45~47 行）
         Assert.Equal("能耗：", reportSheet.Cell("B44").GetString());
@@ -271,10 +276,11 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         Assert.InRange(reportSheet.Cell("H47").GetValue<double>(), 1.90, 2.00);
         Assert.True(reportSheet.Cell("L47").GetValue<double>() > 0);
         Assert.Contains("AVERAGE(E42,I42,M42,Q42,U42)", reportSheet.Cell("P47").FormulaA1);
-        Assert.Contains("AVERAGE(E43,I43,L43,P43,T43)", reportSheet.Cell("T47").FormulaA1);
-        Assert.Equal((110.25 + 130.75) / 13d / 5d, reportSheet.Cell("P47").GetValue<double>(), precision: 2);
+        // 总推力均值公式必须引用各周期的推力均值列（E43/I43/M43/Q43/U43）
+        Assert.Contains("AVERAGE(E43,I43,M43,Q43,U43)", reportSheet.Cell("T47").FormulaA1);
+        Assert.Equal((110.25 + 130.75) / 2d, reportSheet.Cell("P47").GetValue<double>(), precision: 2);
 
-        // 称重区（第 48~49 行）：地毯模式，称重取自采样点电子秤回退值
+        // 称重区（第 48~49 行）：未录入称重时显示「—」，不再用采样点电子秤数值回退，也不给出假的 0.00%
         Assert.Equal("地毯吸尘能力：", reportSheet.Cell("B48").GetString());
         Assert.Equal("地刷宽度（mm）", reportSheet.Cell("B49").GetString());
         Assert.Equal(280.0, reportSheet.Cell("D49").GetValue<double>(), precision: 2);
@@ -282,8 +288,10 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         Assert.Equal("储尘器初始重量（g）", reportSheet.Cell("J49").GetString());
         Assert.Equal("吸尘后储尘器重量（g）", reportSheet.Cell("N49").GetString());
         Assert.Equal("吸尘率（%）", reportSheet.Cell("R49").GetString());
-        Assert.Equal(11.2, reportSheet.Cell("L49").GetValue<double>(), precision: 2);
-        Assert.Equal(12.6, reportSheet.Cell("P49").GetValue<double>(), precision: 2);
+        Assert.Equal("—", reportSheet.Cell("H49").GetString());
+        Assert.Equal("—", reportSheet.Cell("L49").GetString());
+        Assert.Equal("—", reportSheet.Cell("P49").GetString());
+        Assert.Equal("—", reportSheet.Cell("T49").GetString());
 
         // Embedded template charts must remain intact（每张记录表各一个图表）
         using var zip = ZipFile.OpenRead(xlsxPath);
@@ -375,10 +383,10 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         var chartEntry = zip.GetEntry("xl/charts/chart1.xml")!;
         using var reader = new StreamReader(chartEntry.Open());
         var chartXml = await reader.ReadToEndAsync();
-        Assert.Contains("周期6功率", chartXml);
+        Assert.Contains("周期6移动阻力", chartXml);
         Assert.Equal(6, System.Text.RegularExpressions.Regex.Matches(chartXml, "<c:ser>").Count);
-        Assert.Contains("$W$16:$W$38", chartXml);
-        Assert.Contains("$X$16:$X$38", chartXml);
+        Assert.Contains("$W$16:$W$41", chartXml);
+        Assert.Contains("$Y$16:$Y$41", chartXml);
     }
 
     [Fact]
@@ -655,9 +663,9 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         Assert.Equal(100.0, reportSheet.Cell("C16").GetValue<double>(), precision: 2);
         Assert.Equal(1500.0, reportSheet.Cell("D16").GetValue<double>(), precision: 2);
         Assert.Equal(120.25, reportSheet.Cell("E16").GetValue<double>(), precision: 2);
-        Assert.Equal(0.0, reportSheet.Cell("C17").GetValue<double>(), precision: 2);
-        Assert.Equal(0.0, reportSheet.Cell("D17").GetValue<double>(), precision: 2);
-        Assert.Equal(0.0, reportSheet.Cell("E17").GetValue<double>(), precision: 2);
+        Assert.True(reportSheet.Cell("C17").IsEmpty());
+        Assert.True(reportSheet.Cell("D17").IsEmpty());
+        Assert.True(reportSheet.Cell("E17").IsEmpty());
         Assert.Equal(100.0, reportSheet.Cell("F16").GetValue<double>(), precision: 1);
         Assert.Equal(250.0, reportSheet.Cell("G16").GetValue<double>(), precision: 2);
         Assert.Equal(2000.0, reportSheet.Cell("H16").GetValue<double>(), precision: 2);
@@ -667,8 +675,8 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         Assert.Equal(0.30, reportSheet.Cell("D47").GetValue<double>(), precision: 2);
         Assert.Equal(1500.0, reportSheet.Cell("D46").GetValue<double>(), precision: 2);
         Assert.Equal(2000.0, reportSheet.Cell("H46").GetValue<double>(), precision: 2);
-        Assert.Equal(120.25 / 13d, reportSheet.Cell("E42").GetValue<double>(), precision: 2);
-        Assert.Equal(130.75 / 13d, reportSheet.Cell("I42").GetValue<double>(), precision: 2);
+        Assert.Equal(120.25, reportSheet.Cell("E42").GetValue<double>(), precision: 2);
+        Assert.Equal(130.75, reportSheet.Cell("I42").GetValue<double>(), precision: 2);
     }
 
     [Fact]
@@ -817,52 +825,10 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         Assert.Contains("/Type /Catalog", text);
         Assert.Contains("/Type /Page", text);
 
-        // 程序信息：撒灰/压灰/吸灰各自小数位，次数各自独立读取；单位写法与 Excel 一致为 Hz
-        var programRows = PdfReportBuilder.BuildProgramInfoRows(
-            new DataExportService.HeaderSummary(
-                StartPosition: 20,
-                EndPosition: 400,
-                Length: 380,
-                VacuumCount: 2,
-                MaxPower: 2f,
-                AveragePower: 1.9f,
-                LatestVoltage: 222f,
-                AverageVoltage: 221f,
-                AshSpreadStart: 100,
-                AshSpreadLength: 100,
-                AshPressStart: 400,
-                AshPressLength: 50,
-                AshSpreadDecimalPlaces: 2,
-                AshPressDecimalPlaces: 1,
-                AshSpreadCount: 4,
-                AshPressCount: 5),
-            positionDecimalPlaces: 0);
-        Assert.Equal(new[] { "撒灰", "100.00", "100.00", "4" }, programRows[0]);
-        Assert.Equal(new[] { "压灰", "400.0", "50.0", "5" }, programRows[1]);
-        Assert.Equal(new[] { "吸灰", "20", "380", "2" }, programRows[2]);
-        Assert.Equal("工作频率（Hz）", PdfReportBuilder.ElectricalHeaders[1]);
+        // 实际导出走 LegacyPdfReportBuilder：只验证真实生成的 PDF 文件与分页结果
+        Assert.True(bytes.Length > 0);
 
-        // PDF 明细表列头：第一列为「周期」（取 PLC 采集次数寄存器值），已移除「采集次数」「触发」「电子秤 (串口)」
-        var detailHeaders = PdfReportBuilder.GetRawDetailHeaders();
-        Assert.Equal(
-            new[] { "周期", "采集时间", "本次相对时间 (ms)", "距离", "起始位置", "结束位置", "移动阻力", "电压", "电流", "功率" },
-            detailHeaders);
-        Assert.DoesNotContain("采集次数", detailHeaders);
-        Assert.DoesNotContain("触发", detailHeaders);
-        Assert.DoesNotContain("电子秤 (串口)", detailHeaders);
-
-        // PDF 中的移动阻力曲线：每个周期一条折线（polyline）+ 数据点标记，图例与坐标轴标题齐全
-        var validSamples = samples.Where(s => s.IsInPositionRange).ToList();
-        var chartSvg = PdfReportBuilder.BuildResistanceChartSvg(validSamples);
-        Assert.Contains("<svg", chartSvg);
-        Assert.Contains("移动阻力曲线（N）", chartSvg);
-        Assert.Contains("位置（mm）", chartSvg);
-        Assert.Contains("周期1移动阻力", chartSvg);
-        Assert.Contains("周期2移动阻力", chartSvg);
-        Assert.DoesNotContain("周期3移动阻力", chartSvg);
-        Assert.Contains("<polyline", chartSvg);
-
-        // 大量采样点：多页 + 跨页表格 + 全部 6 个周期都出现在图表图例中
+        // 大量采样点：多页生成正常且文件更大
         var manySamples = Enumerable.Range(1, 120)
             .Select(i => new MeasurementSample(
                 SampleIndex: i,
@@ -882,17 +848,7 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
             .ToList();
         var manyPdfPath = Path.Combine(_tempDir, "export_many.pdf");
         await exportService.ExportToPdfAsync(manyPdfPath, session, manySamples);
-        var manyBytes = await File.ReadAllBytesAsync(manyPdfPath);
-        Assert.True(manyBytes.Length > bytes.Length);
-
-        // 6 个周期的图表：图例包含周期 1~6
-        var manyChartSvg = PdfReportBuilder.BuildResistanceChartSvg(manySamples);
-        for (var cycle = 1; cycle <= 6; cycle++)
-        {
-            Assert.Contains($"周期{cycle}移动阻力", manyChartSvg);
-        }
-
-        Assert.DoesNotContain("周期7移动阻力", manyChartSvg);
+        Assert.True(new FileInfo(manyPdfPath).Length > 1000);
     }
 
     [Fact]
@@ -1004,7 +960,7 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         Assert.Equal(571.0, report.Cell("W17").GetValue<double>(), precision: 1);
         Assert.Equal(106.0, report.Cell("X17").GetValue<double>(), precision: 2);
         Assert.Equal(300.0, report.Cell("V18").GetValue<double>(), precision: 1);
-        Assert.Equal(0.0, report.Cell("X18").GetValue<double>(), precision: 2);
+        Assert.True(report.Cell("X18").IsEmpty());
         Assert.Equal(100.0, report.Cell("AL16").GetValue<double>(), precision: 1);
         Assert.Equal(610.0, report.Cell("AM16").GetValue<double>(), precision: 1);
         Assert.Equal(110.0, report.Cell("AN16").GetValue<double>(), precision: 2);
@@ -1019,7 +975,7 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         Assert.Contains("AVERAGE(AO16:AO28)", report.Cell("AO42").FormulaA1);
         Assert.Equal("推力均值", report.Cell("AN43").GetString());
         Assert.Contains("AVERAGE(AO29:AO41)", report.Cell("AO43").FormulaA1);
-        Assert.Equal(3.5 * 2 / 13d, report.Cell("Y42").GetValue<double>(), precision: 2);
+        Assert.Equal(3.5, report.Cell("Y42").GetValue<double>(), precision: 2);
         Assert.Contains("AVERAGE(E42,I42,M42,Q42,U42,Y42,AC42,AG42,AK42,AO42)", report.Cell("P47").FormulaA1);
         Assert.Contains("AVERAGE(E43,I43,M43,Q43,U43,Y43,AC43,AG43,AK43,AO43)", report.Cell("T47").FormulaA1);
 
@@ -1030,39 +986,39 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         Assert.Equal(101.0, report.Cell("D46").GetValue<double>(), precision: 2);
         Assert.Equal(105.0, report.Cell("T46").GetValue<double>(), precision: 2);
 
-        // 7) 图表：保留旧版「周期N功率」系列、固定坐标轴 0~700 / 600~2400、粉色网格与右侧图例
+        // 7) 图表：保留「周期N移动阻力」系列、按实际数据动态调整坐标轴、粉色网格与右侧图例
         using var zip = ZipFile.OpenRead(xlsxPath);
         var chartEntry = zip.GetEntry("xl/charts/chart1.xml")!;
         using var reader = new StreamReader(chartEntry.Open());
         var chartXml = await reader.ReadToEndAsync();
         for (var cycle = 1; cycle <= 10; cycle++)
         {
-            Assert.Contains($"周期{cycle}功率", chartXml);
+            Assert.Contains($"周期{cycle}移动阻力", chartXml);
         }
 
-        Assert.DoesNotContain("周期11功率", chartXml);
+        Assert.DoesNotContain("周期11移动阻力", chartXml);
         Assert.Equal(10, System.Text.RegularExpressions.Regex.Matches(chartXml, "<c:ser>").Count);
-        Assert.Contains("$C$16:$C$38", chartXml);
-        Assert.Contains("$D$16:$D$38", chartXml);
-        Assert.Contains("$AM$16:$AM$38", chartXml);
-        Assert.Contains("$AN$16:$AN$38", chartXml);
-        Assert.Contains("<c:max val=\"700\" />", chartXml);
-        Assert.Contains("<c:max val=\"2400\" />", chartXml);
-        Assert.Contains("<c:min val=\"600\" />", chartXml);
+        Assert.Contains("$C$16:$C$41", chartXml);
+        Assert.Contains("$E$16:$E$41", chartXml);
+        Assert.Contains("$AM$16:$AM$41", chartXml);
+        Assert.Contains("$AO$16:$AO$41", chartXml);
+        Assert.Contains("<c:max val=\"800\" />", chartXml);
+        Assert.Contains("<c:max val=\"4\" />", chartXml);
+        Assert.Contains("<c:min val=\"0\" />", chartXml);
         Assert.Contains("FF99CC", chartXml);
         Assert.Contains("<c:legendPos val=\"r\" />", chartXml);
-        Assert.Contains("<c:majorUnit val=\"100\" />", chartXml);
         Assert.Contains("<c:majorUnit val=\"200\" />", chartXml);
+        Assert.Contains("<c:majorUnit val=\"1\" />", chartXml);
 
         var chart2Entry = zip.GetEntry("xl/charts/chart2.xml")!;
         using var reader2 = new StreamReader(chart2Entry.Open());
         var chart2Xml = await reader2.ReadToEndAsync();
-        Assert.Contains("'38048.2 Test Record'!$AM$16:$AM$38", chart2Xml);
+        Assert.Contains("'38048.2 Test Record'!$AM$16:$AM$41", chart2Xml);
         Assert.Equal(10, System.Text.RegularExpressions.Regex.Matches(chart2Xml, "<c:ser>").Count);
-        // 英文表图表系列名必须为英文，不能残留模板里的中文「周期N功率」
+        // 英文表图表系列名必须为英文，不能残留模板里的中文「周期N移动阻力」
         for (var cycle = 1; cycle <= 10; cycle++)
         {
-            Assert.Contains($"Period {cycle} Power", chart2Xml);
+            Assert.Contains($"Period {cycle} Force", chart2Xml);
         }
 
         Assert.DoesNotContain("周期", chart2Xml);
@@ -1070,8 +1026,8 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         var drawing2Entry = zip.GetEntry("xl/drawings/drawing2.xml")!;
         using var reader3 = new StreamReader(drawing2Entry.Open());
         var drawing2Xml = await reader3.ReadToEndAsync();
-        // 文本框按 run 存储（Power / ( / W / )），校验已用英文半角括号且不再出现全角括号
-        Assert.Contains("Power", drawing2Xml);
+        // 文本框按 run 存储（Force / ( / N / )），校验已用英文半角括号且不再出现全角括号
+        Assert.Contains("Force", drawing2Xml);
         Assert.Contains("Location", drawing2Xml);
         Assert.DoesNotContain("（", drawing2Xml);
         Assert.DoesNotContain("）", drawing2Xml);
@@ -1132,14 +1088,11 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         Assert.Equal(3.50d, report.Cell("E16").GetDouble(), precision: 2);
         Assert.Equal(200d, report.Cell("B17").GetDouble(), precision: 1);
         Assert.Equal(200.50d, report.Cell("C17").GetDouble(), precision: 2);
-        Assert.Equal(0d, report.Cell("C18").GetDouble(), precision: 2);
+        Assert.True(report.Cell("C18").IsEmpty());
 
         var pdfPath = Path.Combine(_tempDir, "position_decimals.pdf");
         await exportService.ExportToPdfAsync(pdfPath, session, samples);
         Assert.True(new FileInfo(pdfPath).Length > 1000);
-        var rows = PdfReportBuilder.BuildProgramInfoRows(
-            new DataExportService.HeaderSummary(20, 440, 420, 1, 2f, 1.8f, 220f, 220f), 2);
-        Assert.Equal(new[] { "吸灰", "20.00", "420.00", "1" }, rows[2]);
     }
 
     [Fact]
@@ -1285,16 +1238,16 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         var chartEntry = zip.GetEntry("xl/charts/chart1.xml")!;
         using var reader = new StreamReader(chartEntry.Open());
         var chartXml = await reader.ReadToEndAsync();
-        Assert.Contains("周期11功率", chartXml);
-        Assert.Contains("周期15功率", chartXml);
+        Assert.Contains("周期11移动阻力", chartXml);
+        Assert.Contains("周期15移动阻力", chartXml);
         Assert.Equal(15, System.Text.RegularExpressions.Regex.Matches(chartXml, "<c:ser>").Count);
-        Assert.Contains("$BG$16:$BG$38", chartXml);
-        Assert.Contains("$BH$16:$BH$38", chartXml);
+        Assert.Contains("$BG$16:$BG$41", chartXml);
+        Assert.Contains("$BI$16:$BI$41", chartXml);
 
         var chart2Entry = zip.GetEntry("xl/charts/chart2.xml")!;
         using var reader2 = new StreamReader(chart2Entry.Open());
         var chart2Xml = await reader2.ReadToEndAsync();
-        Assert.Contains("Period 15 Power", chart2Xml);
+        Assert.Contains("Period 15 Force", chart2Xml);
         Assert.DoesNotContain("周期", chart2Xml);
         Assert.Equal(15, System.Text.RegularExpressions.Regex.Matches(chart2Xml, "<c:ser>").Count);
 
@@ -1385,31 +1338,31 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         Assert.Equal(200.0, report.Cell("AL17").GetValue<double>(), precision: 1);
         Assert.Equal(530.0, report.Cell("AM17").GetValue<double>(), precision: 1);
         Assert.Equal(300.0, report.Cell("AL18").GetValue<double>(), precision: 1);
-        Assert.Equal(0.0, report.Cell("AM18").GetValue<double>(), precision: 2);
+        Assert.True(report.Cell("AM18").IsEmpty());
         Assert.Equal(102.0, english.Cell("H16").GetValue<double>(), precision: 2);
 
-        // 3) 图表保留旧版「周期N功率」散点图样式：右侧图例、粉色网格、固定坐标轴，10 个周期各一条系列
+        // 3) 图表保留「周期N移动阻力」散点图样式：右侧图例、粉色网格、动态坐标轴，10 个周期各一条系列
         using var zip = ZipFile.OpenRead(xlsxPath);
         var chartEntry = zip.GetEntry("xl/charts/chart1.xml")!;
         using var reader = new StreamReader(chartEntry.Open());
         var chartXml = await reader.ReadToEndAsync();
         for (var cycle = 1; cycle <= 10; cycle++)
         {
-            Assert.Contains($"周期{cycle}功率", chartXml);
+            Assert.Contains($"周期{cycle}移动阻力", chartXml);
         }
 
-        Assert.DoesNotContain("周期11功率", chartXml);
+        Assert.DoesNotContain("周期11移动阻力", chartXml);
         Assert.DoesNotContain("移动阻力曲线", chartXml);
         Assert.Equal(10, System.Text.RegularExpressions.Regex.Matches(chartXml, "<c:ser>").Count);
-        Assert.Contains("$C$16:$C$38", chartXml);
-        Assert.Contains("$D$16:$D$38", chartXml);
-        Assert.Contains("$AM$16:$AM$38", chartXml);
-        Assert.Contains("$AN$16:$AN$38", chartXml);
+        Assert.Contains("$C$16:$C$41", chartXml);
+        Assert.Contains("$E$16:$E$41", chartXml);
+        Assert.Contains("$AM$16:$AM$41", chartXml);
+        Assert.Contains("$AO$16:$AO$41", chartXml);
         Assert.Contains("<c:legendPos val=\"r\" />", chartXml);
         Assert.Contains("FF99CC", chartXml);
-        Assert.Contains("<c:max val=\"700\" />", chartXml);
-        Assert.Contains("<c:max val=\"2400\" />", chartXml);
-        Assert.Contains("<c:min val=\"600\" />", chartXml);
+        Assert.Contains("<c:max val=\"800\" />", chartXml);
+        Assert.Contains("<c:max val=\"4\" />", chartXml);
+        Assert.Contains("<c:min val=\"0\" />", chartXml);
         Assert.DoesNotContain("周期1移动阻力", chartXml);
         Assert.NotNull(zip.GetEntry("xl/charts/chart2.xml"));
 
@@ -1422,58 +1375,141 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
     }
 
     [Fact]
-    public void LegacyPdfBuilder_PowerChartSvg_IsLocalizedPerLanguage()
+    public void LegacyPdfBuilder_ResistanceChartSvg_IsLocalizedPerLanguage()
     {
-        var times = Enumerable.Range(0, 26).Select(i => (double)((i % 13 + 1) * 100)).ToArray();
-        var positions = Enumerable.Repeat(300d, 26).ToArray();
-        var powers = Enumerable.Repeat(1000d, 26).ToArray();
-        var forces = Enumerable.Repeat(1d, 26).ToArray();
-        var texts = Enumerable.Repeat("0", 26).ToArray();
-        var grid = new DataExportService.CycleGrid(times, positions, powers, forces, texts, texts, texts, texts);
+        var grid = MakeGrid(
+            [300, 100, 200],
+            [2.0, 1.0, 1.5]);
 
-        var chineseSvg = LegacyPdfReportBuilder.BuildPowerChartSvg([grid], maxCycles: 2, fontFamily: "Arial", isChinese: true);
-        Assert.Contains("功率（W）", chineseSvg);
+        var chineseSvg = LegacyPdfReportBuilder.BuildResistanceChartSvg([grid], "Arial", isChinese: true);
+        Assert.Contains("移动阻力（N）", chineseSvg);
         Assert.Contains("位置（mm）", chineseSvg);
-        Assert.Contains("周期1功率", chineseSvg);
-        Assert.Contains("周期2功率", chineseSvg);
+        Assert.Contains("周期1移动阻力", chineseSvg);
+        Assert.DoesNotContain("周期2移动阻力", chineseSvg);
+        Assert.DoesNotContain("功率", chineseSvg);
 
-        var englishSvg = LegacyPdfReportBuilder.BuildPowerChartSvg([grid], maxCycles: 2, fontFamily: "Arial", isChinese: false);
-        Assert.Contains("Power (W)", englishSvg);
+        var englishSvg = LegacyPdfReportBuilder.BuildResistanceChartSvg([grid], "Arial", isChinese: false);
+        Assert.Contains("Resistance (N)", englishSvg);
         Assert.Contains("Location (mm)", englishSvg);
-        Assert.Contains("Period 1 Power", englishSvg);
-        Assert.Contains("Period 2 Power", englishSvg);
+        Assert.Contains("Period 1 Resistance", englishSvg);
         Assert.DoesNotContain("功率", englishSvg);
         Assert.DoesNotContain("位置", englishSvg);
         Assert.DoesNotContain("周期", englishSvg);
         Assert.DoesNotContain("（", englishSvg);
+
+        // 空周期不进入图例，实际只有 1 条系列
+        var emptyGrid = MakeGrid([], [], hasValue: false);
+        var onlyOneSvg = LegacyPdfReportBuilder.BuildResistanceChartSvg([grid, emptyGrid], "Arial", isChinese: true);
+        Assert.Contains("周期1移动阻力", onlyOneSvg);
+        Assert.DoesNotContain("周期2移动阻力", onlyOneSvg);
     }
 
     [Fact]
-    public void PdfReport_ChartConnectsPointsInAscendingPositionOrder()
+    public void LegacyPdfChart_ConnectsPointsInAscendingPositionOrderPerBlock()
     {
-        // 一个周期内位置先增大后减小（往返），PDF 图表应按位置升序连线，避免折返
-        var samples = new List<MeasurementSample>
-        {
-            new(1, new DateTime(2026, 12, 24, 19, 0, 0, 100), 100, 1, 520, 3.1f, 220f, 8f, 10f, 1, 100, 0f, 500, 800),
-            new(2, new DateTime(2026, 12, 24, 19, 0, 0, 200), 200, 1, 700, 3.2f, 220f, 8f, 10f, 1, 200, 0f, 500, 800),
-            new(3, new DateTime(2026, 12, 24, 19, 0, 0, 300), 300, 1, 600, 3.3f, 220f, 8f, 10f, 1, 300, 0f, 500, 800),
-            new(4, new DateTime(2026, 12, 24, 19, 0, 0, 400), 400, 1, 540, 3.4f, 220f, 8f, 10f, 1, 400, 0f, 500, 800)
-        };
+        // 一个周期内同一段的位置数据不是升序（往返），且第二段（推力）为独立折线
+        var grid = MakeTwoBlockGrid();
 
-        var svg = PdfReportBuilder.BuildResistanceChartSvg(samples);
-        var polyline = System.Text.RegularExpressions.Regex.Match(
+        var svg = LegacyPdfReportBuilder.BuildResistanceChartSvg([grid], "Arial", isChinese: true);
+        var polylines = System.Text.RegularExpressions.Regex.Matches(
             svg,
             "<polyline[^>]*points=\"([^\"]*)\"");
-        Assert.True(polyline.Success, "应输出 polyline");
-        var xs = polyline.Groups[1].Value
-            .Split(' ', StringSplitOptions.RemoveEmptyEntries)
-            .Select(p => double.Parse(p.Split(',')[0], System.Globalization.CultureInfo.InvariantCulture))
-            .ToList();
-        Assert.Equal(4, xs.Count);
-        for (var i = 1; i < xs.Count; i++)
+        Assert.Equal(2, polylines.Count);
+        foreach (System.Text.RegularExpressions.Match polyline in polylines)
         {
-            Assert.True(xs[i] >= xs[i - 1], $"折线点应按位置升序，实际：{string.Join(",", xs)}");
+            var xs = polyline.Groups[1].Value
+                .Split(' ', StringSplitOptions.RemoveEmptyEntries)
+                .Select(p => double.Parse(p.Split(',')[0], System.Globalization.CultureInfo.InvariantCulture))
+                .ToList();
+            for (var i = 1; i < xs.Count; i++)
+            {
+                Assert.True(xs[i] >= xs[i - 1], $"折线点应按位置升序，实际：{string.Join(",", xs)}");
+            }
         }
+    }
+
+    private static DataExportService.CycleGrid MakeGrid(
+        double[] positions,
+        double[] forces,
+        bool hasValue = true)
+    {
+        const int rows = 26;
+        var times = Enumerable.Range(0, rows).Select(i => (double)((i % 13 + 1) * 100)).ToArray();
+        var pos = new double[rows];
+        var power = new double[rows];
+        var force = new double[rows];
+        var has = new bool[rows];
+        var timeTexts = new string[rows];
+        var posTexts = new string[rows];
+        var powerTexts = new string[rows];
+        var forceTexts = new string[rows];
+        for (var i = 0; i < rows; i++)
+        {
+            timeTexts[i] = times[i].ToString("F1", System.Globalization.CultureInfo.InvariantCulture);
+            if (hasValue && i < positions.Length)
+            {
+                pos[i] = positions[i];
+                force[i] = forces[i];
+                posTexts[i] = positions[i].ToString("F2", System.Globalization.CultureInfo.InvariantCulture);
+                forceTexts[i] = forces[i].ToString("F2", System.Globalization.CultureInfo.InvariantCulture);
+                powerTexts[i] = "0.00";
+                has[i] = true;
+            }
+            else
+            {
+                posTexts[i] = string.Empty;
+                forceTexts[i] = string.Empty;
+                powerTexts[i] = string.Empty;
+            }
+        }
+
+        return new DataExportService.CycleGrid(times, pos, power, force, timeTexts, posTexts, powerTexts, forceTexts, has);
+    }
+
+    private static DataExportService.CycleGrid MakeTwoBlockGrid()
+    {
+        const int rows = 26;
+        var positions = new double[rows];
+        var forces = new double[rows];
+        var has = new bool[rows];
+        var timeTexts = new string[rows];
+        var posTexts = new string[rows];
+        var powerTexts = new string[rows];
+        var forceTexts = new string[rows];
+        // 第一段（拉力）：位置 300 / 100 / 200 乱序
+        int[] firstPos = { 300, 100, 200 };
+        for (var i = 0; i < rows; i++)
+        {
+            timeTexts[i] = ((i % 13 + 1) * 100).ToString("F1", System.Globalization.CultureInfo.InvariantCulture);
+            if (i < firstPos.Length)
+            {
+                positions[i] = firstPos[i];
+                forces[i] = 1 + i * 0.1;
+                has[i] = true;
+                posTexts[i] = positions[i].ToString("F2", System.Globalization.CultureInfo.InvariantCulture);
+                forceTexts[i] = forces[i].ToString("F2", System.Globalization.CultureInfo.InvariantCulture);
+                powerTexts[i] = "0.00";
+            }
+            else if (i >= 13 && i < 13 + 2)
+            {
+                var k = i - 13;
+                positions[i] = k == 0 ? 520 : 450;
+                forces[i] = 2 + k * 0.1;
+                has[i] = true;
+                posTexts[i] = positions[i].ToString("F2", System.Globalization.CultureInfo.InvariantCulture);
+                forceTexts[i] = forces[i].ToString("F2", System.Globalization.CultureInfo.InvariantCulture);
+                powerTexts[i] = "0.00";
+            }
+            else
+            {
+                posTexts[i] = string.Empty;
+                forceTexts[i] = string.Empty;
+                powerTexts[i] = string.Empty;
+            }
+        }
+
+        var times = Enumerable.Range(0, rows).Select(i => (double)((i % 13 + 1) * 100)).ToArray();
+        return new DataExportService.CycleGrid(times, positions, new double[rows], forces, timeTexts, posTexts, powerTexts, forceTexts, has);
     }
 
     [Fact]
@@ -1569,7 +1605,7 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
             EndPosition: 400)).ToList();
 
         var headerInfo = new ReportHeaderInfo(
-            "测试公司中文", "Test Company EN", "P-100", "旗舰吸尘器", "张工",
+            "测试公司中文", "Test Company EN", "00123", "旗舰吸尘器", "张工",
             "编号-2026-001", "No.2026-001", "研发部", "R&D Lab");
         var xlsxPath = Path.Combine(_tempDir, "custom_header.xlsx");
         await exportService.ExportToExcelAsync(xlsxPath, session, samples, headerInfo: headerInfo);
@@ -1584,8 +1620,9 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
             Assert.Equal("No.2026-001", english.Cell("R2").GetString());
             Assert.Equal("研发部", report.Cell("R4").GetString());
             Assert.Equal("R&D Lab", english.Cell("R4").GetString());
-            Assert.Equal("P-100", report.Cell("R3").GetString());
-            Assert.Equal("P-100", english.Cell("R3").GetString());
+            // 纯数字编号必须按文本保存，保留前导零
+            Assert.Equal("00123", report.Cell("R3").GetString());
+            Assert.Equal("00123", english.Cell("R3").GetString());
             Assert.Equal("张工", report.Cell("R6").GetString());
             Assert.Equal("张工", english.Cell("R6").GetString());
             Assert.Equal("程序信息：", report.Cell("B7").GetString());

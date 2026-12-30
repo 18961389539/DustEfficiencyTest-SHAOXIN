@@ -82,7 +82,8 @@ public sealed class TableSampleGridTests
         lock (samples)
         {
             Assert.True(samples.Count >= rounds);
-            Assert.Equal(0, samples.Count % rounds);
+            // 停止时可能已补交当前半轮中到达的网格点（仍落在 100 ms 网格上），不要求总数是 13 的整数倍
+            Assert.All(samples, s => Assert.Equal(0d, s.CycleElapsedMs % 100d, 2));
             round = samples.Take(rounds).ToList();
         }
 

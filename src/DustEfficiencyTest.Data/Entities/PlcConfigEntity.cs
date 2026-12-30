@@ -1,4 +1,5 @@
 using DustEfficiencyTest.Core.Models;
+using DustEfficiencyTest.Core.Services;
 
 namespace DustEfficiencyTest.Data.Entities;
 
@@ -10,7 +11,11 @@ public sealed class PlcConfigEntity
     public byte SlaveId { get; set; } = 1;
     public XinjePlcSeries PlcSeries { get; set; } = XinjePlcSeries.XD_XL;
     public ByteOrder32 ByteOrder { get; set; } = ByteOrder32.CDAB;
-    public int SampleIntervalMs { get; set; } = 100;
+    /// <summary>保留列以兼容旧 SQLite 库结构；实际采样节奏固定为 20 ms，由 <c>DataAcquisitionService.FixedSampleIntervalMs</c> 决定。</summary>
+    public int SampleIntervalMs { get; set; } = 20;
+
+    /// <summary>相邻 100 ms 网格点允许的最大位置跳变（mm），用于孤立尖峰判定。</summary>
+    public double PositionSpikeThresholdMm { get; set; } = AcquisitionLimits.PositionSpikeThresholdMmDefault;
 
     public string TriggerAddress { get; set; } = "D3002";
     public PlcDataType TriggerDataType { get; set; } = PlcDataType.Int32;
@@ -102,7 +107,6 @@ public sealed class PlcConfigEntity
         SlaveId = SlaveId,
         PlcSeries = PlcSeries,
         ByteOrder = ByteOrder,
-        SampleIntervalMs = SampleIntervalMs,
         TriggerAddress = TriggerAddress,
         TriggerDataType = TriggerDataType,
         TriggerStartValue = TriggerStartValue,
@@ -140,6 +144,7 @@ public sealed class PlcConfigEntity
         AshSpreadDecimalPlaces = AshSpreadDecimalPlaces,
         AshPressDecimalPlaces = AshPressDecimalPlaces,
         PositionDecimalPlaces = PositionDecimalPlaces,
+        PositionSpikeThresholdMm = PositionSpikeThresholdMm,
         DustWeightAddress = DustWeightAddress,
         DustWeightDataType = DustWeightDataType,
         BinEmptyWeightAddress = BinEmptyWeightAddress,
@@ -174,7 +179,7 @@ public sealed class PlcConfigEntity
         SlaveId = settings.SlaveId;
         PlcSeries = settings.PlcSeries;
         ByteOrder = settings.ByteOrder;
-        SampleIntervalMs = settings.SampleIntervalMs;
+        SampleIntervalMs = DataAcquisitionService.FixedSampleIntervalMs;
         TriggerAddress = settings.TriggerAddress;
         TriggerDataType = settings.TriggerDataType;
         TriggerStartValue = settings.TriggerStartValue;
@@ -212,6 +217,7 @@ public sealed class PlcConfigEntity
         AshSpreadDecimalPlaces = settings.AshSpreadDecimalPlaces;
         AshPressDecimalPlaces = settings.AshPressDecimalPlaces;
         PositionDecimalPlaces = settings.PositionDecimalPlaces;
+        PositionSpikeThresholdMm = settings.PositionSpikeThresholdMm;
         DustWeightAddress = settings.DustWeightAddress;
         DustWeightDataType = settings.DustWeightDataType;
         BinEmptyWeightAddress = settings.BinEmptyWeightAddress;

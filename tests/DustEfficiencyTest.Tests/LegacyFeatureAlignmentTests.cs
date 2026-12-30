@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using ClosedXML.Excel;
 using DustEfficiencyTest.Core.Models;
 using DustEfficiencyTest.Core.Services;
@@ -336,8 +336,6 @@ public sealed class LegacyFeatureAlignmentTests : IDisposable
             ("port too large", s => s.Port = 65536),
             ("slave id too small", s => s.SlaveId = 0),
             ("slave id too large", s => s.SlaveId = 248),
-            ("interval too small", s => s.SampleIntervalMs = 19),
-            ("interval too large", s => s.SampleIntervalMs = 60001),
             ("brush width at 20", s => s.BrushWidthMillimeters = 20f),
             ("brush width too large", s => s.BrushWidthMillimeters = 2001f),
             ("crevice length zero", s => s.CreviceLengthMeters = 0f),
@@ -361,7 +359,6 @@ public sealed class LegacyFeatureAlignmentTests : IDisposable
         {
             Port = (int)AcquisitionLimits.PortMax,
             SlaveId = (byte)AcquisitionLimits.SlaveIdMax,
-            SampleIntervalMs = (int)AcquisitionLimits.SampleIntervalMsMax,
             BrushWidthMillimeters = 2000f,
             CreviceLengthMeters = 1000f,
             ScaleBaudRate = 115200,

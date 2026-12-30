@@ -16,6 +16,11 @@ public static class AcquisitionLimits
     public const double SampleIntervalMsMin = 20d;
     public const double SampleIntervalMsMax = 60000d;
 
+    /// <summary>相邻 100 ms 网格点允许的最大位置跳变（mm），超过视为孤立尖峰。</summary>
+    public const double PositionSpikeThresholdMmMin = 10d;
+    public const double PositionSpikeThresholdMmMax = 2000d;
+    public const double PositionSpikeThresholdMmDefault = 150d;
+
     public const double BrushWidthMillimetersMin = 20d;
     public const double BrushWidthMillimetersMax = 2000d;
 

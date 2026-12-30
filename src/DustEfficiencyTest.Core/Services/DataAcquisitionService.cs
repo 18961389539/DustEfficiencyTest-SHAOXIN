@@ -1,4 +1,5 @@
-using System.Net;
+﻿using System.Net;
+using System.Net.Sockets;
 using System.Diagnostics;
 using DustEfficiencyTest.Core.Modbus;
 using DustEfficiencyTest.Core.Models;
@@ -89,12 +90,14 @@ public sealed class LiveReadingsEventArgs : EventArgs
     public double StartPosition { get; init; }
     public double EndPosition { get; init; }
     public ForceDirection ForceDirection { get; init; }
-    public bool IsInPositionRange => Distance > 0;
+    public bool IsInPositionRange => PositionRangeFilter.IsValid(Distance, StartPosition, EndPosition);
 }
 
 public sealed class DataAcquisitionService : IAsyncDisposable
 {
     private readonly Func<bool, IPlcClient> _clientFactory;
+    private readonly TimeProvider _timeProvider;
+    private readonly SemaphoreSlim _lifecycleLock = new(1, 1);
     private IPlcClient? _activeClient;
     private volatile RuntimeConfig _runtime;
     private CancellationTokenSource? _loopCts;
@@ -106,6 +109,15 @@ public sealed class DataAcquisitionService : IAsyncDisposable
     public AcquisitionState State { get; private set; } = AcquisitionState.Disconnected;
     public bool IsConnected => _activeClient?.IsConnected == true;
     public bool IsSimulatorActive => _activeClient is SimulatedPlcClient;
+
+    /// <summary>采集质量诊断统计（轮询耗时分布、迟到 tick、重试/失败、丢轮、尖峰处理等）。</summary>
+    public AcquisitionDiagnostics Diagnostics { get; } = new();
+
+    /// <summary>
+    /// 可选的电子秤重量来源：每个 20 ms 原始采样点在其采样时刻调用一次并随样本携带，
+    /// 避免轮次发布（最多晚 1.3 秒）时再取“最新秤值”造成的时间错配。回调异常按 0 处理。
+    /// </summary>
+    public Func<float>? ScaleWeightProvider { get; set; }
 
     public event EventHandler<AcquisitionState>? StateChanged;
     public event EventHandler<int>? TriggerValueUpdated;
@@ -121,8 +133,15 @@ public sealed class DataAcquisitionService : IAsyncDisposable
     public event EventHandler<string>? ErrorOccurred;
 
     public DataAcquisitionService(Func<bool, IPlcClient> clientFactory)
+        : this(clientFactory, TimeProvider.System)
     {
-        _clientFactory = clientFactory;
+    }
+
+    /// <summary>测试用：注入虚拟时间基准（采样计时、周期/轮次时间戳、超时等待均基于它）。</summary>
+    public DataAcquisitionService(Func<bool, IPlcClient> clientFactory, TimeProvider timeProvider)
+    {
+        _clientFactory = clientFactory ?? throw new ArgumentNullException(nameof(clientFactory));
+        _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
         var initialSettings = new AcquisitionSettings();
         _runtime = new RuntimeConfig(initialSettings, BuildChannelPlan(initialSettings));
     }
@@ -146,10 +165,6 @@ public sealed class DataAcquisitionService : IAsyncDisposable
         {
             var snapshot = newSettings.Clone();
             _runtime = new RuntimeConfig(snapshot, BuildChannelPlan(snapshot));
-            if (_timer is not null)
-            {
-                _timer.Period = TimeSpan.FromMilliseconds(FixedSampleIntervalMs);
-            }
             if (_activeClient is SimulatedPlcClient sim)
             {
                 sim.UpdateSettings(snapshot);
@@ -175,10 +190,12 @@ public sealed class DataAcquisitionService : IAsyncDisposable
         {
             throw new ArgumentException("PLC从站号必须在 1~247 之间。");
         }
-        if (settings.SampleIntervalMs is < (int)AcquisitionLimits.SampleIntervalMsMin
-            or > (int)AcquisitionLimits.SampleIntervalMsMax)
+        if (double.IsNaN(settings.PositionSpikeThresholdMm) ||
+            settings.PositionSpikeThresholdMm < AcquisitionLimits.PositionSpikeThresholdMmMin ||
+            settings.PositionSpikeThresholdMm > AcquisitionLimits.PositionSpikeThresholdMmMax)
         {
-            throw new ArgumentException("采集时间间隔必须在 20ms ~ 60000ms 之间。");
+            throw new ArgumentException(
+                $"位置尖峰阈值必须在 {AcquisitionLimits.PositionSpikeThresholdMmMin:0}～{AcquisitionLimits.PositionSpikeThresholdMmMax:0} mm 之间。");
         }
 
         var triggerMap = XinjeAddressConverter.Convert(settings.TriggerAddress, settings.PlcSeries);
@@ -283,80 +300,140 @@ public sealed class DataAcquisitionService : IAsyncDisposable
 
     public async Task ConnectAsync(AcquisitionSettings settings, CancellationToken cancellationToken = default)
     {
-        UpdateSettings(settings);
-        await DisconnectAsync().ConfigureAwait(false);
+        await _lifecycleLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            UpdateSettings(settings);
+            await DisconnectCoreAsync().ConfigureAwait(false);
 
-        var client = CreateClient(settings);
-        await client.ConnectAsync(settings.IpAddress, settings.Port, cancellationToken).ConfigureAwait(false);
-        _activeClient = client;
-        SetState(AcquisitionState.ConnectedIdle);
+            var client = CreateClient(settings);
+            await client.ConnectAsync(settings.IpAddress, settings.Port, cancellationToken).ConfigureAwait(false);
+            _activeClient = client;
+            SetState(AcquisitionState.ConnectedIdle);
+        }
+        finally
+        {
+            _lifecycleLock.Release();
+        }
     }
 
     public async Task DisconnectAsync()
     {
-        await StopMonitoringAsync().ConfigureAwait(false);
-
-        if (_activeClient is not null)
+        await _lifecycleLock.WaitAsync().ConfigureAwait(false);
+        try
         {
-            await _activeClient.DisconnectAsync().ConfigureAwait(false);
-            if (_activeClient is IAsyncDisposable disposable)
+            await DisconnectCoreAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            _lifecycleLock.Release();
+        }
+    }
+
+    private async Task DisconnectCoreAsync()
+    {
+        await StopMonitoringCoreAsync().ConfigureAwait(false);
+
+        var client = _activeClient;
+        _activeClient = null;
+        if (client is not null)
+        {
+            try
             {
-                await disposable.DisposeAsync().ConfigureAwait(false);
+                await client.DisconnectAsync().ConfigureAwait(false);
             }
-            _activeClient = null;
+            finally
+            {
+                if (client is IAsyncDisposable disposable)
+                {
+                    await disposable.DisposeAsync().ConfigureAwait(false);
+                }
+            }
         }
 
         SetState(AcquisitionState.Disconnected);
     }
 
+    /// <summary>开始监听采集。与 Connect/Disconnect/StopMonitoring 通过生命周期锁串行化，避免并发启停竞态。</summary>
     public void StartMonitoring()
     {
-        if (_activeClient is null || !_activeClient.IsConnected)
+        _lifecycleLock.Wait();
+        try
         {
-            throw new InvalidOperationException("请先连接PLC后再开始监听采集。");
-        }
+            if (_activeClient is null || !_activeClient.IsConnected)
+            {
+                throw new InvalidOperationException("请先连接PLC后再开始监听采集。");
+            }
 
-        if (_loopTask is { IsCompleted: false })
+            if (_loopTask is { IsCompleted: false })
+            {
+                return;
+            }
+
+            _timer?.Dispose();
+            _loopCts?.Dispose();
+            _loopTask = null;
+
+            var settings = CurrentSettings;
+            ValidateSettings(settings);
+
+            Diagnostics.Reset();
+            var cts = new CancellationTokenSource();
+            var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(FixedSampleIntervalMs), _timeProvider);
+            _loopCts = cts;
+            _timer = timer;
+            SetState(AcquisitionState.MonitoringTrigger);
+            _loopTask = Task.Run(() => RunPollingLoopAsync(timer, cts.Token));
+        }
+        finally
         {
-            return;
+            _lifecycleLock.Release();
         }
-
-        _timer?.Dispose();
-        _loopCts?.Dispose();
-        _loopTask = null;
-
-        var settings = CurrentSettings;
-        ValidateSettings(settings);
-
-        _loopCts = new CancellationTokenSource();
-        _timer = new PeriodicTimer(TimeSpan.FromMilliseconds(FixedSampleIntervalMs));
-        SetState(AcquisitionState.MonitoringTrigger);
-        _loopTask = Task.Run(() => RunPollingLoopAsync(_loopCts.Token));
     }
 
     public async Task StopMonitoringAsync()
     {
-        if (_loopCts is not null)
+        await _lifecycleLock.WaitAsync().ConfigureAwait(false);
+        try
         {
-            await _loopCts.CancelAsync().ConfigureAwait(false);
+            await StopMonitoringCoreAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            _lifecycleLock.Release();
+        }
+    }
+
+    private async Task StopMonitoringCoreAsync()
+    {
+        var cts = _loopCts;
+        var task = _loopTask;
+        _loopCts = null;
+        _loopTask = null;
+
+        if (cts is not null)
+        {
+            await cts.CancelAsync().ConfigureAwait(false);
         }
 
-        if (_loopTask is not null)
+        if (task is not null)
         {
             try
             {
-                await _loopTask.ConfigureAwait(false);
+                await task.ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
             }
-            _loopTask = null;
+            catch (Exception ex)
+            {
+                AppFileLog.Error("ACQ", "轮询循环异常结束", ex);
+            }
         }
 
+        cts?.Dispose();
         _timer?.Dispose();
         _timer = null;
-        _loopCts?.Dispose();
-        _loopCts = null;
 
         if (_activeClient?.IsConnected == true)
         {
@@ -485,9 +562,12 @@ public sealed class DataAcquisitionService : IAsyncDisposable
         CancellationToken cancellationToken = default)
     {
         ValidateSettings(settings);
-        var client = CreateClient(settings);
-        // 测试注入的共享 IPlcClient 实例与当前轮询共用时，不能再连接或释放它，否则会中断采集。
-        var ownsClient = !ReferenceEquals(client, _activeClient) || !client.IsConnected;
+        // 优先复用当前已连接的活动客户端：会话开始时不再向 PLC 额外建立第二条 TCP 连接，
+        // 规避部分 PLC 并发连接数受限导致新连接被拒或挤掉正在轮询的连接。
+        var active = _activeClient;
+        var client = active is { IsConnected: true } ? active : CreateClient(settings);
+        // 共享/借用的客户端不能在这里连接或释放，否则会中断采集；仅自建客户端由本方法负责连接与释放。
+        var ownsClient = !ReferenceEquals(client, active);
         if (ownsClient)
         {
             await client.ConnectAsync(settings.IpAddress, settings.Port, cancellationToken).ConfigureAwait(false);
@@ -561,128 +641,178 @@ public sealed class DataAcquisitionService : IAsyncDisposable
         Interlocked.Increment(ref _sessionGeneration);
     }
 
-    private async Task RunPollingLoopAsync(CancellationToken ct)
+    /// <summary>
+    /// 20 ms 轮询主循环：读取 → 诊断 → 状态机（会话/周期切换）→ 轮次网格缓冲/发布。
+    /// 单拍偶然的解码/校验错误只跳过该拍；瞬时通讯失败在本拍内重试，连续失败达到阈值才升级为 Error。
+    /// </summary>
+    private async Task RunPollingLoopAsync(PeriodicTimer timer, CancellationToken ct)
     {
-        var hasExistingSession = false;
-        var sessionActive = false;
-        var cycleActive = false;
-        long totalSampleCount = 0;
-        var cyclesInSession = 0;
-        var currentCycleNumber = 0;
-        var lastEffectiveCycle = 0;
-        var samplesInCycle = 0;
-        var zeroCycleLatched = false;
-        var trackedGeneration = Volatile.Read(ref _sessionGeneration);
-        var sessionStopwatch = new Stopwatch();
-        var cycleStopwatch = new Stopwatch();
-        // 当前 1300 ms 轮次内按 20 ms 采到的全部点；一轮结束或周期切换时对 20 ms 原始流做
-        // 线性插值，按 100 ms 网格（100 → 1300 ms）发布 13 个时间严格对齐的表格点给界面样本/
-        // 数据库/报表；启动信号=0 时未满 1300 ms 的整轮丢弃。
-        var pendingSamples = new List<RoundSample>(FixedRoundDurationMs / FixedSampleIntervalMs + 2);
-        var currentRoundIndex = 0;
+        var timeProvider = _timeProvider;
+        var state = new AcquisitionSessionStateMachine(timeProvider, Volatile.Read(ref _sessionGeneration));
+        var grid = new RoundGridBuffer();
+        var consecutiveFailures = 0;
+        long lastPollStartedTimestamp = 0;
+        var hasLastPoll = false;
+        long sessionStartTimestamp = 0;
+        long cycleStartTimestamp = 0;
+        DateTime sessionStartLocal = default;
+        long lastSlowPollLogTimestamp = 0;
 
-        void EmitPendingSamples(bool allowPartial, RoundSample? nextBracket = null)
+        void EmitPendingSamples(bool allowPartial, RoundSample? nextBracket)
         {
-            if (pendingSamples.Count == 0)
+            if (grid.PendingCount == 0)
             {
                 return;
             }
 
-            var roundBaseMs = currentRoundIndex * FixedRoundDurationMs;
-            var roundSamples = new List<MeasurementSample>(SamplesPerRound);
-            for (var gridIndex = 0; gridIndex < SamplesPerRound; gridIndex++)
+            var assembly = grid.BuildGrid(allowPartial, _runtime.Settings.PositionSpikeThresholdMm, nextBracket);
+            if (assembly.RoundDroppedForMissingLeftNeighbor)
             {
-                var targetMs = (gridIndex + 1) * TableSampleIntervalMs;
-
-                // 找到把 targetMs 夹在中间的两个 20 ms 原始点；网格点由二者线性插值得到，
-                // 使发布样本的时间严格落在 100 ms 网格上，位置与名义时间步长一一对应。
-                RoundSample? left = null;
-                RoundSample? right = null;
-                for (var i = 0; i < pendingSamples.Count; i++)
-                {
-                    var candidate = pendingSamples[i];
-                    if (candidate.RoundElapsedMs <= targetMs)
-                    {
-                        left = candidate;
-                    }
-                    else
-                    {
-                        right = candidate;
-                        break;
-                    }
-                }
-
-                // 1300 ms 目标点位于轮末，本轮最后一个 20 ms 点约在 1280 ms，
-                // 需用下一轮首个 20 ms 点（时间折算到本轮）作为右邻点插值。
-                if (right is null && nextBracket is RoundSample bracket)
-                {
-                    right = bracket;
-                }
-
-                if (left is null)
-                {
-                    // 本轮开头没有落在 100 ms 网格之前的原始点（轮询卡顿/轮首延迟）。
-                    // 绝不借用上一轮末点或右侧点伪造网格点——否则上一段末位置（如 591.2 mm）
-                    // 会被当成新一轮首点写进表格/报表，整轮时序已错位，直接整轮丢弃。
-                    var firstRaw = pendingSamples[0];
-                    var lastRaw = pendingSamples[^1];
-                    AppFileLog.Warning("ACQ",
-                        $"轮次丢弃(轮首缺左邻点): cycle={currentCycleNumber}, roundIndex={currentRoundIndex}, pending={pendingSamples.Count}, " +
-                        $"firstRoundMs={firstRaw.RoundElapsedMs:F0}, lastRoundMs={lastRaw.RoundElapsedMs:F0}, " +
-                        $"firstDist={firstRaw.Sample.Distance:F2}, lastDist={lastRaw.Sample.Distance:F2}");
-                    pendingSamples.Clear();
-                    return;
-                }
-
-                if (right is null)
-                {
-                    // 周期切换导致的半轮：只保留已到达网格点附近（≤ 半格）的最后一个点，不硬凑未到达的格点。
-                    if (!allowPartial ||
-                        targetMs - left.Value.RoundElapsedMs > TableSampleIntervalMs / 2d)
-                    {
-                        continue;
-                    }
-
-                    right = left;
-                }
-
-                roundSamples.Add(TableSampleGrid.Interpolate(
-                    left.Value.Sample,
-                    left.Value.RoundElapsedMs,
-                    right.Value.Sample,
-                    right.Value.RoundElapsedMs,
-                    targetMs,
-                    roundBaseMs));
-            }
-
-            var acceptedSamples = FilterIsolatedPositionSpikes(roundSamples);
-            if (acceptedSamples.Count < roundSamples.Count)
-            {
-                var removed = roundSamples
-                    .Where(sample => !acceptedSamples.Contains(sample))
-                    .Select(sample => $"{sample.CycleElapsedMs:F0}ms@{sample.Distance:F1}mm");
+                Diagnostics.RecordRoundDropped();
                 AppFileLog.Warning("ACQ",
-                    $"剔除孤立位置尖峰: cycle={currentCycleNumber}, roundIndex={currentRoundIndex}, removed=[{string.Join(", ", removed)}]");
+                    $"轮次丢弃(轮首缺左邻点): cycle={state.CurrentCycleNumber}, roundIndex={grid.CurrentRoundIndex}, pending={grid.PendingCount}, " +
+                    $"firstRoundMs={assembly.FirstRawRoundElapsedMs:F0}, lastRoundMs={assembly.LastRawRoundElapsedMs:F0}");
+                grid.ClearPending();
+                return;
             }
 
-            foreach (var sample in acceptedSamples)
+            if (assembly.SpikesRepaired > 0 || assembly.SlotsDropped > 0)
             {
-                totalSampleCount++;
-                samplesInCycle++;
+                Diagnostics.RecordSpikesRepaired(assembly.SpikesRepaired);
+                Diagnostics.RecordSpikesDropped(assembly.SlotsDropped);
+                AppFileLog.Warning("ACQ",
+                    $"孤立位置尖峰处理: cycle={state.CurrentCycleNumber}, roundIndex={grid.CurrentRoundIndex}, " +
+                    $"重插值={assembly.SpikesRepaired}, 剔除首尾={assembly.SlotsDropped}, 网格点={assembly.SlotsBuilt}->{assembly.Samples.Count}");
+            }
+
+            foreach (var sample in assembly.Samples)
+            {
+                state.RegisterEmittedSample();
                 InvokeSubscribersSafely(
                     SampleReceived,
                     this,
-                    sample with { SampleIndex = totalSampleCount },
+                    sample with { SampleIndex = state.TotalSampleCount },
                     nameof(SampleReceived));
             }
 
-            pendingSamples.Clear();
+            grid.ClearPending();
+        }
+
+        void ExecuteActions(IReadOnlyList<AcquisitionAction> actions)
+        {
+            foreach (var action in actions)
+            {
+                switch (action)
+                {
+                    case SessionStartedAction started:
+                        // 计时起点取事件处理开始前的实际时刻（与旧实现“重启秒表后再发事件”一致）：
+                        // 会话开始/周期开始订阅者（UI 清曲线、落库排队等）耗时不能吃掉本轮的采样时间窗。
+                        sessionStartTimestamp = timeProvider.GetTimestamp();
+                        sessionStartLocal = started.StartTime;
+                        InvokeSubscribersSafely(
+                            SessionStarted,
+                            this,
+                            new AcquisitionSessionStartedEventArgs
+                            {
+                                StartTime = started.StartTime,
+                                SettingsSnapshot = started.SettingsSnapshot,
+                                TargetCycleCount = started.TargetCycleCount
+                            },
+                            nameof(SessionStarted));
+                        AppFileLog.Info("ACQ", $"会话开始: cycle={started.TargetCycleCount}");
+                        break;
+
+                    case SessionResumedAction resumed:
+                        InvokeSubscribersSafely(
+                            SessionResumed,
+                            this,
+                            new AcquisitionSessionStartedEventArgs
+                            {
+                                StartTime = resumed.StartTime,
+                                SettingsSnapshot = resumed.SettingsSnapshot,
+                                TargetCycleCount = resumed.TargetCycleCount
+                            },
+                            nameof(SessionResumed));
+                        AppFileLog.Info("ACQ", $"会话续测: cycle={resumed.TargetCycleCount}");
+                        break;
+
+                    case CycleStartedAction cycleStarted:
+                        cycleStartTimestamp = timeProvider.GetTimestamp();
+                        grid.Reset();
+                        if (State != AcquisitionState.Acquiring)
+                        {
+                            SetState(AcquisitionState.Acquiring);
+                        }
+
+                        InvokeSubscribersSafely(
+                            CycleStarted,
+                            this,
+                            new AcquisitionCycleStartedEventArgs
+                            {
+                                CycleNumber = cycleStarted.CycleNumber,
+                                TargetCycleCount = cycleStarted.TargetCycleCount
+                            },
+                            nameof(CycleStarted));
+                        break;
+
+                    case CycleCompletedAction cycleCompleted:
+                        InvokeSubscribersSafely(
+                            CycleCompleted,
+                            this,
+                            new AcquisitionCycleCompletedEventArgs
+                            {
+                                CycleNumber = cycleCompleted.CycleNumber,
+                                TargetCycleCount = cycleCompleted.TargetCycleCount,
+                                SamplesInCycle = cycleCompleted.SamplesInCycle,
+                                TotalSampleCount = cycleCompleted.TotalSampleCount
+                            },
+                            nameof(CycleCompleted));
+                        break;
+
+                    case SessionCompletedAction sessionCompleted:
+                        InvokeSubscribersSafely(
+                            SessionCompleted,
+                            this,
+                            new AcquisitionSessionCompletedEventArgs
+                            {
+                                EndTime = sessionCompleted.EndTime,
+                                SampleCount = sessionCompleted.SampleCount,
+                                CompletedCycleCount = sessionCompleted.CompletedCycleCount,
+                                TargetCycleCount = sessionCompleted.TargetCycleCount,
+                                TargetReached = sessionCompleted.TargetReached
+                            },
+                            nameof(SessionCompleted));
+                        break;
+                }
+            }
+        }
+
+        float ReadScaleWeight()
+        {
+            var provider = ScaleWeightProvider;
+            if (provider is null)
+            {
+                return 0f;
+            }
+
+            try
+            {
+                return provider();
+            }
+            catch (Exception ex)
+            {
+                AppFileLog.Warning("ACQ", $"读取电子秤重量失败，已按 0 处理: {ex.GetType().Name}: {ex.Message}");
+                return 0f;
+            }
         }
 
         try
         {
-            while (!ct.IsCancellationRequested && _timer is not null && await _timer.WaitForNextTickAsync(ct).ConfigureAwait(false))
+            while (!ct.IsCancellationRequested && await timer.WaitForNextTickAsync(ct).ConfigureAwait(false))
             {
+                // 以本拍开始时刻作为样本时间基准（而非读取完成后的时刻），
+                // 使采样节拍与 PLC 读取耗时解耦，避免单次读取延迟把整条时间轴向后拖。
+                var tickStartedTimestamp = timeProvider.GetTimestamp();
                 var client = _activeClient;
                 if (client is null || !client.IsConnected)
                 {
@@ -693,39 +823,42 @@ public sealed class DataAcquisitionService : IAsyncDisposable
                 var runtime = _runtime;
                 var cfg = runtime.Settings;
                 var plan = runtime.Plan;
+                var scaleWeight = ReadScaleWeight();
 
                 try
                 {
-                    var currentGeneration = Volatile.Read(ref _sessionGeneration);
-                    if (currentGeneration != trackedGeneration)
+                    var snapshot = await ReadSnapshotWithRetryAsync(client, cfg, plan, ct).ConfigureAwait(false);
+                    var finishedTimestamp = timeProvider.GetTimestamp();
+                    var pollElapsedMs = timeProvider.GetElapsedTime(tickStartedTimestamp, finishedTimestamp).TotalMilliseconds;
+                    var intervalMs = hasLastPoll
+                        ? timeProvider.GetElapsedTime(lastPollStartedTimestamp, tickStartedTimestamp).TotalMilliseconds
+                        : 0d;
+                    lastPollStartedTimestamp = tickStartedTimestamp;
+                    hasLastPoll = true;
+                    Diagnostics.RecordPoll(pollElapsedMs, intervalMs, late: pollElapsedMs > FixedSampleIntervalMs);
+                    consecutiveFailures = 0;
+
+                    if (pollElapsedMs > SlowPollWarningMilliseconds &&
+                        (lastSlowPollLogTimestamp == 0 ||
+                         timeProvider.GetElapsedTime(lastSlowPollLogTimestamp, finishedTimestamp).TotalSeconds >= 1d))
                     {
-                        trackedGeneration = currentGeneration;
-                        hasExistingSession = false;
-                        lastEffectiveCycle = 0;
-                        zeroCycleLatched = false;
+                        lastSlowPollLogTimestamp = finishedTimestamp;
+                        AppFileLog.Warning("ACQ",
+                            $"轮询耗时异常: {pollElapsedMs:F0}ms（p95 {Diagnostics.Snapshot().PollDurationP95Ms:F1}ms）, " +
+                            $"cycle={state.CurrentCycleNumber}, trigger={snapshot.TriggerValue}, rawCycle={snapshot.Reading.RawCycleCount}, distance={snapshot.Reading.Distance:F2}");
                     }
 
-                    // 每个采样周期都一次性读取全部通道（触发值、采集次数及全部测量量），
-                    // 使状态判断与样本数据来自同一份 PLC 寄存器快照。
-                    var pollStarted = Stopwatch.GetTimestamp();
-                    var snapshot = await ReadAllChannelsAsync(client, cfg, plan, ct).ConfigureAwait(false);
                     var triggerValue = snapshot.TriggerValue;
                     var reading = snapshot.Reading;
-                    var readAt = DateTime.Now;
-                    var pollElapsedMs = Stopwatch.GetElapsedTime(pollStarted).TotalMilliseconds;
-                    if (pollElapsedMs > 100d)
-                    {
-                        AppFileLog.Warning("ACQ",
-                            $"轮询耗时异常: {pollElapsedMs:F0}ms, cycle={currentCycleNumber}, trigger={triggerValue}, " +
-                            $"rawCycle={reading.RawCycleCount}, distance={reading.Distance:F2}");
-                    }
+                    var localNow = timeProvider.GetLocalNow().DateTime;
+
                     InvokeSubscribersSafely(TriggerValueUpdated, this, triggerValue, nameof(TriggerValueUpdated));
                     InvokeSubscribersSafely(
                         LiveReadingsReceived,
                         this,
                         new LiveReadingsEventArgs
                         {
-                            Timestamp = readAt,
+                            Timestamp = localNow,
                             Distance = reading.Distance,
                             Pressure = reading.Pressure,
                             Voltage = reading.Voltage,
@@ -737,345 +870,177 @@ public sealed class DataAcquisitionService : IAsyncDisposable
                         },
                         nameof(LiveReadingsReceived));
 
-                    if (!cycleActive && triggerValue == cfg.TriggerStartValue)
+                    // 状态机内部会更新周期号/计数，切换日志先快照切换前的旧值。
+                    var cycleBeforeProcess = state.CurrentCycleNumber;
+                    var lastEffectiveCycleBefore = state.LastEffectiveCycle;
+                    var samplesInCycleBefore = state.SamplesInCycle;
+                    var totalSamplesBefore = state.TotalSampleCount;
+
+                    var decision = state.Process(
+                        triggerValue,
+                        reading.RawCycleCount,
+                        cfg,
+                        Volatile.Read(ref _sessionGeneration),
+                        flushPending: () => EmitPendingSamples(allowPartial: true, nextBracket: null));
+
+                    // 状态切换前的日志：记录切换发生前（旧周期）的计数与上下文。
+                    switch (decision.Transition)
                     {
-                        var rawCycle = reading.RawCycleCount;
-                        var isZeroCycle = rawCycle <= 0;
-                        var effectiveCycle = isZeroCycle ? 1 : rawCycle;
-                        zeroCycleLatched = isZeroCycle;
-
-                        if (isZeroCycle || !hasExistingSession || effectiveCycle <= lastEffectiveCycle)
-                        {
-                            hasExistingSession = true;
-                            sessionActive = true;
-                            totalSampleCount = 0;
-                            cyclesInSession = 1;
-                            currentCycleNumber = effectiveCycle;
-                            lastEffectiveCycle = effectiveCycle;
-                            sessionStopwatch.Restart();
-
-                            InvokeSubscribersSafely(
-                                SessionStarted,
-                                this,
-                                new AcquisitionSessionStartedEventArgs
-                                {
-                                    StartTime = DateTime.Now,
-                                    SettingsSnapshot = cfg.Clone(),
-                                    TargetCycleCount = currentCycleNumber
-                                },
-                                nameof(SessionStarted));
+                        case TickTransitionKind.TriggerStop:
                             AppFileLog.Info("ACQ",
-                                $"会话开始(触发上升沿): cycle={currentCycleNumber}, trigger={triggerValue}, rawCycle={reading.RawCycleCount}, distance={reading.Distance:F2}, forceDir={reading.ForceDirection}");
-                        }
-                        else
-                        {
-                            sessionActive = true;
-                            cyclesInSession++;
-                            currentCycleNumber = effectiveCycle;
-                            lastEffectiveCycle = effectiveCycle;
-
-                            InvokeSubscribersSafely(
-                                SessionResumed,
-                                this,
-                                new AcquisitionSessionStartedEventArgs
-                                {
-                                    StartTime = DateTime.Now,
-                                    SettingsSnapshot = cfg.Clone(),
-                                    TargetCycleCount = currentCycleNumber
-                                },
-                                nameof(SessionResumed));
-                            AppFileLog.Info("ACQ",
-                                $"会话续测(触发上升沿): cycle={currentCycleNumber}, rawCycle={reading.RawCycleCount}, distance={reading.Distance:F2}");
-                        }
-
-                        cycleActive = true;
-                        samplesInCycle = 0;
-                        pendingSamples.Clear();
-                        currentRoundIndex = 0;
-                        cycleStopwatch.Restart();
-                        SetState(AcquisitionState.Acquiring);
-
-                        InvokeSubscribersSafely(
-                            CycleStarted,
-                            this,
-                            new AcquisitionCycleStartedEventArgs
-                            {
-                                CycleNumber = currentCycleNumber,
-                                TargetCycleCount = currentCycleNumber
-                            },
-                            nameof(CycleStarted));
-
-                        // 检测到启动信号的这一拍视为 1300 ms 时间窗的起点，不采样；首个采样点在本拍之后 20 ms。
-                        continue;
-                    }
-                    else if (cycleActive && triggerValue == cfg.TriggerStopValue)
-                    {
-                        // 启动信号=0：当前 1300 ms 轮次未采满则整轮丢弃（不发布、不落库）。
-                        AppFileLog.Info("ACQ",
-                            $"触发结束: cycle={currentCycleNumber}, samplesInCycle={samplesInCycle}, totalSamples={totalSampleCount}, discardedPending={pendingSamples.Count}");
-                        pendingSamples.Clear();
-                        cycleActive = false;
-                        cycleStopwatch.Stop();
-                        sessionActive = false;
-                        sessionStopwatch.Stop();
-
-                        InvokeSubscribersSafely(
-                            CycleCompleted,
-                            this,
-                            new AcquisitionCycleCompletedEventArgs
-                            {
-                                CycleNumber = currentCycleNumber,
-                                TargetCycleCount = currentCycleNumber,
-                                SamplesInCycle = samplesInCycle,
-                                TotalSampleCount = totalSampleCount
-                            },
-                            nameof(CycleCompleted));
-
-                        InvokeSubscribersSafely(
-                            SessionCompleted,
-                            this,
-                            new AcquisitionSessionCompletedEventArgs
-                            {
-                                EndTime = DateTime.Now,
-                                SampleCount = totalSampleCount,
-                                CompletedCycleCount = cyclesInSession,
-                                TargetCycleCount = currentCycleNumber,
-                                TargetReached = true
-                            },
-                            nameof(SessionCompleted));
-
-                        SetState(AcquisitionState.MonitoringTrigger);
-                        continue;
-                    }
-                    else if (!cycleActive)
-                    {
-                        // 空闲时只记录“次数已归零/新测试已复位”的状态，不在此时清空界面曲线；
-                        // 等下一次读取到采集触发条件（触发上升沿）时再按新测试开启会话并清空旧曲线，
-                        // 避免试验结束后 PLC 自动归零就把结果曲线清掉、来不及查看或导出。
-                        var rawCycle = reading.RawCycleCount;
-                        if (rawCycle <= 0)
-                        {
-                            if (!zeroCycleLatched)
-                            {
-                                zeroCycleLatched = true;
-                                if (hasExistingSession)
-                                {
-                                    hasExistingSession = false;
-                                    lastEffectiveCycle = 0;
-                                    totalSampleCount = 0;
-                                    cyclesInSession = 0;
-                                    currentCycleNumber = 0;
-                                    samplesInCycle = 0;
-                                }
-                            }
-                        }
-                        else
-                        {
-                            zeroCycleLatched = false;
-                        }
-                    }
-
-                    if (cycleActive)
-                    {
-                        var isZeroCycle = reading.RawCycleCount <= 0;
-                        var resetByZeroCycle = isZeroCycle && !zeroCycleLatched;
-                        zeroCycleLatched = isZeroCycle;
-                        var effectiveCycle = isZeroCycle ? 1 : reading.RawCycleCount;
-                        var cycleBoundaryThisTick = false;
-
-                        if (resetByZeroCycle || effectiveCycle < lastEffectiveCycle)
-                        {
-                            // 周期/会话切换：先提交旧周期当前轮次已到达 100 ms 网格的点，再关闭旧周期。
+                                $"触发结束: cycle={cycleBeforeProcess}, samplesInCycle={samplesInCycleBefore}, " +
+                                $"totalSamples={totalSamplesBefore}, pending={grid.PendingCount}");
+                            break;
+                        case TickTransitionKind.CycleReset:
                             AppFileLog.Warning("ACQ",
-                                $"周期回退/归零切换: oldCycle={currentCycleNumber}, newCycle={effectiveCycle}, resetByZeroCycle={resetByZeroCycle}, rawCycle={reading.RawCycleCount}");
-                            EmitPendingSamples(allowPartial: true);
-                            InvokeSubscribersSafely(
-                                CycleCompleted,
-                                this,
-                                new AcquisitionCycleCompletedEventArgs
-                                {
-                                    CycleNumber = currentCycleNumber,
-                                    TargetCycleCount = currentCycleNumber,
-                                    SamplesInCycle = samplesInCycle,
-                                    TotalSampleCount = totalSampleCount
-                                },
-                                nameof(CycleCompleted));
-
-                            InvokeSubscribersSafely(
-                                SessionCompleted,
-                                this,
-                                new AcquisitionSessionCompletedEventArgs
-                                {
-                                    EndTime = DateTime.Now,
-                                    SampleCount = totalSampleCount,
-                                    CompletedCycleCount = cyclesInSession,
-                                    TargetCycleCount = currentCycleNumber,
-                                    TargetReached = true
-                                },
-                                nameof(SessionCompleted));
-
-                            totalSampleCount = 0;
-                            cyclesInSession = 1;
-                            currentCycleNumber = effectiveCycle;
-                            lastEffectiveCycle = effectiveCycle;
-                            samplesInCycle = 0;
-                            currentRoundIndex = 0;
-                            sessionStopwatch.Restart();
-                            cycleStopwatch.Restart();
-
-                            InvokeSubscribersSafely(
-                                SessionStarted,
-                                this,
-                                new AcquisitionSessionStartedEventArgs
-                                {
-                                    StartTime = DateTime.Now,
-                                    SettingsSnapshot = cfg.Clone(),
-                                    TargetCycleCount = currentCycleNumber
-                                },
-                                nameof(SessionStarted));
-
-                            InvokeSubscribersSafely(
-                                CycleStarted,
-                                this,
-                                new AcquisitionCycleStartedEventArgs
-                                {
-                                    CycleNumber = currentCycleNumber,
-                                    TargetCycleCount = currentCycleNumber
-                                },
-                                nameof(CycleStarted));
-                            cycleBoundaryThisTick = true;
-                        }
-                        else if (effectiveCycle > lastEffectiveCycle)
-                        {
+                                $"周期回退/归零切换: oldCycle={cycleBeforeProcess}, newCycle={(reading.RawCycleCount <= 0 ? 1 : reading.RawCycleCount)}, rawCycle={reading.RawCycleCount}");
+                            break;
+                        case TickTransitionKind.CycleIncremented:
                             AppFileLog.Info("ACQ",
-                                $"周期递增: {lastEffectiveCycle}->{effectiveCycle}, cycleElapsedMs={cycleStopwatch.Elapsed.TotalMilliseconds:F0}, roundIndex={currentRoundIndex}");
-                            EmitPendingSamples(allowPartial: true);
-                            InvokeSubscribersSafely(
-                                CycleCompleted,
-                                this,
-                                new AcquisitionCycleCompletedEventArgs
-                                {
-                                    CycleNumber = currentCycleNumber,
-                                    TargetCycleCount = currentCycleNumber,
-                                    SamplesInCycle = samplesInCycle,
-                                    TotalSampleCount = totalSampleCount
-                                },
-                                nameof(CycleCompleted));
-
-                            cyclesInSession++;
-                            currentCycleNumber = effectiveCycle;
-                            lastEffectiveCycle = effectiveCycle;
-                            samplesInCycle = 0;
-                            currentRoundIndex = 0;
-                            cycleStopwatch.Restart();
-
-                            InvokeSubscribersSafely(
-                                CycleStarted,
-                                this,
-                                new AcquisitionCycleStartedEventArgs
-                                {
-                                    CycleNumber = currentCycleNumber,
-                                    TargetCycleCount = currentCycleNumber
-                                },
-                                nameof(CycleStarted));
-                            cycleBoundaryThisTick = true;
-                        }
-
-                        if (!cycleBoundaryThisTick)
-                        {
-                            var cycleElapsedMs = cycleStopwatch.Elapsed.TotalMilliseconds;
-                            var roundIndex = (int)Math.Floor(cycleElapsedMs / FixedRoundDurationMs);
-                            var roundElapsedMs = cycleElapsedMs - roundIndex * FixedRoundDurationMs;
-
-                            var sample = new MeasurementSample(
-                                SampleIndex: 0,
-                                Timestamp: DateTime.Now,
-                                ElapsedMs: Math.Round(sessionStopwatch.Elapsed.TotalMilliseconds, 1),
-                                TriggerValue: triggerValue,
-                                Distance: reading.Distance,
-                                Pressure: reading.Pressure,
-                                Voltage: reading.Voltage,
-                                Current: reading.Current,
-                                Power: reading.Power,
-                                CycleNumber: currentCycleNumber,
-                                CycleElapsedMs: Math.Round(cycleElapsedMs, 1),
-                                ScaleWeight: 0f,
-                                StartPosition: reading.StartPosition,
-                                EndPosition: reading.EndPosition,
-                                ForceDirection: reading.ForceDirection);
-
-                            if (roundIndex > currentRoundIndex)
-                            {
-                                // 到达 1300 ms：以本拍（下一轮首个 20 ms 点，时间折算到上一轮）作为
-                                // 1300 ms 网格点的右邻点，把上一轮插值出的 13 个表格点一次性提交。
-                                var roundDelta = roundIndex - currentRoundIndex;
-                                var bracketElapsedMs = roundElapsedMs + roundDelta * FixedRoundDurationMs;
-                                if (roundDelta > 1)
-                                {
-                                    AppFileLog.Warning("ACQ",
-                                        $"轮次跳变: cycle={currentCycleNumber}, round {currentRoundIndex}->{roundIndex}, delta={roundDelta}, roundElapsedMs={roundElapsedMs:F0}");
-                                }
-
-                                EmitPendingSamples(allowPartial: false, new RoundSample(sample, bracketElapsedMs));
-                                currentRoundIndex = roundIndex;
-                            }
-
-                            // 20 ms 采样先进入本轮缓冲（供 100 ms 网格插值写入表格/落库），
-                            // 同时发布到实时显示流，让界面曲线/卡片按 20 ms 刷新。
-                            pendingSamples.Add(new RoundSample(sample, roundElapsedMs));
-                            InvokeSubscribersSafely(DisplaySampleReceived, this, sample, nameof(DisplaySampleReceived));
-                        }
+                                $"周期递增: {lastEffectiveCycleBefore}->{reading.RawCycleCount}, " +
+                                $"cycleElapsedMs={timeProvider.GetElapsedTime(cycleStartTimestamp, tickStartedTimestamp).TotalMilliseconds:F0}, roundIndex={grid.CurrentRoundIndex}");
+                            break;
                     }
+
+                    ExecuteActions(decision.Actions);
+
+                    if (decision.Transition == TickTransitionKind.TriggerStart)
+                    {
+                        AppFileLog.Info("ACQ",
+                            $"触发开始(上升沿): cycle={state.CurrentCycleNumber}, trigger={triggerValue}, rawCycle={reading.RawCycleCount}, " +
+                            $"distance={reading.Distance:F2}, forceDir={reading.ForceDirection}");
+                    }
+                    else if (decision.Transition == TickTransitionKind.TriggerStop)
+                    {
+                        SetState(AcquisitionState.MonitoringTrigger);
+                    }
+
+                    if (decision.SkipSampleThisTick || !state.CycleActive)
+                    {
+                        continue;
+                    }
+
+                    var cycleElapsedMs = timeProvider.GetElapsedTime(cycleStartTimestamp, tickStartedTimestamp).TotalMilliseconds;
+                    var sessionElapsedMs = timeProvider.GetElapsedTime(sessionStartTimestamp, tickStartedTimestamp).TotalMilliseconds;
+                    var roundIndex = (int)Math.Floor(cycleElapsedMs / FixedRoundDurationMs);
+                    var roundElapsedMs = cycleElapsedMs - roundIndex * FixedRoundDurationMs;
+                    var sampleElapsedMs = Math.Round(sessionElapsedMs, 1);
+
+                    var sample = new MeasurementSample(
+                        SampleIndex: 0,
+                        Timestamp: sessionStartLocal.AddMilliseconds(sampleElapsedMs),
+                        ElapsedMs: sampleElapsedMs,
+                        TriggerValue: triggerValue,
+                        Distance: reading.Distance,
+                        Pressure: reading.Pressure,
+                        Voltage: reading.Voltage,
+                        Current: reading.Current,
+                        Power: reading.Power,
+                        CycleNumber: state.CurrentCycleNumber,
+                        CycleElapsedMs: Math.Round(cycleElapsedMs, 1),
+                        ScaleWeight: scaleWeight,
+                        StartPosition: reading.StartPosition,
+                        EndPosition: reading.EndPosition,
+                        ForceDirection: reading.ForceDirection);
+
+                    if (roundIndex > grid.CurrentRoundIndex)
+                    {
+                        var roundDelta = roundIndex - grid.CurrentRoundIndex;
+                        var bracketElapsedMs = roundElapsedMs + roundDelta * FixedRoundDurationMs;
+                        if (roundDelta > 1)
+                        {
+                            AppFileLog.Warning("ACQ",
+                                $"轮次跳变: cycle={state.CurrentCycleNumber}, round {grid.CurrentRoundIndex}->{roundIndex}, delta={roundDelta}, roundElapsedMs={roundElapsedMs:F0}");
+                        }
+
+                        // 以本拍（下一轮首个 20 ms 点，时间折算到上一轮）作为 1300 ms 网格点的右邻点提交上一轮。
+                        EmitPendingSamples(allowPartial: false, new RoundSample(sample, bracketElapsedMs));
+                        grid.SetRoundIndex(roundIndex);
+                    }
+
+                    // 20 ms 采样进入本轮缓冲（供 100 ms 网格插值写入表格/落库），同时发布到实时显示流。
+                    grid.Add(new RoundSample(sample, roundElapsedMs));
+                    InvokeSubscribersSafely(DisplaySampleReceived, this, sample, nameof(DisplaySampleReceived));
                 }
                 catch (OperationCanceledException)
                 {
                     break;
                 }
+                catch (PlcDataValidationException ex)
+                {
+                    // 单拍数据校验失败（如周期号读到非法值）：只跳过本拍，不判定为断线、不终止整轮采集。
+                    Diagnostics.RecordDecodeError();
+                    AppFileLog.Warning("ACQ", $"轮询数据校验异常，已跳过本拍: cycle={state.CurrentCycleNumber}, {ex.Message}");
+                }
                 catch (Exception ex)
                 {
-                    AppFileLog.Error("ACQ", $"通讯读取异常: cycle={currentCycleNumber}, state={State}", ex);
-                    SetState(AcquisitionState.Error);
-                    InvokeSubscribersSafely(ErrorOccurred, this, $"通讯读取异常: {ex.Message}", nameof(ErrorOccurred));
-                    break;
+                    consecutiveFailures++;
+                    Diagnostics.RecordPollFailure();
+                    if (consecutiveFailures >= MaxConsecutivePollFailures)
+                    {
+                        AppFileLog.Error("ACQ", $"通讯连续失败 {consecutiveFailures} 次: cycle={state.CurrentCycleNumber}, state={State}", ex);
+                        SetState(AcquisitionState.Error);
+                        InvokeSubscribersSafely(ErrorOccurred, this, $"通讯读取异常: {ex.Message}", nameof(ErrorOccurred));
+                        break;
+                    }
+
+                    AppFileLog.Warning("ACQ",
+                        $"通讯读取瞬时失败({consecutiveFailures}/{MaxConsecutivePollFailures})，保留当前会话并跳过本拍: " +
+                        $"cycle={state.CurrentCycleNumber}, {ex.GetType().Name}: {ex.Message}");
                 }
             }
+        }
+        catch (OperationCanceledException)
+        {
         }
         finally
         {
-            if (sessionActive)
+            // 异常/停止退出：先提交当前半轮已到达的网格点，再补发周期/会话结束事件，避免最多 1.3 秒数据静默丢失。
+            if (state.SessionActive)
             {
-                cycleStopwatch.Stop();
-                sessionStopwatch.Stop();
-                if (cycleActive)
-                {
-                    InvokeSubscribersSafely(
-                        CycleCompleted,
-                        this,
-                        new AcquisitionCycleCompletedEventArgs
-                        {
-                            CycleNumber = currentCycleNumber,
-                            TargetCycleCount = currentCycleNumber,
-                            SamplesInCycle = samplesInCycle,
-                            TotalSampleCount = totalSampleCount
-                        },
-                        nameof(CycleCompleted));
-                }
-
-                InvokeSubscribersSafely(
-                    SessionCompleted,
-                    this,
-                    new AcquisitionSessionCompletedEventArgs
-                    {
-                        EndTime = DateTime.Now,
-                        SampleCount = totalSampleCount,
-                        CompletedCycleCount = cyclesInSession,
-                        TargetCycleCount = currentCycleNumber,
-                        TargetReached = false
-                    },
-                    nameof(SessionCompleted));
+                EmitPendingSamples(allowPartial: true, nextBracket: null);
+                grid.ClearPending();
+                ExecuteActions(state.BuildAbnormalShutdownActions());
             }
         }
     }
+
+    /// <summary>
+    /// 读取一拍全部通道；对瞬时链路故障（IO/套接字/超时）在本拍内短暂退避重试，
+    /// 数据校验异常（<see cref="PlcDataValidationException"/>）与取消不做重试。
+    /// </summary>
+    private async Task<PlcChannelSnapshot> ReadSnapshotWithRetryAsync(
+        IPlcClient client,
+        AcquisitionSettings cfg,
+        ChannelReadPlan plan,
+        CancellationToken ct)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                return await ReadAllChannelsAsync(client, cfg, plan, ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (PlcDataValidationException)
+            {
+                throw;
+            }
+            catch (Exception ex) when (IsTransientPollFailure(ex) && attempt < MaxPollRetries)
+            {
+                Diagnostics.RecordRetry();
+                AppFileLog.Warning("ACQ",
+                    $"轮询读取瞬时失败，{PollRetryDelayMs}ms 后重试({attempt + 1}/{MaxPollRetries}): {ex.GetType().Name}: {ex.Message}");
+                await Task.Delay(TimeSpan.FromMilliseconds(PollRetryDelayMs), _timeProvider, ct).ConfigureAwait(false);
+            }
+        }
+    }
+
+    private static bool IsTransientPollFailure(Exception ex) =>
+        ex is IOException or SocketException or TimeoutException;
 
     private static async Task<int> ReadTriggerAsync(
         IPlcClient client,
@@ -1139,6 +1104,18 @@ public sealed class DataAcquisitionService : IAsyncDisposable
 
     private const int MaxRegistersPerBatch = 100;
 
+    /// <summary>单拍读取遇到瞬时链路故障（IO/套接字/超时）时的拍内重试次数。</summary>
+    internal const int MaxPollRetries = 2;
+
+    /// <summary>拍内重试前的短暂退避（毫秒），随虚拟时间基准等待。</summary>
+    internal const int PollRetryDelayMs = 10;
+
+    /// <summary>连续多少拍通讯失败后判定为 Error 并交由上层重连（次数内保留会话、只跳过该拍）。</summary>
+    internal const int MaxConsecutivePollFailures = 3;
+
+    /// <summary>单拍读取耗时超过该值记录一次慢轮询告警（最多每秒一条）。</summary>
+    internal const double SlowPollWarningMilliseconds = 100d;
+
     /// <summary>固定采集/显示间隔：每 20 ms 采集并刷新一次。</summary>
     public const int FixedSampleIntervalMs = 20;
 
@@ -1148,67 +1125,29 @@ public sealed class DataAcquisitionService : IAsyncDisposable
     /// <summary>固定单轮时长（真实时间）：每轮从 100 ms 采到 1300 ms 后开启下一轮。</summary>
     public const int FixedRoundDurationMs = 1300;
 
-    /// <summary>单轮写入表格的点数（1300 / 100 = 13）；同一轮未满时遇到启动信号=0 整轮丢弃。</summary>
+    /// <summary>单轮写入表格的点数（1300 / 100 = 13）；轮次/周期/触发结束时仅提交已到达的网格点，不补造尾部。</summary>
     public const int SamplesPerRound = FixedRoundDurationMs / TableSampleIntervalMs;
 
     /// <summary>
-    /// 相邻 100 ms 网格点允许的最大位置跳变（mm）。正常行程约 50 mm/格，超过该阈值的孤立突变
-    /// （例如轮首读到上一段末位置 591.2 mm）判定为无效尖峰并在发布前剔除。
+    /// 相邻 100 ms 网格点允许的最大位置跳变默认值（mm）。实际阈值取设置项
+    /// <see cref="AcquisitionSettings.PositionSpikeThresholdMm"/>（默认 150 mm，可按测试模式导入导出配置）。
     /// </summary>
-    public const double MaxAdjacentGridPositionJumpMm = 150d;
+    public const double MaxAdjacentGridPositionJumpMm = AcquisitionLimits.PositionSpikeThresholdMmDefault;
 
     /// <summary>
-    /// 剔除单轮网格点中的孤立位置尖峰：某点与前后相邻点都相差超过阈值、而前后两点彼此正常，
-    /// 说明该点不属于本轮正常轨迹（典型为上一段残留位置或单点跳读），直接丢弃；
-    /// 正常起止点、连续单调轨迹与整轮均匀数据不受影响。
+    /// 单轮网格点孤立位置尖峰处理（兼容旧调用）：中间尖峰按左右邻点重插值，轮首/轮尾尖峰剔除。
+    /// 实现见 <see cref="RoundGridBuffer.RepairOrDropIsolatedSpikes"/>（按索引判定，不做值相等比较）。
     /// </summary>
     internal static IReadOnlyList<MeasurementSample> FilterIsolatedPositionSpikes(
-        IReadOnlyList<MeasurementSample> samples)
+        IReadOnlyList<MeasurementSample> samples,
+        double maxAdjacentJumpMm = MaxAdjacentGridPositionJumpMm)
     {
         if (samples.Count < 3)
         {
             return samples.ToArray();
         }
 
-        var count = samples.Count;
-        var keep = new bool[count];
-        Array.Fill(keep, true);
-        double Jump(int a, int b) => Math.Abs(samples[a].Distance - samples[b].Distance);
-
-        // 中间孤立尖峰：与左右邻点都超阈值。
-        for (var i = 1; i < count - 1; i++)
-        {
-            if (Jump(i, i - 1) > MaxAdjacentGridPositionJumpMm &&
-                Jump(i, i + 1) > MaxAdjacentGridPositionJumpMm)
-            {
-                keep[i] = false;
-            }
-        }
-
-        // 轮首尖峰：首点远离第二点，而第二点与第三点过渡正常。
-        if (Jump(0, 1) > MaxAdjacentGridPositionJumpMm &&
-            Jump(1, 2) <= MaxAdjacentGridPositionJumpMm)
-        {
-            keep[0] = false;
-        }
-
-        // 轮尾尖峰：末点远离倒数第二点，而倒数第二点与倒数第三点过渡正常。
-        if (Jump(count - 1, count - 2) > MaxAdjacentGridPositionJumpMm &&
-            Jump(count - 2, count - 3) <= MaxAdjacentGridPositionJumpMm)
-        {
-            keep[count - 1] = false;
-        }
-
-        var result = new List<MeasurementSample>(count);
-        for (var i = 0; i < count; i++)
-        {
-            if (keep[i])
-            {
-                result.Add(samples[i]);
-            }
-        }
-
-        return result;
+        return RoundGridBuffer.RepairOrDropIsolatedSpikes(samples, maxAdjacentJumpMm).Samples;
     }
 
     private sealed record RuntimeConfig(AcquisitionSettings Settings, ChannelReadPlan Plan);
@@ -1409,14 +1348,14 @@ public sealed class DataAcquisitionService : IAsyncDisposable
         var rawCycleDouble = DecodeChannel(plan.CycleCount, batchRegisters, plan.ByteOrder, captured);
         if (!double.IsFinite(rawCycleDouble) || rawCycleDouble < 0 || rawCycleDouble > int.MaxValue)
         {
-            throw new InvalidOperationException(
+            throw new PlcDataValidationException(
                 $"采集次数地址 {cfg.CycleCountAddress} 的值必须为非负整数，当前读取值为 {rawCycleDouble}。");
         }
 
         var rawCycleCount = (int)Math.Round(rawCycleDouble);
         if (Math.Abs(rawCycleDouble - rawCycleCount) > double.Epsilon)
         {
-            throw new InvalidOperationException(
+            throw new PlcDataValidationException(
                 $"采集次数地址 {cfg.CycleCountAddress} 必须返回整数，当前读取值为 {rawCycleDouble}。");
         }
 
@@ -1445,8 +1384,14 @@ public sealed class DataAcquisitionService : IAsyncDisposable
         return new PlcChannelSnapshot(triggerValue, reading, captured);
     }
 
-    /// <summary>本轮缓冲中的 20 ms 采样点及其相对本轮起点的毫秒偏移。</summary>
-    private readonly record struct RoundSample(MeasurementSample Sample, double RoundElapsedMs);
+    /// <summary>单拍读取到的寄存器值不合法（如周期号非整数/负数）：只跳过本拍，不视为断线。</summary>
+    private sealed class PlcDataValidationException : Exception
+    {
+        public PlcDataValidationException(string message)
+            : base(message)
+        {
+        }
+    }
 
     private readonly record struct MeasurementReading(
         int RawCycleCount,
