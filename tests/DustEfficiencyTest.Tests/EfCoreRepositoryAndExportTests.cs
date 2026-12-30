@@ -227,13 +227,14 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         Assert.Equal("Dust collection performance test", englishSheet.Cell("D8").GetString());
 
         // Cycle 1 (B..E) and Cycle 2 (F..I) horizontal template rows starting at row 16
+        // 导出位置为相对值：PLC 起始位置 20 为基准，50 → 30、100 → 80
         Assert.Equal(100.0, reportSheet.Cell("B16").GetValue<double>(), precision: 1);
-        Assert.Equal(50.0, reportSheet.Cell("C16").GetValue<double>(), precision: 2);
+        Assert.Equal(30.0, reportSheet.Cell("C16").GetValue<double>(), precision: 2);
         Assert.Equal(1.87, reportSheet.Cell("D16").GetValue<double>(), precision: 2);
         Assert.Equal(110.25, reportSheet.Cell("E16").GetValue<double>(), precision: 2);
 
         Assert.Equal(100.0, reportSheet.Cell("F16").GetValue<double>(), precision: 1);
-        Assert.Equal(100.0, reportSheet.Cell("G16").GetValue<double>(), precision: 2);
+        Assert.Equal(80.0, reportSheet.Cell("G16").GetValue<double>(), precision: 2);
         Assert.Equal(2.00, reportSheet.Cell("H16").GetValue<double>(), precision: 2);
         Assert.Equal(130.75, reportSheet.Cell("I16").GetValue<double>(), precision: 2);
 
@@ -355,11 +356,11 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         var reportSheet = wb.Worksheet("38048.2测试记录");
 
         // 旧版报表行 42/43 为拉力/推力均值；周期 1 超过 26 个点时两段各取前 13 个连续采样点，
-        // 最后一行（row 41）对应原始第 26 个点（i=25）
+        // 最后一行（row 41）对应原始第 26 个点（i=25）；位置减去 PLC 起始位置 10（270 → 260、600 → 590）
         Assert.Equal("能耗：", reportSheet.Cell("B44").GetString());
         Assert.Equal("拉力均值", reportSheet.Cell("D42").GetString());
         Assert.Equal(1300.0, reportSheet.Cell("B41").GetValue<double>(), precision: 1);
-        Assert.Equal(270.0, reportSheet.Cell("C41").GetValue<double>(), precision: 1);
+        Assert.Equal(260.0, reportSheet.Cell("C41").GetValue<double>(), precision: 1);
         Assert.Equal(1525.0, reportSheet.Cell("D41").GetValue<double>(), precision: 2);
         Assert.Equal(145.0, reportSheet.Cell("E41").GetValue<double>(), precision: 2);
 
@@ -367,7 +368,7 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         Assert.Equal("周期：6", reportSheet.Cell("V13").GetString());
         Assert.Contains("V13:Y13", reportSheet.MergedRanges.Select(r => r.RangeAddress.ToString()));
         Assert.Equal(100.0, reportSheet.Cell("V16").GetValue<double>(), precision: 1);
-        Assert.Equal(600.0, reportSheet.Cell("W16").GetValue<double>(), precision: 2);
+        Assert.Equal(590.0, reportSheet.Cell("W16").GetValue<double>(), precision: 2);
         Assert.Equal(1600.0, reportSheet.Cell("X16").GetValue<double>(), precision: 2);
         Assert.Equal(140.0, reportSheet.Cell("Y16").GetValue<double>(), precision: 2);
         Assert.Equal("拉力均值", reportSheet.Cell("X42").GetString());
@@ -657,17 +658,18 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         using var wb = new XLWorkbook(xlsxPath);
 
         // 旧版报表只有两张记录表，没有单独的原始数据明细表；距离不大于 0 的无效采样点不再写入
+        // 导出位置减去 PLC 起始位置 20：100 → 80、250 → 230
         Assert.Equal(2, wb.Worksheets.Count);
         var reportSheet = wb.Worksheet("38048.2测试记录");
         Assert.Equal(100.0, reportSheet.Cell("B16").GetValue<double>(), precision: 1);
-        Assert.Equal(100.0, reportSheet.Cell("C16").GetValue<double>(), precision: 2);
+        Assert.Equal(80.0, reportSheet.Cell("C16").GetValue<double>(), precision: 2);
         Assert.Equal(1500.0, reportSheet.Cell("D16").GetValue<double>(), precision: 2);
         Assert.Equal(120.25, reportSheet.Cell("E16").GetValue<double>(), precision: 2);
         Assert.True(reportSheet.Cell("C17").IsEmpty());
         Assert.True(reportSheet.Cell("D17").IsEmpty());
         Assert.True(reportSheet.Cell("E17").IsEmpty());
         Assert.Equal(100.0, reportSheet.Cell("F16").GetValue<double>(), precision: 1);
-        Assert.Equal(250.0, reportSheet.Cell("G16").GetValue<double>(), precision: 2);
+        Assert.Equal(230.0, reportSheet.Cell("G16").GetValue<double>(), precision: 2);
         Assert.Equal(2000.0, reportSheet.Cell("H16").GetValue<double>(), precision: 2);
         Assert.Equal(130.75, reportSheet.Cell("I16").GetValue<double>(), precision: 2);
         Assert.Equal(0.10, reportSheet.Cell("D45").GetValue<double>(), precision: 2);
@@ -944,6 +946,7 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         Assert.Equal(report.Cell("B16").Style.NumberFormat.Format, report.Cell("V16").Style.NumberFormat.Format);
 
         // 4) 周期 6~10 的标题、表头与数据写入正确（每周期 4 列：时间/位置/功率/移动阻力）
+        // 位置减去 PLC 起始位置 500：570 → 70、571 → 71、610 → 110
         Assert.Equal("周期：6", report.Cell("V13").GetString());
         Assert.Equal("周期：10", report.Cell("AL13").GetString());
         Assert.Equal("时间", report.Cell("V14").GetString());
@@ -953,16 +956,16 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         Assert.Equal("ms", report.Cell("V15").GetString());
         Assert.Equal("W", report.Cell("X15").GetString());
         Assert.Equal(100.0, report.Cell("V16").GetValue<double>(), precision: 1);
-        Assert.Equal(570.0, report.Cell("W16").GetValue<double>(), precision: 1);
+        Assert.Equal(70.0, report.Cell("W16").GetValue<double>(), precision: 1);
         Assert.Equal(106.0, report.Cell("X16").GetValue<double>(), precision: 2);
         Assert.Equal(3.5, report.Cell("Y16").GetValue<double>(), precision: 2);
         Assert.Equal(200.0, report.Cell("V17").GetValue<double>(), precision: 1);
-        Assert.Equal(571.0, report.Cell("W17").GetValue<double>(), precision: 1);
+        Assert.Equal(71.0, report.Cell("W17").GetValue<double>(), precision: 1);
         Assert.Equal(106.0, report.Cell("X17").GetValue<double>(), precision: 2);
         Assert.Equal(300.0, report.Cell("V18").GetValue<double>(), precision: 1);
         Assert.True(report.Cell("X18").IsEmpty());
         Assert.Equal(100.0, report.Cell("AL16").GetValue<double>(), precision: 1);
-        Assert.Equal(610.0, report.Cell("AM16").GetValue<double>(), precision: 1);
+        Assert.Equal(110.0, report.Cell("AM16").GetValue<double>(), precision: 1);
         Assert.Equal(110.0, report.Cell("AN16").GetValue<double>(), precision: 2);
         Assert.Equal(3.5, report.Cell("AO16").GetValue<double>(), precision: 2);
 
@@ -1002,12 +1005,13 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         Assert.Contains("$E$16:$E$41", chartXml);
         Assert.Contains("$AM$16:$AM$41", chartXml);
         Assert.Contains("$AO$16:$AO$41", chartXml);
-        Assert.Contains("<c:max val=\"800\" />", chartXml);
+        // 位置已减去起始位置 500（数据 70~110），X 轴按数据自适应为 0~120、步长 20
+        Assert.Contains("<c:max val=\"120\" />", chartXml);
         Assert.Contains("<c:max val=\"4\" />", chartXml);
         Assert.Contains("<c:min val=\"0\" />", chartXml);
         Assert.Contains("FF99CC", chartXml);
         Assert.Contains("<c:legendPos val=\"r\" />", chartXml);
-        Assert.Contains("<c:majorUnit val=\"200\" />", chartXml);
+        Assert.Contains("<c:majorUnit val=\"20\" />", chartXml);
         Assert.Contains("<c:majorUnit val=\"1\" />", chartXml);
 
         var chart2Entry = zip.GetEntry("xl/charts/chart2.xml")!;
@@ -1083,11 +1087,12 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         Assert.Equal(20d, report.Cell("L9").GetDouble(), precision: 2);
         Assert.Equal(420d, report.Cell("P9").GetDouble(), precision: 2);
         Assert.Equal(100d, report.Cell("B16").GetDouble(), precision: 1);
-        Assert.Equal(123.45d, report.Cell("C16").GetDouble(), precision: 2);
+        // 位置减去 PLC 起始位置 20：123.45 → 103.45、200.50 → 180.50
+        Assert.Equal(103.45d, report.Cell("C16").GetDouble(), precision: 2);
         Assert.Equal(1.70d, report.Cell("D16").GetDouble(), precision: 2);
         Assert.Equal(3.50d, report.Cell("E16").GetDouble(), precision: 2);
         Assert.Equal(200d, report.Cell("B17").GetDouble(), precision: 1);
-        Assert.Equal(200.50d, report.Cell("C17").GetDouble(), precision: 2);
+        Assert.Equal(180.50d, report.Cell("C17").GetDouble(), precision: 2);
         Assert.True(report.Cell("C18").IsEmpty());
 
         var pdfPath = Path.Combine(_tempDir, "position_decimals.pdf");
@@ -1220,8 +1225,9 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         Assert.Equal("周期：15", report.Cell("BF13").GetString());
         Assert.Contains("AP13:AS13", report.MergedRanges.Select(r => r.RangeAddress.ToString()));
         Assert.Contains("BF13:BI13", report.MergedRanges.Select(r => r.RangeAddress.ToString()));
-        Assert.Equal(300 + 11 * 10, report.Cell("AQ16").GetValue<double>(), precision: 0);
-        Assert.Equal(300 + 15 * 10, report.Cell("BG16").GetValue<double>(), precision: 0);
+        // 位置减去 PLC 起始位置 250：410 → 160、450 → 200
+        Assert.Equal(300 + 11 * 10 - 250, report.Cell("AQ16").GetValue<double>(), precision: 0);
+        Assert.Equal(300 + 15 * 10 - 250, report.Cell("BG16").GetValue<double>(), precision: 0);
         Assert.Equal(100 + 15, report.Cell("BH16").GetValue<double>(), precision: 0);
         Assert.Equal(report.Column(4).Width, report.Column(61).Width, precision: 1);
         Assert.Equal("拉力均值", report.Cell("BH42").GetString());
@@ -1330,13 +1336,14 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         Assert.DoesNotContain(report.MergedRanges, r => r.RangeAddress.ToString() == "V43:AO43");
 
         // 2) 周期 10 的数据写入 AL~AO 列（时间 / 位置 / 功率 / 移动阻力），每周期 26 行
+        // 位置减去 PLC 起始位置 500：520 → 20、530 → 30
         Assert.Equal("周期：10", report.Cell("AL13").GetString());
         Assert.Equal(100.0, report.Cell("AL16").GetValue<double>(), precision: 1);
-        Assert.Equal(520.0, report.Cell("AM16").GetValue<double>(), precision: 1);
+        Assert.Equal(20.0, report.Cell("AM16").GetValue<double>(), precision: 1);
         Assert.Equal(110.0, report.Cell("AN16").GetValue<double>(), precision: 2);
         Assert.Equal(3.60, report.Cell("AO16").GetValue<double>(), precision: 2);
         Assert.Equal(200.0, report.Cell("AL17").GetValue<double>(), precision: 1);
-        Assert.Equal(530.0, report.Cell("AM17").GetValue<double>(), precision: 1);
+        Assert.Equal(30.0, report.Cell("AM17").GetValue<double>(), precision: 1);
         Assert.Equal(300.0, report.Cell("AL18").GetValue<double>(), precision: 1);
         Assert.True(report.Cell("AM18").IsEmpty());
         Assert.Equal(102.0, english.Cell("H16").GetValue<double>(), precision: 2);
@@ -1360,7 +1367,8 @@ public sealed class EfCoreRepositoryAndExportTests : IDisposable
         Assert.Contains("$AO$16:$AO$41", chartXml);
         Assert.Contains("<c:legendPos val=\"r\" />", chartXml);
         Assert.Contains("FF99CC", chartXml);
-        Assert.Contains("<c:max val=\"800\" />", chartXml);
+        // 位置已减去起始位置 500（数据 20~30），X 轴按数据自适应为 0~30
+        Assert.Contains("<c:max val=\"30\" />", chartXml);
         Assert.Contains("<c:max val=\"4\" />", chartXml);
         Assert.Contains("<c:min val=\"0\" />", chartXml);
         Assert.DoesNotContain("周期1移动阻力", chartXml);

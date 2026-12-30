@@ -29,11 +29,13 @@ public sealed class ReportBlockOrderTests
         var grids = DataExportService.BuildCycleGrids(groups, 1, 1);
         var grid = grids[0];
 
+        // 导出位置为相对值：PLC 起始位置 200 为基准，250 → 50、850 → 650
+        Assert.Equal(200d, DataExportService.ResolvePositionOffset(points), 1);
         Assert.True(grid.FirstBlockIsPush);
-        Assert.Equal(250d, grid.Positions[0], 1);
-        Assert.Equal(850d, grid.Positions[12], 1);
-        Assert.Equal(850d, grid.Positions[13], 1);
-        Assert.Equal(250d, grid.Positions[25], 1);
+        Assert.Equal(50d, grid.Positions[0], 1);
+        Assert.Equal(650d, grid.Positions[12], 1);
+        Assert.Equal(650d, grid.Positions[13], 1);
+        Assert.Equal(50d, grid.Positions[25], 1);
         Assert.Equal(("推力均值", "拉力均值"), DataExportService.GetForceAverageLabels(grid.FirstBlockIsPush, false));
         Assert.Equal(("Average push force", "Average pull force"), DataExportService.GetForceAverageLabels(grid.FirstBlockIsPush, true));
     }
@@ -59,11 +61,12 @@ public sealed class ReportBlockOrderTests
         var grids = DataExportService.BuildCycleGrids(groups, 1, 1);
         var grid = grids[0];
 
+        // 起始位置反向配置（900~200）时仍以区间低端 200 为基准，避免负位置：850 → 650、250 → 50
         Assert.False(grid.FirstBlockIsPush);
-        Assert.Equal(850d, grid.Positions[0], 1);
-        Assert.Equal(250d, grid.Positions[12], 1);
-        Assert.Equal(250d, grid.Positions[13], 1);
-        Assert.Equal(850d, grid.Positions[25], 1);
+        Assert.Equal(650d, grid.Positions[0], 1);
+        Assert.Equal(50d, grid.Positions[12], 1);
+        Assert.Equal(50d, grid.Positions[13], 1);
+        Assert.Equal(650d, grid.Positions[25], 1);
         Assert.Equal(("拉力均值", "推力均值"), DataExportService.GetForceAverageLabels(grid.FirstBlockIsPush, false));
     }
 

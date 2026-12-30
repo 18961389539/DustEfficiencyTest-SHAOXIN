@@ -99,6 +99,40 @@ public sealed partial class DataExportService
             FirstBlockIsPush: false);
     }
 
+    /// <summary>
+    /// 取 PLC 读回的起始位置作为导出位置偏移基准（采样点随拍携带的 StartPosition/EndPosition，
+    /// 对应 D3016/D3018）。标准配置 200~900 时基准为 200，导出位置 250 显示为 50；
+    /// 起止位置反向配置时取较低端，避免出现负位置；两端都未配置时返回 0，位置保持绝对值。
+    /// </summary>
+    internal static double ResolvePositionOffset(IReadOnlyList<MeasurementSample> points)
+    {
+        foreach (var point in points)
+        {
+            var start = double.IsFinite(point.StartPosition) && point.StartPosition > 0d
+                ? point.StartPosition
+                : 0d;
+            var end = double.IsFinite(point.EndPosition) && point.EndPosition > 0d
+                ? point.EndPosition
+                : 0d;
+            if (start > 0d && end > 0d)
+            {
+                return Math.Min(start, end);
+            }
+
+            if (start > 0d)
+            {
+                return start;
+            }
+
+            if (end > 0d)
+            {
+                return end;
+            }
+        }
+
+        return 0d;
+    }
+
     /// <summary>按报表第一段实际方向返回两段的均值标签（第一段、第二段）。</summary>
     internal static (string First, string Second) GetForceAverageLabels(bool firstBlockIsPush, bool isEnglish) =>
         firstBlockIsPush
@@ -164,6 +198,8 @@ public sealed partial class DataExportService
                 ? cycleGroups[j].AllPoints
                 : new List<MeasurementSample>();
             var (firstBlock, secondBlock, firstBlockIsPush) = FitCycleBlocks(points);
+            // 导出位置按 PLC 读回的吸灰起始位置归零：显示值 = 原始距离 − StartPosition（如 250 → 50）。
+            var positionOffset = ResolvePositionOffset(points);
             var times = new double[LegacyCycleRowCount];
             var positions = new double[LegacyCycleRowCount];
             var powers = new double[LegacyCycleRowCount];
@@ -187,7 +223,8 @@ public sealed partial class DataExportService
                 if (blockIndex < block.Count)
                 {
                     var pt = block[blockIndex];
-                    positionTexts[k] = PositionValueFormat.Format(pt.Distance, positionDecimalPlaces);
+                    var relativeDistance = Math.Max(0d, pt.Distance - positionOffset);
+                    positionTexts[k] = PositionValueFormat.Format(relativeDistance, positionDecimalPlaces);
                     powerTexts[k] = pt.Power.ToString("F2", CultureInfo.InvariantCulture);
                     forceTexts[k] = pt.Pressure.ToString("F2", CultureInfo.InvariantCulture);
                     hasValue[k] = true;
