@@ -1783,6 +1783,65 @@ public sealed class MainViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task ViewModel_DiscardSettingsChanges_RestoresSavedValuesAfterConfirmation()
+    {
+        var factory = new TestDbContextFactory(_dbPath);
+        var repo = new TestDataRepository(factory);
+        var acq = new DataAcquisitionService(useSim => useSim ? new SimulatedPlcClient() : new NModbusTcpClient());
+        var dialog = new FakeDialogService();
+        await using var vm = new MainViewModel(acq, repo, new DataExportService(), dialog, new InlineDispatcherService());
+        await vm.InitializeAsync();
+
+        Assert.False(vm.DiscardSettingsChangesCommand.CanExecute(null));
+
+        var originalOperator = vm.ReportOperator;
+        vm.IpAddress = "10.0.0.9";
+        vm.Port = 60000;
+        vm.SlaveId = 3;
+        vm.DistanceChannel.AddressText = "D3020";
+        vm.ReportOperator = "OP77";
+        Assert.True(vm.IsSettingsDirty);
+        Assert.True(vm.DiscardSettingsChangesCommand.CanExecute(null));
+
+        vm.DiscardSettingsChangesCommand.Execute(null);
+
+        Assert.Contains("放弃未保存的修改", dialog.ConfirmTitles);
+        Assert.Equal("192.168.6.6", vm.IpAddress);
+        Assert.Equal(502, vm.Port);
+        Assert.Equal(1, vm.SlaveId);
+        Assert.Equal("D3004", vm.DistanceChannel.AddressText);
+        Assert.Equal(PlcDataType.Int32, vm.DistanceChannel.DataType);
+        Assert.Equal(originalOperator, vm.ReportOperator);
+        Assert.False(vm.IsSettingsDirty);
+        Assert.False(vm.DiscardSettingsChangesCommand.CanExecute(null));
+        Assert.Null(vm.GetFirstSettingsError());
+        Assert.Contains("已放弃未保存的修改", vm.SettingsFeedbackMessage);
+    }
+
+    [Fact]
+    public async Task ViewModel_DiscardSettingsChanges_CancelledConfirmationKeepsEdits()
+    {
+        var factory = new TestDbContextFactory(_dbPath);
+        var repo = new TestDataRepository(factory);
+        var acq = new DataAcquisitionService(useSim => useSim ? new SimulatedPlcClient() : new NModbusTcpClient());
+        var dialog = new FakeDialogService { ConfirmResult = false };
+        await using var vm = new MainViewModel(acq, repo, new DataExportService(), dialog, new InlineDispatcherService());
+        await vm.InitializeAsync();
+
+        vm.IpAddress = "10.0.0.9";
+        vm.ReportOperator = "OP77";
+        Assert.True(vm.IsSettingsDirty);
+
+        vm.DiscardSettingsChangesCommand.Execute(null);
+
+        Assert.Contains("放弃未保存的修改", dialog.ConfirmTitles);
+        Assert.Equal("10.0.0.9", vm.IpAddress);
+        Assert.Equal("OP77", vm.ReportOperator);
+        Assert.True(vm.IsSettingsDirty);
+        Assert.True(vm.DiscardSettingsChangesCommand.CanExecute(null));
+    }
+
+    [Fact]
     public async Task ViewModel_SettingsErrorCounts_TrackEachTabAndErrorList()
     {
         var factory = new TestDbContextFactory(_dbPath);

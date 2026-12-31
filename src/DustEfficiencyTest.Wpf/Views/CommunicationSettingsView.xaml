@@ -45,8 +45,20 @@
                                     </Border>
                                 </DockPanel>
 
-                                <UniformGrid Columns="2" Rows="3">
-                                    <StackPanel Margin="0,0,8,12">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+
+                                    <StackPanel Grid.Row="0"
+                                                Grid.Column="0"
+                                                Margin="0,0,8,12">
                                         <TextBlock Text="PLC IP 地址"
                                                    Style="{StaticResource FieldLabelStyle}" />
                                         <TextBox x:Name="IpAddressTextBox"
@@ -65,7 +77,9 @@
                                                    Visibility="{Binding HasIpAddressValidationError, Converter={StaticResource BoolToVisibilityConverter}}" />
                                     </StackPanel>
 
-                                    <StackPanel Margin="8,0,0,12">
+                                    <StackPanel Grid.Row="0"
+                                                Grid.Column="1"
+                                                Margin="8,0,0,12">
                                         <TextBlock Text="Modbus TCP 端口"
                                                    Style="{StaticResource FieldLabelStyle}" />
                                         <mah:NumericUpDown x:Name="PortNumericUpDown"
@@ -85,7 +99,9 @@
                                                    Visibility="{Binding HasPortValidationError, Converter={StaticResource BoolToVisibilityConverter}}" />
                                     </StackPanel>
 
-                                    <StackPanel Margin="0,0,8,12">
+                                    <StackPanel Grid.Row="1"
+                                                Grid.Column="0"
+                                                Margin="0,0,8,0">
                                         <TextBlock Text="从站号（Unit ID）"
                                                    Style="{StaticResource FieldLabelStyle}" />
                                         <mah:NumericUpDown x:Name="SlaveIdNumericUpDown"
@@ -105,7 +121,9 @@
                                                    Visibility="{Binding HasSlaveIdValidationError, Converter={StaticResource BoolToVisibilityConverter}}" />
                                     </StackPanel>
 
-                                    <StackPanel Margin="8,0,0,12">
+                                    <StackPanel Grid.Row="1"
+                                                Grid.Column="1"
+                                                Margin="8,0,0,0">
                                         <TextBlock Text="PLC 系列"
                                                    Style="{StaticResource FieldLabelStyle}" />
                                         <ComboBox ItemsSource="{Binding PlcSeriesOptions}"
@@ -115,17 +133,22 @@
                                                   ToolTip="不同 PLC 系列的软元件地址映射不同，请按实际设备型号选择。" />
                                     </StackPanel>
 
-                                    <StackPanel Margin="0,0,8,0">
+                                    <StackPanel Grid.Row="2"
+                                                Grid.Column="0"
+                                                Grid.ColumnSpan="2"
+                                                Margin="0,12,0,0">
                                         <TextBlock Text="32 位数据字节序"
                                                    Style="{StaticResource FieldLabelStyle}" />
                                         <ComboBox ItemsSource="{Binding ByteOrderOptions}"
                                                   SelectedItem="{Binding SelectedByteOrder}"
                                                   Style="{StaticResource StandardComboBoxStyle}"
+                                                  MaxWidth="360"
+                                                  HorizontalAlignment="Left"
                                                   AutomationProperties.Name="32 位数据字节序"
                                                   ToolTip="影响 Int32、UInt32 和 Float32 数据的解析顺序，必须与 PLC 实际字节顺序一致。" />
                                     </StackPanel>
 
-                                </UniformGrid>
+                                </Grid>
 
                                 <Border Background="{StaticResource BrushSurfaceDark}"
                                         BorderBrush="{StaticResource BrushBorder}"

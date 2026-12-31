@@ -2153,6 +2153,22 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             : null;
     }
 
+    [RelayCommand(CanExecute = nameof(CanDiscardSettingsChanges))]
+    private void DiscardSettingsChanges()
+    {
+        if (!_dialogService.Confirm(
+                "放弃未保存的修改",
+                "将把全部设置还原为上次保存并应用的值，当前未保存的修改会被丢弃。\n\n是否继续？"))
+        {
+            return;
+        }
+
+        RestoreSavedSettings();
+        SettingsFeedbackMessage = "已放弃未保存的修改，全部设置已还原为上次保存的配置。";
+    }
+
+    private bool CanDiscardSettingsChanges() => IsSettingsDirty && !IsSavingSettings;
+
     public void RestoreSavedSettings()
     {
         if (_savedSettings is not null)
@@ -4074,6 +4090,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
         SaveAndApplyConfigCommand.NotifyCanExecuteChanged();
         SaveAndApplyAndCloseCommand.NotifyCanExecuteChanged();
+        DiscardSettingsChangesCommand.NotifyCanExecuteChanged();
         TestSettingsConnectionCommand.NotifyCanExecuteChanged();
         TestSettingsReadOnceCommand.NotifyCanExecuteChanged();
         TestChannelReadCommand.NotifyCanExecuteChanged();

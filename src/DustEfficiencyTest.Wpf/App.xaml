@@ -22,6 +22,8 @@
             <conv:TestModeToTextConverter x:Key="TestModeToTextConverter" />
             <conv:AcquisitionStateToTextConverter x:Key="AcquisitionStateToTextConverter" />
             <conv:AcquisitionStateToBrushConverter x:Key="AcquisitionStateToBrushConverter" />
+            <conv:DustAbilityDeviationToBrushConverter x:Key="DustAbilityDeviationToBrushConverter" />
+            <conv:DustAbilityOutlierToVisibilityConverter x:Key="DustAbilityOutlierToVisibilityConverter" />
 
             <!-- 设置页与共用主题色板 -->
             <SolidColorBrush x:Key="BrushBackground" Color="#0D1117" />

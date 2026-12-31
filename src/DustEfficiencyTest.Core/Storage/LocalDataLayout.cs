@@ -11,11 +11,13 @@ public sealed record LocalDataLayout(string RootDirectory)
 {
     public const string DatabaseFileName = "dust_efficiency_test.db";
     public const string SettingsProfileFileName = "settings_profile.json";
+    public const string HistoryViewStateFileName = "history_view_state.json";
 
     public string DatabaseDirectory => Path.Combine(RootDirectory, "Database");
     public string DatabasePath => Path.Combine(DatabaseDirectory, DatabaseFileName);
     public string ConfigDirectory => Path.Combine(RootDirectory, "Config");
     public string SettingsProfilePath => Path.Combine(ConfigDirectory, SettingsProfileFileName);
+    public string HistoryViewStatePath => Path.Combine(ConfigDirectory, HistoryViewStateFileName);
     public string TemplatesDirectory => Path.Combine(RootDirectory, "Templates");
     public string BackupsDirectory => Path.Combine(RootDirectory, "Backups");
     public string DatabaseBackupsDirectory => Path.Combine(BackupsDirectory, "Database");

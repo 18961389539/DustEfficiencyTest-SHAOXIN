@@ -24,6 +24,7 @@
         Foreground="{StaticResource BrushTextPrimary}"
         FontFamily="Microsoft YaHei UI, Microsoft YaHei, Segoe UI"
         ShowInTaskbar="False"
+        PreviewKeyDown="OnWindowPreviewKeyDown"
         Closing="OnClosing">
 
     <Window.Resources>
@@ -59,7 +60,7 @@
                                FontSize="24"
                                FontWeight="Bold"
                                Foreground="{StaticResource BrushTextPrimary}" />
-                    <TextBlock Text="修改连接、计算参数或报表设置后，可先测试；确认无误再保存并应用。"
+                    <TextBlock Text="修改连接、计算参数或报表设置后，可先测试；确认无误再保存并应用。Ctrl+Tab / Ctrl+Shift+Tab 切换页签。"
                                Margin="0,5,0,0"
                                FontSize="12"
                                Foreground="{StaticResource BrushTextMuted}" />
@@ -292,6 +293,15 @@
                 </Grid>
                 <StackPanel Grid.Column="1"
                             Orientation="Horizontal">
+                    <Button x:Name="DiscardSettingsChangesButton"
+                            Content="放弃修改"
+                            Command="{Binding DiscardSettingsChangesCommand}"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            MinWidth="82"
+                            MinHeight="34"
+                            Margin="0,0,10,0"
+                            AutomationProperties.Name="放弃未保存的修改并还原为已保存配置"
+                            ToolTip="把全部设置还原为上次保存并应用的值；仅在存在未保存修改时可用，确认后生效" />
                     <Button Content="关闭"
                             IsCancel="True"
                             IsEnabled="{Binding IsSavingSettings, Converter={StaticResource InverseBooleanConverter}}"

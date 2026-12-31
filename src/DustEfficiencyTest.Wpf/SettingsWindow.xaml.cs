@@ -43,6 +43,35 @@ public partial class SettingsWindow : MetroWindow
         Dispatcher.BeginInvoke(new Action(Close));
     }
 
+    private void OnWindowPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Tab || (Keyboard.Modifiers & ModifierKeys.Control) != ModifierKeys.Control)
+        {
+            return;
+        }
+
+        // Ctrl+Tab / Ctrl+Shift+Tab 在设置页签之间循环切换，避免在十几个通道间用鼠标寻找。
+        CycleSettingsTab((Keyboard.Modifiers & ModifierKeys.Shift) != ModifierKeys.Shift);
+        e.Handled = true;
+    }
+
+    private void CycleSettingsTab(bool forward)
+    {
+        var count = SettingsTabControl.Items.Count;
+        if (count <= 1)
+        {
+            return;
+        }
+
+        var index = SettingsTabControl.SelectedIndex;
+        if (index < 0)
+        {
+            index = 0;
+        }
+
+        SettingsTabControl.SelectedIndex = (index + (forward ? 1 : count - 1)) % count;
+    }
+
     private void ApplyWorkAreaConstraints()
     {
         var workArea = SystemParameters.WorkArea;

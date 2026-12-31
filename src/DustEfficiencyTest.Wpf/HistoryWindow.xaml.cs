@@ -147,16 +147,22 @@ public partial class HistoryWindow : MetroWindow
         _syncingSelection = true;
         try
         {
-            var desired = _viewModel.SelectedSessions.ToList();
-            var current = SessionsGrid.SelectedItems.OfType<TestSessionSummary>().ToList();
-            foreach (var item in current.Where(item => !desired.Contains(item)))
+            var desired = _viewModel.SelectedSessions.ToHashSet();
+            var current = SessionsGrid.SelectedItems.OfType<TestSessionSummary>().ToHashSet();
+            foreach (var item in current)
             {
-                SessionsGrid.SelectedItems.Remove(item);
+                if (!desired.Contains(item))
+                {
+                    SessionsGrid.SelectedItems.Remove(item);
+                }
             }
 
-            foreach (var item in desired.Where(item => !SessionsGrid.SelectedItems.Contains(item)))
+            foreach (var item in desired)
             {
-                SessionsGrid.SelectedItems.Add(item);
+                if (!current.Contains(item))
+                {
+                    SessionsGrid.SelectedItems.Add(item);
+                }
             }
         }
         finally
